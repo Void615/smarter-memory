@@ -6,12 +6,25 @@
 
 ### Added
 
+- **M4 评测基础设施 `eval/`（SWE-Bench-CL 标准，provider-ready）**：
+  - 数据层：pin 到 `thomasjoshi/agents-never-forget@74a38a90baace25635f3827ee2f98caff24b3768` 的 `SWE-Bench-CL-Curriculum.json`（8 序列 / 273 题，下载即校验 sha256，缓存 `eval/.cache/datasets`），同时支持 `Task-Stream`（`T_1..T_5`）格式；`FAIL_TO_PASS / PASS_TO_PASS` 兼容 JSON 与 Python repr 字符串；`--sequence / --limit / --task` 选择子集。
+  - CLI（`eval/cli.mjs`，零三方依赖）：`doctor`、`list-sequences`、`export-instances`、`run`、`report`（单 run 重算 + `--runs` 多 run 对比）、`grade-swebench`、`smoke`。
+  - Provider：OpenAI 兼容 `/chat/completions`（`openai`）、Anthropic `/v1/messages`（`anthropic`）、脚本化 `mock`；全部原生 `fetch`，无 SDK。
+  - Agent：`mini`（通用 ReAct 循环，`bash / read_file / write_file`，越界路径拒绝，`max_steps` 上限）与 `codex`（`codex exec --cd --sandbox --json -o -`，不加 `--ephemeral`）。
+  - 三种条件（仅 codex agent 支持 `native` / `smarter-memory`）：`none`（`features.memories=false`）、`native`（`memories=true`）、`smarter-memory`（每序列隔离 `CODEX_HOME` + `SMARTER_MEMORY_HOME` + socket，拷入 `auth.json`，`install` 写入 hooks/MCP，`--dangerously-bypass-hook-trust`，原生 memories 默认关闭；每任务后 drain 异步沉淀并差分采集 `status --json` 指标，序列结束停 daemon）。
+  - 判分：`command`（apply `test_patch` 后执行命令，退出码 0 即 resolved，限 fixture/自建仓库）、`swebench`（产出 `predictions.jsonl` / `instances.jsonl`，`grade-swebench` 调官方 harness 或 `--report` 回填 `resolved_ids`）。
+  - 指标与报告：单遍 `success_rate / duration / steps / tool_calls / tool_use_efficiency / tokens / 记忆差分`；矩阵型 CL 指标 `ACC / F / BWT / FT / AULC / CL-P / CL-S / CL-Fβ / CL-Score`（由 `kind=probe` 行计算，单遍流下诚实返回 `not_available`）；产物 `metrics.json / summary.md / learning_curve.csv / tasks.jsonl / run.json`。
+  - 测试与烟测：`eval/test/` 32 项（dataset / metrics / providers HTTP stub / graders / mini agent / 隔离环境安装 / resume / e2e）全绿；`eval/cli.mjs smoke` 用临时 git fixture + MockProvider 跑通正例（2/2 resolved）与负例（1/2 resolved），13 项检查通过。
+  - 配置样例：`eval/configs/swebench-cl.{openai,anthropic,codex}.json`；运行手册：`eval/README.md`。
 - 文档体系：`docs/` 新增 8 篇（1 篇索引 + 7 篇专题）——`docs/README.md`（文档地图）、`product.md`（产品口径权威）、`architecture.md`、`contracts.md`、`quickstart.md`、`evaluation.md`、`decisions.md`、`maintenance.md`。
 - `scripts/demo.sh`：离线 5 分钟演示（MockRunner，临时 `SMARTER_MEMORY_HOME` / `CODEX_HOME`，不碰真实环境）。
 
 ### Changed
 
 - `README.md` 重写为入口页：定位一句话 → 特征 → 不是什么 → 快速上手（离线 demo / 接入真实 Codex / 日常掌控）→ 四类记忆 → 架构简图 → 文档导航 → FAQ。
+- 文档同步 M4：README 状态行（M4 评测基础设施已就绪）、文档导航（`eval/README.md`）、路线图、已验证数字（eval smoke 13 项 / eval 测试 32 项）、开发与测试命令；`docs/evaluation.md` 状态改为「M4 基础设施已落地」并补 SWE-Bench-CL pin 与 §7；`docs/README.md`、`docs/maintenance.md`（文档地图、改代码映射表新增 eval 行、发版清单）、`docs/README.md` 体检记录。
+- `package.json` 增加 `eval:smoke` / `eval:test` / `eval:doctor` 脚本（`eval/` 不加入 `files`，随 GitHub 仓库分发）。
+- `.gitignore` 增加 `eval/.cache/`、`eval/runs/`、`__pycache__/`、`*.py[cod]`、`.pytest_cache/`。
 - `package.json` 的 `files` 增加 `docs`，使 npm 包页面中的文档链接可用（发布仍暂缓）。
 - 文档修正（与实现对齐）：
   - npm 包尚未发布：快速上手主路径改为源码构建 / `npm link` / `npm pack`，不再把 `npm install -g smarter-memory` 当现成路径；
@@ -63,7 +76,7 @@
 
 - 仅支持 macOS / Linux（Unix Socket）；Windows 未支持。
 - 仅对接 Codex（hooks + MCP）；单机、单用户、项目级，不支持跨项目/团队共享。
-- M4 评测脚手架（SWE-Bench-CL 等 3×3 矩阵自动跑）未实现，见 `docs/evaluation.md`。
+- M4 评测：基础设施已落地在 `eval/`（SWE-Bench-CL，provider-ready，离线 smoke 通过）；真实 LLM 实跑、官方 Docker harness 判分与 replay 探针调度（F/FT/BWT）待外部条件或后续补齐，见 `eval/README.md §10`。
 - `SMARTER_MEMORY_LLM=auto` 当前等同 `codex`；`SMARTER_MEMORY_DEBUG` 为预留。
 - npm 包未发布（`package.json` 已补发布元数据，`npm pack` 已验证）；`gh` 临时凭证已清理。
 

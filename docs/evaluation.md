@@ -1,7 +1,7 @@
 # 评测口径（3×3 矩阵 · M4 契约）
 
 > 来源：原始 PRD 的评测设计；结合 V1 已实现的埋点（`metrics` 表、`revisions` 表、`DepositSummary`）给出可执行口径。
-> **状态：M4 自动评测脚手架尚未实现**——本文件是接入评测前必须遵守的指标定义与实验 SOP，不是已完成的结果报告。
+> **状态（2026-12-25）**：M4 评测基础设施已落地在 [`eval/`](../eval/README.md)——以 SWE-Bench-CL 为标准，provider-ready（openai / anthropic / codex / mock）。本文件保留**产品侧评测口径、埋点映射与实验 SOP**；运行手册、配置字段、判分命令与指标实现细节以 [eval/README.md](../eval/README.md) 为准。
 
 ## 1. 评测要回答的问题
 
@@ -29,6 +29,8 @@
 | 快测 | MemoryAgentBench | 记忆 Agent 综合能力（快速回归） |
 
 接入要求：固定数据集版本/commit、固定任务子集（先 20–30 题快测，再全量）、固定模型与 `codex` 版本，并在报告中注明。基准具体字段与官方指标以上游仓库为准；本文件只定义**本产品侧**如何采数。
+
+**已接入（M4）**：主评测 SWE-Bench-CL 固定为 `thomasjoshi/agents-never-forget@74a38a90baace25635f3827ee2f98caff24b3768` 的 `data/SWE-Bench-CL-Curriculum.json`（8 条序列 / 273 个任务，下载后强制校验 sha256；`SWE-Bench-CL-Task-Stream.json` 的 `T_1..T_5` 格式同样可加载），pin 值与选择器见 [eval/README.md §2](../eval/README.md#2-评测标准swe-bench-cl)。其余基准（DreamBench-SWE、SWE-CC、SWE-Explore、LongMemEval、MemoryAgentBench）**仍是规划项**，尚未接入。
 
 ## 3. 指标定义
 
@@ -135,6 +137,7 @@ SELECT action, source, COUNT(*) n FROM revisions GROUP BY action, source ORDER B
 
 ## 7. 当前状态与下一步
 
-- **已具备**：`npm test` 36 项（含压缩率 ≥70%、守卫、去重、手改回填、计量字段）；`metrics`/`revisions`/`jobs` 全链路埋点；demo 可离线复现读/写路径。
-- **未实现（M4）**：SWE-Bench-CL 等 harness 的接入脚本、三组配置的一键切换、结果汇总与盲评流程、报告自动生成。
-- **回归门禁建议**：每次改读/写路径后先跑 `npm test`；若 `strategy` 分布显著偏向 `judge`（Judge 触发率升高）或 `reduction_ratio` 中位数 <70%，视为成本回归，需解释。
+- **已具备（M4 基础设施，2026-12-25）**：`eval/` 以 SWE-Bench-CL 为标准落地——数据加载与 sha256 校验；`none / native / smarter-memory` 三种条件（每序列隔离 `CODEX_HOME` + `SMARTER_MEMORY_HOME` + socket，C 条件自动 `install` hooks/MCP 并每任务 drain 异步沉淀）；OpenAI 兼容 / Anthropic / Codex / Mock 四种后端；mini ReAct agent 与 Codex CLI agent；`command`（离线 fixture）与 `swebench`（官方 harness + 报告回填）两种 grader；单遍指标 + 矩阵型 CL 指标（`ACC/F/BWT/FT/AULC/CL-Fβ/CL-Score`，有单测）；`predictions.jsonl / instances.jsonl / tasks.jsonl / metrics.json / summary.md / learning_curve.csv` 产物与多 run 对比。离线 smoke 13 项检查、eval 测试 32 项全绿；**接入 API key 或 `codex login` 即可实跑**。[eval/README.md](../eval/README.md)
+- **尚未完成**：真实 LLM / Codex 实跑与官方 Docker harness 判分（本机无 key、无 Docker，见 [eval/README.md §10](../eval/README.md#10-已验证--未验证)）；replay 探针调度（F/FT/BWT 在单遍模式下留空）；其余专项/快测基准接入；人工盲评与报告归档流程。
+- **产品侧已具备**：`npm test` 36 项（含压缩率 ≥70%、守卫、去重、手改回填、计量字段）；`metrics`/`revisions`/`jobs` 全链路埋点；demo 可离线复现读/写路径。
+- **回归门禁**：每次改读/写路径后先跑 `npm test`；改 hook / 安装器 / 沉淀或评测口径后追加 `npm run eval:smoke` 与 `npm run eval:test`；若 `strategy` 分布显著偏向 `judge`（Judge 触发率升高）或 `reduction_ratio` 中位数 <70%，视为成本回归，需解释。

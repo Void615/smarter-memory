@@ -13,6 +13,7 @@
 | [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Hook、MCP、Daemon RPC、文件布局、SQLite schema、环境变量、错误码、默认常量 | 调用方、测试、维护者 |
 | [docs/quickstart.md](./quickstart.md) | 上手与排障 | 3 条路径、可复制命令、预期输出、排障表、卸载清单 | 首次使用者、遇到问题的人 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
+| [eval/README.md](../eval/README.md) | 评测运行手册（权威） | `eval/` 的 CLI 命令、配置字段、SWE-Bench-CL 数据 pin、三种条件、判分命令、指标实现口径、已验证/未验证清单 | 跑评测、接 provider、验收 M4 的人 |
 | [docs/decisions.md](./decisions.md) | 决策记录 | ADR（背景/决策/理由/代价/替代）、已知限制、未决问题 | 维护者、reviewer |
 | [docs/maintenance.md](./maintenance.md) | 维护约定 | 本文件：改代码同步映射、口径词表、发版与体检清单 | 维护者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更日志 | 按版本记录 Added/Changed/Fixed/Removed | 使用者、维护者 |
@@ -38,7 +39,9 @@
 | 改产品定位/边界/F 编号/非目标 | **先改 `product.md`**，再同步 `README.md` 摘要 | `decisions.md`（若属架构取舍） |
 | 改版本号 | `package.json`、`src/version.ts`、`CHANGELOG.md` | `README.md` 状态行、`docs/*` 顶部“适用版本” |
 | npm 发布状态变化 | `README.md`、`quickstart.md` 顶部说明 | `product.md §13` 表述红线 |
-| 新增脚本（如 `scripts/demo.sh`） | `docs/README.md`（地图） | `quickstart.md`、`.gitignore` 检查 |
+| 新增脚本（如 `scripts/demo.sh`、`eval/cli.mjs`） | `docs/README.md`（地图）、`eval/README.md`（若属 eval） | `quickstart.md`、`.gitignore` 检查 |
+| 改 `eval/`（CLI 子命令、config 字段、provider/grader、指标定义、数据集 pin） | **`eval/README.md`**（命令与口径）、`docs/evaluation.md §7` | `README.md` 路线图/已验证数字、`CHANGELOG.md`、`.gitignore` |
+| 改 `eval/` 下测试数量或 smoke 检查项 | `eval/README.md §10`、`README.md` 已验证、`docs/evaluation.md §7` | `maintenance.md §5` 清单数字 |
 
 ## 3. 口径词表（写文档必须统一）
 
@@ -56,7 +59,7 @@
 | 特征编号 **F1–F6** | 自定义编号 | 全仓与 PRD 一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | `project_key = p_<sha1[:10]>` 或 `p_default` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.1.0 原型（M1–M3 已落地，M4 评测待接）」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.1.0 原型（M1–M3 已落地，M4 评测基础设施已就绪）」。评测相关数字统一写「eval 测试 32 项、smoke 13 项检查」（改测试后同步）。
 
 ## 4. 写作规范
 
@@ -70,9 +73,9 @@
 
 ## 5. 发版检查单（发版前逐项打勾）
 
-- [ ] `npm test` 全绿（当前 36 项）；`bash scripts/demo.sh` 跑通
+- [ ] `npm test` 全绿（当前 36 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项检查）与 `npm run eval:test`（32 项）全绿
 - [ ] `package.json` 版本号、`src/version.ts`、`CHANGELOG.md` 三处一致
-- [ ] `npm pack --dry-run` 检查产物包含 `dist/`、`docs/`、`scripts/`、`README.md`、`CHANGELOG.md`、`LICENSE`（`files` 已包含 docs 与 scripts，保证 npm 页面上的相对链接可打开）
+- [ ] `npm pack --dry-run` 检查产物包含 `dist/`、`docs/`、`scripts/`、`README.md`、`CHANGELOG.md`、`LICENSE`（`files` 已包含 docs 与 scripts，保证 npm 页面上的相对链接可打开；`eval/` 有意不入包，随 GitHub 仓库分发）
 - [ ] README 状态行、quickstart 的安装方式（源码 / npm）与事实一致
 - [ ] npm 发布（用户确认后）：`npm publish --registry=https://registry.npmjs.org`（本机需先 `npm login` 或提供 token；当前**发布暂缓**）
 - [ ] 打 tag 并推送：`git tag vX.Y.Z && git push origin main --tags`
@@ -93,3 +96,4 @@
 | 日期 | 结论 / 主要改动 |
 | --- | --- |
 | 2026-12-25 | 首次体检：仓库此前只有 35KB 单文件 README，缺产品口径、快速上手、契约、评测、决策与维护约定。拆分为本目录 7 篇专题 + 索引（`docs/README.md`）+ CHANGELOG + `scripts/demo.sh`；修正 3 处与实现不符的表述：① README 把未发布的 `npm install -g smarter-memory` 当主路径 → 改为源码构建并标注未发布；② `SMARTER_MEMORY_LLM=auto` 并非按可用性回落 → 明确「当前与 codex 同路径」；③ `SMARTER_MEMORY_DEBUG` 标注为预留（代码未消费）。 |
+| 2026-12-25 | 第二轮体检（M4 评测落地）：新增 `eval/` 与 `eval/README.md`（评测运行手册，权威）；同步 README 状态行/导航/路线图/已验证数字、`docs/evaluation.md` 状态与 §7、文档地图与改代码映射表（新增 eval 行）、发版清单（增加 `eval:smoke` / `eval:test`）、`.gitignore`（`eval/.cache/`、`eval/runs/`、Python 缓存）、`package.json` 脚本。 |
