@@ -1,0 +1,55 @@
+{
+  "name": "smarter-memory",
+  "version": "0.1.0",
+  "description": "Smarter Memory — a lightweight, pluggable local business memory layer for Codex (structured, traceable, self-healing).",
+  "license": "MIT",
+  "author": "Yuxuan Yang (Void615) <2604978804@qq.com>",
+  "homepage": "https://github.com/Void615/smarter-memory#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Void615/smarter-memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Void615/smarter-memory/issues"
+  },
+  "keywords": [
+    "codex",
+    "memory",
+    "agent",
+    "mcp",
+    "hooks",
+    "sqlite",
+    "local-first",
+    "context",
+    "ai-agent"
+  ],
+  "type": "commonjs",
+  "bin": {
+    "smarter-memory": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('fs').chmodSync('dist/cli.js','755')\"",
+    "build:test": "tsc -p tsconfig.test.json",
+    "test": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js dist-test/test/e2e.test.js",
+    "test:unit": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js",
+    "test:e2e": "npm run build && npm run build:test && node --test dist-test/test/e2e.test.js",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  }
+}

@@ -1,0 +1,333 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { AppConfig } from './config';
+import { atomicWriteFileSync, ensureDir, nowMs, readJsonSafe, sha256 } from './util';
+import { VERSION } from './version';
+
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'] as const;
+
+export const BLOCK_START = '# >>> smarter-memory (managed) >>>';
+export const BLOCK_END = '# <<< smarter-memory (managed) <<<';
+
+export interface InstallManifest {
+  version: string;
+  codexHome: string;
+  hooksPath: string;
+  configPath: string;
+  hookJs: string;
+  mcpJs: string;
+  hooksExisted: boolean;
+  hookEventsBefore: string[];
+  configExisted: boolean;
+  configBeforeHash: string | null;
+  installedAt: number;
+}
+
+export interface InstallOptions {
+  codexHome?: string;
+  dryRun?: boolean;
+}
+
+export interface InstallResult {
+  codexHome: string;
+  hooksPath: string;
+  configPath: string;
+  manifestPath: string;
+  hooksAdded: string[];
+  hooksExisted: boolean;
+  configBlockAdded: boolean;
+  configExisted: boolean;
+  dryRun: boolean;
+  preview?: { hooksJson: unknown; configToml: string };
+}
+
+export interface UninstallResult {
+  codexHome: string;
+  hooksRemoved: number;
+  hooksFileDeleted: boolean;
+  configBlockRemoved: boolean;
+  configFileDeleted: boolean;
+  manifestRemoved: boolean;
+}
+
+export function hookBridgePath(): string {
+  return path.join(__dirname, 'shell', 'hook.js');
+}
+
+export function mcpBridgePath(): string {
+  return path.join(__dirname, 'shell', 'mcp.js');
+}
+
+function buildHookEntry(nodeBin: string, hookJs: string, event: string): Record<string, unknown> {
+  return {
+    matcher: '.*',
+    hooks: [
+      {
+        type: 'command',
+        command: `"${nodeBin}" "${hookJs}" ${event}`,
+        timeout: 10,
+        statusMessage: 'smarter-memory',
+      },
+    ],
+  };
+}
+
+export function entryIsOurs(entry: unknown, hookJs?: string): boolean {
+  if (!entry || typeof entry !== 'object') return false;
+  const hooks = (entry as any).hooks;
+  if (Array.isArray(hooks)) {
+    for (const h of hooks) {
+      if (!h || typeof h !== 'object') continue;
+      if ((h as any).statusMessage === 'smarter-memory') return true;
+      const cmd = (h as any).command;
+      if (typeof cmd === 'string') {
+        if (hookJs && cmd.includes(hookJs)) return true;
+        if (cmd.includes('smarter-memory') && cmd.includes('shell/hook.js')) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function removeManagedBlock(text: string): { text: string; removed: boolean } {
+  const start = text.indexOf(BLOCK_START);
+  const end = text.indexOf(BLOCK_END);
+  if (start < 0 || end < 0 || end < start) return { text, removed: false };
+  const before = text.slice(0, start);
+  const after = text.slice(end + BLOCK_END.length);
+  const merged = (before + after).replace(/\n{3,}/g, '\n\n').trimEnd();
+  return { text: merged, removed: true };
+}
+
+function buildConfigBlock(nodeBin: string, mcpJs: string): string {
+  return [
+    BLOCK_START,
+    '[mcp_servers.smarter-memory]',
+    `command = ${JSON.stringify(nodeBin)}`,
+    `args = [${JSON.stringify(mcpJs)}]`,
+    BLOCK_END,
+  ].join('\n');
+}
+
+function hooksHasAnyEntries(data: any): boolean {
+  if (!data || typeof data !== 'object' || !data.hooks || typeof data.hooks !== 'object') return false;
+  for (const key of Object.keys(data.hooks)) {
+    const arr = data.hooks[key];
+    if (Array.isArray(arr) && arr.length > 0) return true;
+  }
+  return false;
+}
+
+function resolveCodexHome(cfg: AppConfig, opts: InstallOptions): string {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  return path.resolve(opts.codexHome || manifest?.codexHome || cfg.codexHome);
+}
+
+/**
+ * Idempotent, incremental, reversible install:
+ *  - inserts our 5 hook handlers into ~/.codex/hooks.json while preserving every user hook
+ *  - appends a managed [mcp_servers.smarter-memory] block to ~/.codex/config.toml
+ *  - records a manifest so uninstall can restore the exact prior state
+ */
+export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResult {
+  const codexHome = resolveCodexHome(cfg, opts);
+  const hooksPath = path.join(codexHome, 'hooks.json');
+  const configPath = path.join(codexHome, 'config.toml');
+  const nodeBin = process.execPath;
+  const hookJs = hookBridgePath();
+  const mcpJs = mcpBridgePath();
+
+  const hooksExisted = fs.existsSync(hooksPath);
+  let hooksData: any = { description: 'Smarter Memory managed hooks', hooks: {} };
+  if (hooksExisted) {
+    const raw = fs.readFileSync(hooksPath, 'utf8');
+    try {
+      hooksData = JSON.parse(raw);
+    } catch {
+      throw new Error(`hooks.json is not valid JSON: ${hooksPath}`);
+    }
+    if (!hooksData || typeof hooksData !== 'object' || Array.isArray(hooksData)) {
+      throw new Error(`hooks.json must be a JSON object: ${hooksPath}`);
+    }
+  }
+  if (!hooksData.hooks || typeof hooksData.hooks !== 'object' || Array.isArray(hooksData.hooks)) {
+    hooksData.hooks = {};
+  }
+  const hookEventsBefore = Object.keys(hooksData.hooks);
+
+  const hooksAdded: string[] = [];
+  for (const ev of HOOK_EVENTS) {
+    const existing: unknown[] = Array.isArray(hooksData.hooks[ev]) ? hooksData.hooks[ev] : [];
+    const others = existing.filter((e) => !entryIsOurs(e, hookJs));
+    others.push(buildHookEntry(nodeBin, hookJs, ev));
+    hooksData.hooks[ev] = others;
+    hooksAdded.push(ev);
+  }
+
+  const configExisted = fs.existsSync(configPath);
+  const configText = configExisted ? fs.readFileSync(configPath, 'utf8') : '';
+
+  // Re-install must keep the *original* pre-install provenance recorded by the first install,
+  // otherwise a second `install` would record our own hook keys / config block as "pre-existing"
+  // and `uninstall` could no longer restore the exact prior state.
+  const prevManifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const sameHome = !!prevManifest && path.resolve(prevManifest.codexHome) === codexHome;
+  const provHooksExisted = sameHome ? prevManifest!.hooksExisted : hooksExisted;
+  const provHookEventsBefore = sameHome ? prevManifest!.hookEventsBefore : hookEventsBefore;
+  const provConfigExisted = sameHome ? prevManifest!.configExisted : configExisted;
+  const provConfigBeforeHash = sameHome
+    ? prevManifest!.configBeforeHash
+    : configExisted
+      ? sha256(configText)
+      : null;
+
+  const { text: stripped, removed: hadBlock } = removeManagedBlock(configText);
+  const block = buildConfigBlock(nodeBin, mcpJs);
+  const nextConfig = stripped.length > 0 ? `${stripped}\n\n${block}\n` : `${block}\n`;
+
+  const result: InstallResult = {
+    codexHome,
+    hooksPath,
+    configPath,
+    manifestPath: cfg.manifestPath,
+    hooksAdded,
+    hooksExisted,
+    configBlockAdded: true,
+    configExisted,
+    dryRun: !!opts.dryRun,
+  };
+  if (opts.dryRun) {
+    result.preview = { hooksJson: hooksData, configToml: nextConfig };
+    return result;
+  }
+
+  ensureDir(codexHome);
+  ensureDir(cfg.home);
+  atomicWriteFileSync(hooksPath, JSON.stringify(hooksData, null, 2) + '\n');
+  atomicWriteFileSync(configPath, nextConfig);
+
+  const manifest: InstallManifest = {
+    version: VERSION,
+    codexHome,
+    hooksPath,
+    configPath,
+    hookJs,
+    mcpJs,
+    hooksExisted: provHooksExisted,
+    hookEventsBefore: provHookEventsBefore,
+    configExisted: provConfigExisted,
+    configBeforeHash: provConfigBeforeHash,
+    installedAt: nowMs(),
+  };
+  atomicWriteFileSync(cfg.manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  void hadBlock;
+  return result;
+}
+
+/** Exact rollback: removes only our hooks / config block, preserving user content. */
+export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallResult {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const codexHome = resolveCodexHome(cfg, opts);
+  const hooksPath = path.join(codexHome, 'hooks.json');
+  const configPath = path.join(codexHome, 'config.toml');
+  const hookJs = manifest?.hookJs || hookBridgePath();
+
+  const result: UninstallResult = {
+    codexHome,
+    hooksRemoved: 0,
+    hooksFileDeleted: false,
+    configBlockRemoved: false,
+    configFileDeleted: false,
+    manifestRemoved: false,
+  };
+
+  if (fs.existsSync(hooksPath)) {
+    let data: any = null;
+    try {
+      data = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+    } catch {
+      data = null;
+    }
+    if (data && typeof data === 'object' && data.hooks && typeof data.hooks === 'object') {
+      for (const ev of Object.keys(data.hooks)) {
+        const arr = data.hooks[ev];
+        if (!Array.isArray(arr)) continue;
+        const kept = arr.filter((e) => !entryIsOurs(e, hookJs));
+        result.hooksRemoved += arr.length - kept.length;
+        data.hooks[ev] = kept;
+      }
+      // Drop event keys we created (events that did not exist before install).
+      if (manifest) {
+        for (const ev of Object.keys(data.hooks)) {
+          if (
+            !manifest.hookEventsBefore.includes(ev) &&
+            Array.isArray(data.hooks[ev]) &&
+            data.hooks[ev].length === 0
+          ) {
+            delete data.hooks[ev];
+          }
+        }
+      }
+      if (manifest && manifest.hooksExisted === false && !hooksHasAnyEntries(data)) {
+        fs.unlinkSync(hooksPath);
+        result.hooksFileDeleted = true;
+      } else {
+        atomicWriteFileSync(hooksPath, JSON.stringify(data, null, 2) + '\n');
+      }
+    }
+  }
+
+  if (fs.existsSync(configPath)) {
+    const text = fs.readFileSync(configPath, 'utf8');
+    const { text: stripped, removed } = removeManagedBlock(text);
+    if (removed) {
+      result.configBlockRemoved = true;
+      if (manifest && manifest.configExisted === false && stripped.trim().length === 0) {
+        fs.unlinkSync(configPath);
+        result.configFileDeleted = true;
+      } else {
+        atomicWriteFileSync(configPath, stripped.length > 0 ? `${stripped}\n` : '');
+      }
+    }
+  }
+
+  if (fs.existsSync(cfg.manifestPath)) {
+    fs.unlinkSync(cfg.manifestPath);
+    result.manifestRemoved = true;
+  }
+  return result;
+}
+
+export function installStatus(cfg: AppConfig, codexHome?: string): {
+  codexHome: string;
+  hooksInstalled: boolean;
+  mcpConfigured: boolean;
+  hookEvents: string[];
+  manifestPresent: boolean;
+} {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const home = path.resolve(codexHome || manifest?.codexHome || cfg.codexHome);
+  const hooksPath = path.join(home, 'hooks.json');
+  const configPath = path.join(home, 'config.toml');
+  const hookJs = manifest?.hookJs || hookBridgePath();
+  const events: string[] = [];
+  let hooksInstalled = false;
+  if (fs.existsSync(hooksPath)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
+      for (const ev of Object.keys(data?.hooks ?? {})) {
+        const arr = data.hooks[ev];
+        if (Array.isArray(arr) && arr.some((e: unknown) => entryIsOurs(e, hookJs))) events.push(ev);
+      }
+      hooksInstalled = events.length > 0;
+    } catch {
+      /* ignore */
+    }
+  }
+  let mcpConfigured = false;
+  if (fs.existsSync(configPath)) {
+    const text = fs.readFileSync(configPath, 'utf8');
+    mcpConfigured = text.includes('mcp_servers.smarter-memory');
+  }
+  return { codexHome: home, hooksInstalled, mcpConfigured, hookEvents: events, manifestPresent: !!manifest };
+}
