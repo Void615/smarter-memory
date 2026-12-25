@@ -1,0 +1,35 @@
+{
+  "provider": {
+    "type": "codex",
+    "model": null
+  },
+  "agent": {
+    "type": "codex",
+    "task_timeout_ms": 1800000,
+    "codex": {
+      "bin": "codex",
+      "sandbox": "workspace-write",
+      "native_memories": false,
+      "bypass_hook_trust": true,
+      "auth_source": "~/.codex/auth.json",
+      "extra_args": []
+    }
+  },
+  "condition": "smarter-memory",
+  "condition_note": "Override with --condition none|native to run the 3x3 condition matrix. smarter-memory installs hooks + MCP into an isolated CODEX_HOME per sequence and disables native memories.",
+  "memory": {
+    "llm_mode": "codex",
+    "drain_timeout_ms": 120000
+  },
+  "grader": {
+    "type": "swebench",
+    "swebench": {
+      "max_workers": 2
+    }
+  },
+  "run": {
+    "sequences": null,
+    "limit": null,
+    "resume": true
+  }
+}

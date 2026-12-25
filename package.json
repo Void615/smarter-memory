@@ -46,7 +46,10 @@
     "test:e2e": "npm run build && npm run build:test && node --test dist-test/test/e2e.test.js",
     "prepack": "npm run build",
     "prepublishOnly": "npm test",
-    "demo": "bash scripts/demo.sh"
+    "demo": "bash scripts/demo.sh",
+    "eval:smoke": "node eval/cli.mjs smoke",
+    "eval:test": "node --test eval/test/*.test.mjs",
+    "eval:doctor": "node eval/cli.mjs doctor"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

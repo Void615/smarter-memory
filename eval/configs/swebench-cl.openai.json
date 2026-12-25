@@ -1,0 +1,29 @@
+{
+  "provider": {
+    "type": "openai",
+    "model": "gpt-4.1-mini",
+    "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY",
+    "temperature": 0,
+    "max_tokens": 4096,
+    "timeout_ms": 120000
+  },
+  "agent": {
+    "type": "mini",
+    "max_steps": 40,
+    "command_timeout_ms": 60000,
+    "task_timeout_ms": 1800000
+  },
+  "condition": "none",
+  "grader": {
+    "type": "swebench",
+    "swebench": {
+      "max_workers": 2
+    }
+  },
+  "run": {
+    "sequences": null,
+    "limit": null,
+    "resume": true
+  }
+}
