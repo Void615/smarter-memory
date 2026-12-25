@@ -1,0 +1,30 @@
+# 文档中心
+
+> 先看 [README](../README.md) 30 秒了解项目，再按下面的地图跳转。
+> 维护约定（改代码要同步改哪篇、口径词表、发版/体检清单）见 [maintenance.md](./maintenance.md)。
+
+## 按目的选文档
+
+| 你想…… | 看这篇 | 读完能得到 |
+| --- | --- | --- |
+| 3 分钟看懂这个产品是什么、凭什么不一样 | [README](../README.md) → [product.md](./product.md) §1–§4 | 一句话定位、F1–F6 特征、边界与非目标 |
+| 马上把它跑起来 | [quickstart.md](./quickstart.md) 路径 A / B | 离线 demo（5 分钟）或接入真实 Codex 的完整步骤与预期输出 |
+| 知道它「不做什么」、对外该怎么讲 | [product.md](./product.md) §5、§12–§13 | 功能边界、术语表、表述红线 |
+| 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、读写路径、守卫、Markdown 回填、成本杠杆 |
+| 查命令/环境变量/Hook/MCP/SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、schema、env 全表 |
+| 做评测或验收 | [evaluation.md](./evaluation.md) | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 |
+| 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | 12 条 ADR、已知限制、未决问题 |
+| 维护文档 / 发版 | [maintenance.md](./maintenance.md)、[CHANGELOG](../CHANGELOG.md) | 改动→文档映射表、发版检查单、文档体检清单 |
+| 看 5 分钟 demo 怎么跑的 | [scripts/demo.sh](../scripts/demo.sh) | 可执行的路径 A（MockRunner，不碰真实环境） |
+
+## 文档体检记录
+
+| 日期 | 结论 |
+| --- | --- |
+| 2026-12-25 | **首次体检**：此前仓库只有单文件 `README.md`（35 KB），无 `docs/`。问题：① 缺独立的产品口径（定位、边界、F1–F6、术语、表述红线）；② 缺「按角色/步骤」的快速上手（只有大段说明，没有可一键跑的离线路径）；③ 缺契约速查表与维护约定（CLI/env/schema 混在 README 里）；④ 缺 CHANGELOG 与 ADR。**已补**：拆分为本目录 7 篇专题 + 索引（本文件）+ CHANGELOG + `scripts/demo.sh`（已在干净临时目录实测通过）；README 重写为入口页；修正 3 处与代码不符的表述（未发布的 npm 安装命令被当作主路径、`LLM=auto` 语义、`SMARTER_MEMORY_DEBUG` 实际未消费）。 |
+
+## 文档结构约定
+
+- `docs/` 下文件名固定，不改名、不移动；新增文档需同时更新本文件与 [maintenance.md](./maintenance.md) §1/§2。
+- 事实（默认值、字段名、权重、命令输出）只在 `contracts.md` / `architecture.md` 写一次，其它文档链接引用。
+- 产品口径只在 `product.md` 改；对外文案（README、分享、Issue 模板）以它为准。

@@ -1,0 +1,125 @@
+# 设计决策记录（ADR）与已知限制
+
+> 每条记录：**背景 → 决策 → 理由 → 代价 → 替代方案**。新增架构决策请按 D13、D14… 追加，不要改写历史条目（要推翻就新增一条并标注 Supersedes）。
+> 实现细节见 [architecture.md](./architecture.md)，接口见 [contracts.md](./contracts.md)。
+
+---
+
+## D1 · SQLite 为真源，Markdown 为可手改视图
+
+- **背景**：需要可溯源（revisions）、可检索（triggers/status/protection）、并发安全，同时用户要求「能看见、能直接改」。
+- **决策**：`memory.db`（`node:sqlite`）存全部状态；每类渲染成一个 Markdown 文件；写操作后重渲染；读前用 `sha256` 对比 `md_files.last_hash` 检测手改并回填（`protection=2`）。
+- **理由**：单文件数据库零运维、事务完整；Markdown 可读可 diff 可编辑，满足「最小掌控」。
+- **代价**：需要维护解析/回填逻辑与锚点格式；手改只支持在 `sm:item` 锚点内编辑（自由文本不入库）。
+- **替代方案**：纯 Markdown 文件（无结构化查询/版本表，难做守卫与并发）；纯 DB（人不可见，违背 F6）。
+
+## D2 · 懒启动单实例 daemon + Unix Socket
+
+- **背景**：5 个 Hook 都是短命进程，每次启动若各自打开 SQLite、跑队列，会竞争、变慢且无法后台沉淀。
+- **决策**：Hook / MCP / CLI 都是薄壳，全部经 Unix Socket 调同一个 daemon；首次访问时 `spawnDaemon()` 懒启动（最多等 2.5 s），空闲 60 s 退出；并发启动由 socket 监听互斥。
+- **理由**：单写者简化一致性；队列/去抖/LLM 调用在 daemon 内串行编排；空闲退出不占资源。
+- **代价**：多一跳 socket 与启动延迟；Windows 不适用（v0.1.0 只支持 macOS/Linux）；需处理 stale socket 与 pid。
+- **替代方案**：每个 Hook 直接读写 SQLite + 独立进程做沉淀（锁竞争、去抖难做、无统一队列）。
+
+## D3 · 读路径 0-LLM，全部 fail-open，会话级去重
+
+- **背景**：IDE/CLI 里任何 50 ms 以上的 Hook 延迟都会被用户感知；Hook 挂掉绝不能弄坏会话。
+- **决策**：Hook 的匹配/打分/摘要全是本地词法规则；预算 10–25 ms；任何错误/超时吞掉并 `exit 0`；同一 `session_id|event|item_id` 只推一次（`pushes` 表）；SessionStart 摘要确定性排序、无时间戳（保 Prompt Cache）。
+- **理由**：读路径稳定、可预测、零边际成本；fail-open 是硬红线。
+- **代价**：召回质量受限于 triggers 写得好不好；需要 schema 约束 + 沉淀时让 LLM 产出具体 triggers。
+- **替代方案**：每次 Hook 调用 LLM 判断相关性（延迟/成本/可用性都不可接受）；向量检索（需要 embedding 服务与索引，V1 规模不需要）。
+
+## D4 · 固定四类记忆 + 项目级作用域
+
+- **背景**：PRD 明确四类业务记忆（nav / convention / pitfall / recent），范围是「项目」，不是个人或团队。
+- **决策**：`CATEGORIES` 固定 4 个；每项目独立 `project_key`（`p_<sha1(project_id)[:10]>`，无法识别为 `p_default`）；不做跨项目、不做团队共享。
+- **理由**：每类有明确 goal/admit/deny，提示词与守卫可专门化；项目隔离避免把 A 仓库的约定污染到 B。
+- **代价**：通用知识/个人偏好无处安放（有意为之）；跨项目复用需后续设计。
+- **替代方案**：自由 tag/类别（提示词与判定标准难稳定）；全局单库（污染与隐私问题）。
+
+## D5 · 确定性防回滚守卫（applyOps）
+
+- **背景**：LLM 会重复提取旧会话结论，若无条件写回，用户或 agent 刚纠正的结论会被旧事实覆盖（回滚）。
+- **决策**：LLM 只产候选 op，落库前由 `applyOps` 裁决：`protection ≥ 1` 不可 update/invalidate（`blocked_protected`）；invalidated 不可复活（`blocked_resurrect`）；目标不存在/跨项目拒绝（`missing_item`）；无保护的同名 create 降级为 merge。
+- **理由**：把「不信任 LLM 输出」做成代码规则而不是提示词祈愿；守卫命中进 `trace.guards` 可观测。
+- **代价**：LLM 对已保护条目的修正建议会被静默丢弃（只能由人改或 agent 通过 `memory_mutate` 显式改）。
+- **替代方案**：把保护信息写进提示词让模型「自己别改」（不可靠，无法测试）。
+
+## D6 · 纠偏分权：agent=protection 1，human=2，只升不降
+
+- **背景**：agent 可以在任务中发现记忆过时并纠偏（F4），人必须有更高优先级（F6）。
+- **决策**：MCP `memory_mutate` 固定 `actor=agent` → `protection=1`；CLI `mutate` `actor=human` → `protection=2`；Markdown 手改 → `protection=2`；换行成 `source=agent|human_cli|human_markdown`、revision action 记 `${actor}_update|invalidate`；没有任何路径降低 protection。
+- **理由**：来源与权限一一对应，便于审计与评测；protection 2 是「最终裁决」。
+- **代价**：agent 无法纠正人的错误（需要人再改）；无法「解锁」条目（只能作废或人工改）。
+- **替代方案**：统一 protection 由时间戳决定（无法表达来源权威性）。
+
+## D7 · `codex exec` 复用用户 Codex 额度，并做隔离与能力探测
+
+- **背景**：产品不引入第二套模型密钥；用户机器上已有登录好的 Codex CLI。
+- **决策**：`CodexRunner` 调 `codex exec --json --ephemeral --disable hooks --sandbox read-only --output-schema <file> [--no-read-memories | -c features.memories=false] [ -m model]`；首次探测 `--no-read-memories` 支持情况，缺失则回退 `-c features.memories=false`；子进程 env 注入 `SMARTER_MEMORY_INTERNAL=1` 防递归；超时 180 s。
+- **理由**：零密钥、零网络凭据、与用户订阅一致；`--no-read-memories` 避免沉淀调用被 Codex 自己的记忆干扰；`--disable hooks` + 内部标记避免递归触发。
+- **代价**：每次沉淀与 Judge 都是完整的一次 `codex exec`（启动开销几秒）；无 Codex 登录则写路径不可用（测试用 Mock）。
+- **替代方案**：直连 OpenAI API（需要用户另配 key，隐私与计费都更复杂）。
+
+## D8 · Stage1 确定性压缩 + 四类局部 DAG + 条件 reconcile
+
+- **背景**：原始会话轨迹长、噪声多；整库一次性抽取既贵又容易互相干扰。
+- **决策**：先纯函数压缩（保留用户/助手近期消息、命令成败、涉及文件、关键行，fixture 实测 ≥70% 压缩率）；再按信号门控，每类独立 DAG：`extract` →（仅当出现 update/invalidate、同批重名或与现有 active 标题冲突时）`reconcile` → `applyOps`；无信号类不调 LLM。
+- **理由**：成本可控（四杠杆）、每类提示词专注、失败隔离（单类失败不影响其他类）。
+- **代价**：Stage1 规则会漏掉非典型信号（例如没有关键词的隐性约定）；reconcile 触发条件保守，可能留下重复候选。
+- **替代方案**：全库单次抽取（token 大、跨类干扰）；trigram/向量预处理（V1 不引入索引）。
+
+## D9 · 双 Runner（CodexRunner + MockRunner），`auto` 暂等同 `codex`
+
+- **背景**：端到端测试与离线 demo 不能依赖真实登录的 Codex；同时要保证生产走真实通道。
+- **决策**：`SMARTER_MEMORY_LLM`：`codex`（默认）与 `auto` 都用 `CodexRunner`（`auto` 当前不做可用性探测，行为同 `codex`）；`mock` 用确定性启发式（从 prompt 的事实包/候选里按正则生成 ops/相关度）。
+- **理由**：Mock 输出确定、依赖 prompt 结构，可验证完整链路；用户可见行为与真实通道同构。
+- **代价**：Mock 不能替代真实模型的召回质量；`auto` 语义名不副实（文档已注明，后续可加探测）。
+- **替代方案**：只用一个 Runner + 录制回放（fixture 维护成本高，覆盖场景窄）。
+
+## D10 · Stop 只入队 + 去抖 + spool 兜底
+
+- **背景**：Stop Hook 有 10 ms 预算，不能同步做 LLM 沉淀；daemon 可能刚好不在。
+- **决策**：Stop 只把 payload 交给 daemon 入 `jobs` 表；worker 去抖 1.5 s 后执行；daemon 连接失败时 Hook 同步写 `spool/<ts>-<pid>.json`，daemon 启动时转成 job 并删除。
+- **理由**：会话结束零等待；不丢沉淀；幂等由 `sessions` 表保证（重复入队会 `already_deposited` 跳过）。
+- **代价**：结束会话后需要 2–3 秒才看到 `deposits` +1；极短时间内 daemon 反复崩溃时 spool 只是文件（无重试退避）。
+- **替代方案**：Stop 同步执行（违反预算）；依赖外部消息队列（部署复杂度高）。
+
+## D11 · Markdown 用 HTML 注释锚点 + hash 检测手改
+
+- **背景**：回填需要可靠识别每条记忆的边界与身份，同时用户可能增删改条目。
+- **决策**：每条目为 `<!-- sm:item {"id","protection","status"} --> ## 标题 … --- … <!-- /sm:item -->`；`sha256` 存 `md_files.last_hash` 判断是否手改；手改 = 更新/恢复 status/新建（id 符合 `itm_[a-z0-9]{4,32}`）/删除 → invalidated；全部 `protection=2`。
+- **理由**：注释不可见、可逆、可解析；hash 比对避免把程序自己的写入误判成手改。
+- **代价**：用户删掉锚点注释就只能算「删除」（会 invalidate 该条）；不能给条目改名 id。
+- **替代方案**：按标题匹配回填（重名/改标题即失配）；front-matter YAML（人改容易破坏格式）。
+
+## D12 · 幂等增量 install + 首次快照 manifest（精确还原）
+
+- **背景**：install 要可反复执行、不能破坏用户已有的 hooks/其他 MCP server；uninstall 要能恢复原状。
+- **决策**：`hooks.json` 只为 5 个事件各追加/替换「我们」的条目（`statusMessage=smarter-memory` 或命令含 `hook.js` 判定），保留其他 hook；`config.toml` 只操作 `# >>> smarter-memory (managed) >>>` 托管块；`install-manifest.json` 记录**首次**安装前是否存在文件/事件列表/哈希（二次安装保留首次快照，不覆盖）；uninstall 按 manifest 删除空壳文件或恢复原内容。
+- **理由**：可逆是「可反悔」红线的落地；多 MCP server 共存是常态。
+- **代价**：卸载只移除「我们的」条目与托管块，不整文件覆盖——因此 install 之后用户新增的其他 hook 会被保留；manifest 丢失时仍可按特征移除，但无法判断 `hooks.json`/`config.toml` 是原本就存在还是我们创建的（此时保留文件，不删除）。
+- **替代方案**：纯“只加不删”卸载（会残留我们自己的条目）；整文件备份恢复（会丢掉 install 之后用户新增的其他配置）。
+
+---
+
+## 已知限制（非决策，是当前边界）
+
+| 限制 | 影响 | 备注 |
+| --- | --- | --- |
+| 仅 macOS / Linux（Unix Socket） | Windows 不可用 | 规划 |
+| 单 daemon 串行处理 | 写任务排队，不影响读 | 读路径受 LLM 调用阻塞吗？daemon 异步处理，单条长 LLM 不阻塞其他 RPC（Node 事件循环） |
+| `state_*.sqlite` schema 靠列名启发式 | Codex 升级改表名会回退 `p_default` | 有 JSONL 兜底 |
+| Judge 依赖 Codex 输出符合 JSON Schema | 不合规 → `judge_fallback`（词法序） | 不阻塞 |
+| 无「记忆整理器」 | 长期使用条目可能变多，靠摘要/推送截断控预算 | 规划 |
+| `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
+| `auto` 无探测 | 与 `codex` 同路径 | 文档已注明 |
+| M4 评测脚手架缺失 | 3×3 矩阵目前需手工跑 | 见 evaluation.md |
+
+## 未决问题（Open Questions）
+
+1. **多宿主**：MCP 部分天然通用；hooks 适配层（Claude Code 等）是否值得做？
+2. **跨项目记忆**：哪些类型的记忆（如工具链避坑）应该跨项目？隐私与污染如何隔离？
+3. **条目治理**：是否需要定期合并/淘汰（以及是否需要 LLM 参与）？
+4. **windows 支持**：命名管道 vs 文件锁兜底。
+5. **npm 发布**：待用户提供 npm token；发布前需更新 README 状态与 quickstart 安装路径。
