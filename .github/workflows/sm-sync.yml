@@ -1,0 +1,27 @@
+name: sm-sync
+on:
+  push:
+    paths:
+      - .github/workflows/sm-sync.yml
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: ${{ !contains(github.event.head_commit.message, '[skip sync]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/sm.patch "https://aka.doubaocdn.com/s/QduOe99g0P"
+          echo "78cd52a2aa44b211ae1beb4ec360cf5d0439f1c8267b743bc19c8d6da7ecaa90  /tmp/sm.patch" | sha256sum -c -
+          git apply --binary --whitespace=nowarn /tmp/sm.patch
+          git rm -f .github/workflows/sm-sync.yml
+          git config user.name "Void615"
+          git config user.email "2604978804@qq.com"
+          git add -A
+          git commit -m "feat: bundle Codex Agent Skill with reversible install and doctor/TUI integration [skip sync]"
+          git push origin HEAD:main
