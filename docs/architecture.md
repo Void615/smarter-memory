@@ -9,7 +9,7 @@
 3. **单实例 daemon**：懒启动、Unix Socket、空闲 60 s 退出；Hook / MCP / CLI 都是薄壳。
 4. **写路径必须过守卫**：LLM 只产出候选 op；落库由 `validateOps` + `applyOps` 的确定性规则裁决。
 5. **本地边界**：数据只在 `$SMARTER_MEMORY_HOME`；唯一的外呼是沉淀/精排时以用户自己的 Codex 配额跑 `codex exec`，并复用其本地 `CODEX_HOME` 配置（provider/model/auth），产品不保存独立 API key。
-6. **可逆安装**：只动 `hooks.json`（追加 5 个事件条目）与 `config.toml`（托管块）；`uninstall` 精确还原。
+6. **可逆安装**：只动 `hooks.json`（追加 5 个事件条目）、`config.toml`（托管块）与用户级 `~/.agents/skills/smarter-memory/SKILL.md`；`uninstall` 精确还原（用户改过的 skill 保留）。
 
 ## 2. 组件图
 
@@ -48,7 +48,7 @@
                         或 MockRunner（测试/离线）
 ```
 
-> 客户端薄壳共四类：Codex Hook、Codex MCP、CLI 命令与 TUI（`smarter-memory tui`）；它们都经同一个 Unix Socket 调 daemon，不各自读写数据库。
+> 客户端薄壳共四类：Codex Hook、Codex MCP、CLI 命令与 TUI（`smarter-memory tui`）；它们都经同一个 Unix Socket 调 daemon，不各自读写数据库。另有一份随 `install` 写入用户级 `.agents/skills` 的 Codex Agent Skill（说明而非进程）：教 Codex 何时查/纠偏记忆、真相优先级与协助用户操作。
 
 ## 3. 进程模型与生命周期
 
@@ -78,7 +78,7 @@
 - **一次性冷启**：引导第 3 步调 `onboarding_plan`（只读预览最近 k 个会话与已有记忆数）→ 第 4 步调 `bootstrap`（与 CLI 同一 RPC，幂等）→ `onboarding_complete` 写完成态与 `kind=onboarding` 计量。跳过的路径写 `summary.skipped=true`。之后增量沉淀仍由 Stop Hook 负责。
 - **重置**：维护页「重新运行首次引导」或 `tui --reset-onboarding` 调 `onboarding_reset`，只删 4 个 onboarding meta 键并记 `detail.action=reset`，不清 items/revisions/Markdown；冷启本身幂等，已沉淀 session 会跳过。
 - **渲染与状态机**：`tui/types.ts`（UiState/表单/引导步骤）、`tui/selectors.ts`（列表/搜索/计数/时间/保护标签）、`tui/render.ts`（纯函数 `renderScreen(state, cols, rows)`，含主界面 5 页与帮助/引导页）、`tui/text.ts`（CJK 宽度、截断、换行、ANSI）、`tui/app.ts`（raw mode、键盘状态机、RPC、toast/spinner/resize、非 TTY 拒绝）。
-- **产品口径**：冷启是引导过程中的一次性过程，主界面不设“随时再冷启”入口；CLI `bootstrap` 保留为自动化/评测/高级入口。详见 [tui.md](./tui.md)。
+- **产品口径**：冷启是引导过程中的一次性过程，主界面不设“随时再冷启”入口；CLI `bootstrap` 保留为自动化/评测/高级入口。引导维护页的 `install` 与引导检查页共用共享安装器（一并写入/更新 Codex skill）。详见 [tui.md](./tui.md)。
 
 ## 4. 数据模型
 
@@ -298,7 +298,8 @@ codex exec --json --ephemeral --disable hooks --sandbox read-only \
 | Markdown | `markdown.ts` | 渲染、解析、同步回填 |
 | Daemon | `daemon/server.ts`, `client.ts`, `entry.ts` | Socket 服务、RPC 路由、job worker；客户端连接/懒启动 |
 | 外壳 | `shell/hook.ts`, `shell/mcp.ts` | Hook 入口（fail-open）、MCP stdio 服务器 |
-| 安装 | `installer.ts` | hooks.json / config.toml 幂等安装与精确卸载 |
+| Codex skill | `skills/smarter-memory/SKILL.md` | 随包分发的用户级 Agent Skill（`install` 复制到 `~/.agents/skills`；指导 memory_search/mutate 与用户引导） |
+| 安装 | `installer.ts` | hooks.json / config.toml / 用户级 Codex skill 幂等安装、dry-run 与精确卸载（manifest 备份/恢复） |
 | CLI | `cli.ts` | 全部子命令（含 `tui`、`doctor`、`bootstrap`） |
 | 版本 | `version.ts` | 版本号唯一来源（`package.json` 同步） |
 

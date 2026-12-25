@@ -111,7 +111,7 @@ node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --agent mini --cond
 | --- | --- | --- |
 | `none`（A 无 Memory） | 隔离 `CODEX_HOME` 继承本地 `config.toml`（provider/model 原样保留）+ 安全合并 `[features] memories = false`，不装本产品 | mini / codex |
 | `native`（B Codex Native） | 隔离 `CODEX_HOME` 继承本地配置 + 合并 `memories = true`，不装本产品 | 仅 codex |
-| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入本地 `auth.json` → 写入继承本地 provider/model 的 `config.toml` 并合并 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `node dist/cli.js install --codex-home <home>` 写入 5 个 Hook + MCP 托管块（不会重复 `[features]`）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME` 与 `SMARTER_MEMORY_SOCKET` | 仅 codex |
+| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入本地 `auth.json` → 写入继承本地 provider/model 的 `config.toml` 并合并 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `node dist/cli.js install --codex-home <home>` 写入 5 个 Hook + MCP 托管块 + 隔离的 Codex skill（`SMARTER_MEMORY_AGENTS_HOME` 指向序列目录，不会重复 `[features]`）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME`、`SMARTER_MEMORY_AGENTS_HOME`（skill）与 `SMARTER_MEMORY_SOCKET` | 仅 codex |
 
 关键隔离与续接语义（`eval/lib/memory.mjs`、`eval/lib/runner.mjs`）：
 

@@ -27,6 +27,7 @@ test('installer: incremental install preserves user hooks/config and uninstall r
     home: sb.home,
     codexHome: sb.codexHome,
     manifestPath: path.join(sb.home, 'install-manifest.json'),
+    skillsDir: path.join(sb.root, 'agents', 'skills'),
   });
 
   // dry-run must not touch files
@@ -91,6 +92,7 @@ test('installer: on a fresh Codex home, uninstall deletes the files it created',
     home: sb.home,
     codexHome: sb.codexHome,
     manifestPath: path.join(sb.home, 'install-manifest.json'),
+    skillsDir: path.join(sb.root, 'agents', 'skills'),
   });
   const hooksPath = path.join(sb.codexHome, 'hooks.json');
   const configPath = path.join(sb.codexHome, 'config.toml');
@@ -106,6 +108,8 @@ test('installer: on a fresh Codex home, uninstall deletes the files it created',
   assert.equal(un.hooksFileDeleted, true);
   assert.equal(un.configBlockRemoved, true);
   assert.equal(un.configFileDeleted, true);
+  assert.equal(un.skillRemoved, true);
+  assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory', 'SKILL.md')), false);
   assert.equal(fs.existsSync(hooksPath), false);
   assert.equal(fs.existsSync(configPath), false);
   assert.equal(fs.existsSync(cfg.manifestPath), false);
@@ -119,6 +123,7 @@ test('installer: refuses to clobber an invalid hooks.json', () => {
     home: sb.home,
     codexHome: sb.codexHome,
     manifestPath: path.join(sb.home, 'install-manifest.json'),
+    skillsDir: path.join(sb.root, 'agents', 'skills'),
   });
   assert.throws(() => install(cfg), /hooks\.json is not valid JSON/);
   cleanupSandbox(sb);

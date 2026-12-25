@@ -36,6 +36,7 @@ export function makeSandbox(name: string): Sandbox {
   const env: NodeJS.ProcessEnv = {
     SMARTER_MEMORY_HOME: home,
     SMARTER_MEMORY_CODEX_HOME: codexHome,
+    SMARTER_MEMORY_AGENTS_HOME: path.join(root, 'agents'),
     SMARTER_MEMORY_LLM: 'mock',
     SMARTER_MEMORY_DEBOUNCE_MS: '60',
     SMARTER_MEMORY_IDLE_TIMEOUT_MS: '60000',

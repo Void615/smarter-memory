@@ -41,7 +41,7 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding] [--no-color]
 | 步骤 | 页面 | 内容与操作 |
 | --- | --- | --- |
 | 1/4 | 欢迎与产品概述 | 产品一句话、四类记忆（导航 / 约定 / 避坑 / 动态）、“为什么冷启只在这里做一次”；`Enter` 开始环境检查 |
-| 2/4 | 环境检查 | 展示 `doctor` 检查结果（本地 Codex provider、hooks、MCP、daemon 等）；`i` 自动安装/修复 hooks 与 MCP，`r` 重查，`Enter` 继续 |
+| 2/4 | 环境检查 | 展示 `doctor` 检查结果（本地 Codex provider、hooks、MCP、skill、daemon 等）；`i` 自动安装/修复 hooks、MCP 与 Codex skill，`r` 重查，`Enter` 继续 |
 | 3/4 | 选择项目与冷启范围 | 显示项目解析结果、最近 k 个会话（已沉淀 / 待沉淀）、现有活跃记忆数；`←/→` 调 k（1–20），`e` 修改项目目录，`r` 重扫，`Enter` 开始冷启，`s` 跳过冷启 |
 | 3/4 | 正在冷启 | 调用 daemon `bootstrap`（使用本地 Codex provider / `SMARTER_MEMORY_LLM` 配置），显示 spinner；完成后进入结果页 |
 | 4/4 | 完成 | 展示选中/处理会话数、新增/更新/作废/守卫命中、LLM 调用与 tokens、耗时；`Enter` 完成引导并进入主界面 |
@@ -62,7 +62,7 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding] [--no-color]
 | `2` | 记忆 | 四类记忆列表（`Tab` 切分类、`a` 显示/隐藏已作废、`/` 过滤、`↑↓` 选择、`Enter` 查看详情）；详情页 `e` 编辑、`i` 作废、`s` 同步 Markdown |
 | `3` | 检索 | 输入查询词走 `memory_search` 三段深查；`↑↓` 选择结果，`Enter` 跳到记忆详情查看，`/` 修改查询 |
 | `4` | 状态 | daemon 状态、本地 Codex provider 解析结果（config 路径、provider/model/base_url/wire_api/auth）、doctor 自检、计量（LLM 调用/tokens、hooks、searches、deposits、mutations 等） |
-| `5` | 维护 | `↑↓` 选择、`Enter` 执行：安装/修复 hooks 与 MCP、同步 Markdown 手工修改、重新运行首次引导、清空当前项目记忆（需输入 `yes` 确认）、停用/启用插件 |
+| `5` | 维护 | `↑↓` 选择、`Enter` 执行：安装/修复 hooks、MCP 与 Codex skill、同步 Markdown 手工修改、重新运行首次引导、清空当前项目记忆（需输入 `yes` 确认）、停用/启用插件 |
 | `?` | 帮助 | 全局键位、记忆浏览/详情、检索与关键概念（protection 语义、冷启定位、读写路径） |
 
 全局键：`1–5` 切页；`r` 刷新当前页；`?` 打开帮助（任意键关闭）；`Esc` 逐级返回（详情 → 列表 → 概览）；`q` 退出（引导中 `Esc`/`q` 退出）；`Ctrl+C` 强制退出。
@@ -84,7 +84,7 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding] [--no-color]
 
 - **状态页**：展示 daemon、本地 Codex provider、`doctor` 检查项、计量摘要；`r` 重新拉取。
 - **维护页**：
-  - `install`：调用共享安装器幂等写入 5 个 Hook 与 MCP 托管块；
+  - `install`：调用共享安装器幂等写入 5 个 Hook、MCP 托管块与用户级 Codex skill；
   - `sync`：同记忆同步；
   - `reonboard`：调用 `onboarding_reset`，只删除 4 个 onboarding meta 键并记 `action=reset` 计量，**不动 items/revisions/Markdown**；随后进入首次引导；
   - `clear`：调用 `clear_project` 清空当前项目记忆（需输入 `yes` 二次确认，危险操作）；
@@ -111,4 +111,4 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding] [--no-color]
 
 - `test/unit-tui.test.ts`：文本宽度/截断/换行、选择器、引导/主界面/帮助/小终端渲染。
 - `test/unit-onboarding.test.ts`：`onboarding_plan → complete → bootstrap → reset` 生命周期，验证重置只清引导标记不清记忆；`tui` 非 TTY 退出码 1。
-- `npm test` 共 42 项（含上述新增）；`npm run eval:test` 35 项；`npm run eval:smoke` 13 项检查。
+- `npm test` 共 45 项（含上述新增与 skill 测试）；`npm run eval:test` 35 项；`npm run eval:smoke` 13 项检查。

@@ -16,6 +16,7 @@ DEMO="$(mktemp -d /tmp/sm-demo.XXXXXX)"
 export SMARTER_MEMORY_HOME="$DEMO/home"
 export SMARTER_MEMORY_CODEX_HOME="$DEMO/codex"
 export SMARTER_MEMORY_SOCKET="$DEMO/daemon.sock"
+export SMARTER_MEMORY_AGENTS_HOME="$DEMO/agents"
 export SMARTER_MEMORY_LLM=mock
 export NODE_NO_WARNINGS=1
 

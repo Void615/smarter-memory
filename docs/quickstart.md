@@ -30,8 +30,8 @@ bash scripts/demo.sh
 
 | 步骤 | 做什么 | 你会看到 |
 | --- | --- | --- |
-| 1 | `install` | `Installed Smarter Memory hooks into …/codex/hooks.json`；提示 Codex 需信任一次 Hook |
-| 2 | `doctor` | `[PASS] node_version / node_sqlite / hooks / mcp / llm_mode`；`daemon`、`codex_login` 为 WARN 也正常 |
+| 1 | `install` | `Installed Smarter Memory hooks into …/codex/hooks.json`；写入 MCP 托管块与 Codex skill；提示 Codex 需信任一次 Hook |
+| 2 | `doctor` | `[PASS] node_version / node_sqlite / hooks / mcp / skill / llm_mode`；`daemon`、`codex_login` 为 WARN 也正常 |
 | 3 | `bootstrap --k 1` | `Sessions: selected=1 processed=1 skipped=0`；四类各 `extract(1 ops) → reconcile:skip → apply(1 ops)`，`created=1` |
 | 4 | `list` | 4 条：约定 / 导航 / 避坑 / 动态 |
 | 5 | `search "npm test 失败"` | `strategy=short_circuit results=1 … routed=pitfall`（不调 LLM，`tokens=0/0`） |
@@ -68,7 +68,7 @@ alias sm="node $(pwd)/dist/cli.js"
 smarter-memory install --dry-run
 ```
 
-会打印将写入 `hooks.json` 的 5 个事件与 `config.toml` 的托管块，不改文件。
+会打印将写入 `hooks.json` 的 5 个事件、`config.toml` 的托管块与 Codex skill 目标路径，不改文件。
 
 ### B3 正式安装
 
@@ -76,10 +76,11 @@ smarter-memory install --dry-run
 smarter-memory install
 ```
 
-改动只有两处（其余内容原样保留，`install` 幂等）：
+改动有三处（其余内容原样保留，`install` 幂等）：
 
 - `~/.codex/hooks.json`：为 `SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop` 各追加一条指向 `<node> <dist/shell/hook.js> <Event>` 的条目；
-- `~/.codex/config.toml`：追加 `[mcp_servers.smarter-memory]` 托管块（`command = node`，`args = [dist/shell/mcp.js]`）。
+- `~/.codex/config.toml`：追加 `[mcp_servers.smarter-memory]` 托管块（`command = node`，`args = [dist/shell/mcp.js]`）；
+- `~/.agents/skills/smarter-memory/SKILL.md`：写入随包分发的 Codex Agent Skill（若已有同名 skill，先把原内容记入 manifest，`uninstall` 时还原；重装幂等）。
 
 ### B4 自检
 
@@ -98,6 +99,7 @@ smarter-memory doctor
 [PASS] data_home      /Users/you/.smarter-memory writable
 [PASS] hooks          5 events in /Users/you/.codex/hooks.json
 [PASS] mcp            mcp_servers.smarter-memory configured in /Users/you/.codex/config.toml
+[PASS] skill          Codex skill installed at /Users/you/.agents/skills/smarter-memory/SKILL.md
 [PASS] llm_mode       codex exec (codex)
 ```
 
@@ -118,7 +120,9 @@ cd /path/to/your/repo            # 到你日常用 Codex 的项目目录
 smarter-memory tui
 ```
 
-首次运行会进入四步引导：`欢迎与产品概述 → 环境检查（可按 i 安装/修复 hooks 与 MCP）→ 选择项目与最近 k 个会话（←/→ 调 k，e 改目录，Enter 开始，s 跳过）→ 冷启结果`。完成后写入引导标记，并进入主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助）。以后再次运行 `tui` 直接进入主界面，不会重复引导。
+首次运行会进入四步引导：`欢迎与产品概述 → 环境检查（可按 i 安装/修复 hooks、MCP 与 skill）→ 选择项目与最近 k 个会话（←/→ 调 k，e 改目录，Enter 开始，s 跳过）→ 冷启结果`。完成后写入引导标记，并进入主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助）。以后再次运行 `tui` 直接进入主界面，不会重复引导。
+
+安装同时写好的 Codex skill 会指导 Codex 在后续会话里按需调用 `memory_search` / `memory_mutate`、遵守真相优先级，并在你问「怎么开启/改记忆」时引导使用 TUI、doctor、status；无需手动复制提示词。
 
 需要纯脚本或给别人演示时仍可用 CLI `bootstrap`（与引导中的冷启同一 RPC，同样幂等）：
 

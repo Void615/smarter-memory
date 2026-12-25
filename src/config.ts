@@ -13,6 +13,7 @@ export interface AppConfig {
   logPath: string;
   disableFlagPath: string;
   manifestPath: string;
+  skillsDir: string;
   idleTimeoutMs: number;
   debounceMs: number;
   hookBudgetsMs: Record<string, number>;
@@ -65,6 +66,7 @@ export function getConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     logPath: path.join(home, 'daemon.log'),
     disableFlagPath: path.join(home, 'disabled'),
     manifestPath: path.join(home, 'install-manifest.json'),
+    skillsDir: path.join(path.resolve(process.env.SMARTER_MEMORY_AGENTS_HOME || path.join(os.homedir(), '.agents')), 'skills'),
     idleTimeoutMs: envInt('SMARTER_MEMORY_IDLE_TIMEOUT_MS', 60_000),
     debounceMs: envInt('SMARTER_MEMORY_DEBOUNCE_MS', 1_500),
     hookBudgetsMs: {

@@ -6,7 +6,7 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · 单 npm 包 · 全本地
 
-> **状态**：v0.1.0 原型，M1–M3 已落地（底座、冷启与沉淀 DAG、在线消费与自愈），M4 评测基础设施已就绪（`eval/`，以 SWE-Bench-CL 为标准，本地 Codex config provider 与 `eval/` 统一复用，见 [eval/README.md](eval/README.md)），TUI 与一次性引导冷启已落地（见 [docs/tui.md](docs/tui.md)）。
+> **状态**：v0.1.0 原型，M1–M3 已落地（底座、冷启与沉淀 DAG、在线消费与自愈），M4 评测基础设施已就绪（`eval/`，以 SWE-Bench-CL 为标准，本地 Codex config provider 与 `eval/` 统一复用，见 [eval/README.md](eval/README.md)），TUI 与一次性引导冷启已落地（见 [docs/tui.md](docs/tui.md)），并随 `install` 配套写入一份 Codex Agent Skill（见 [docs/quickstart.md](docs/quickstart.md)）。
 > **npm 尚未发布**（发布暂缓）：请按下方「快速上手」从源码构建，或 `npm pack` 本地安装。
 
 ---
@@ -30,6 +30,7 @@
 | **全链路溯源** | 每次变更进 `revisions`（动作/来源/会话/前后快照）；搜索结果每条带 `sources` |
 | **零原生依赖、精确卸载** | 单个 TS 包 + Node 内置 `node:sqlite`；`install` 只往 `hooks.json` 与 `config.toml` 追加托管内容，`uninstall` 只移除自己的部分 |
 | **复用本地 Codex provider** | 记忆生成与评测都不带独立 API key：产品通过 `codex exec` 复用 `~/.codex/config.toml`（含自定义网关 `[model_providers.*]` / `openai_base_url`）与 `auth.json`；`eval/` 为每条序列隔离 `CODEX_HOME` 时继承同一份本地配置 |
+| **配套 Codex Agent Skill** | 仓库自带 `skills/smarter-memory/SKILL.md`，`install` 一并写到 `~/.agents/skills/smarter-memory/SKILL.md`：告诉 Codex 何时读摘要/轻推、何时 `memory_search` 深查、何时 `memory_mutate` 纠偏，以及如何引导你运行 TUI/doctor/status；卸载按 manifest 精确还原或清理 |
 | **TUI + 一次性引导冷启** | `smarter-memory tui` 提供产品概述、首次引导（环境检查 → 选项目 → 一次性冷启）、四类记忆浏览/编辑/作废、深查检索、状态与维护；冷启只在首次引导中做一次，之后由 Stop Hook 增量沉淀 |
 
 ## 它不是什么
@@ -37,7 +38,7 @@
 - **不是团队知识库 / 云服务**：单机、单用户、项目级隔离；不联网、无遥测。
 - **不是替代 `AGENTS.md`**：指令文件写「规矩」（应该怎么做），Smarter Memory 记「事实与教训」（这个项目实际什么样）。
 - **不是让模型自由写库的黑盒**：LLM 只产出候选 op，落库前必须通过 schema 校验 + 防回滚守卫；人可以通过 Markdown / CLI 直接接管。
-- **不是 Codex 的 fork**：只是 hooks + MCP 两个薄壳，卸载即还原；也不会改动 Codex 原生 memories 的行为。
+- **不是 Codex 的 fork**：只是 hooks + MCP 两个薄壳和一份 Codex Agent Skill，卸载即还原；也不会改动 Codex 原生 memories 的行为。
 
 ---
 
@@ -59,8 +60,8 @@ bash scripts/demo.sh
 # 在 smarter-memory 仓库根目录
 npm link                        # 暴露 smarter-memory 命令（失败可用 alias sm="node $(pwd)/dist/cli.js"）
 smarter-memory install --dry-run  # 先看会写入什么
-smarter-memory install            # 写入 ~/.codex/hooks.json（5 个事件）+ config.toml 托管块
-smarter-memory doctor             # 自检：codex 登录、hooks、mcp 等
+smarter-memory install            # 写入 ~/.codex/hooks.json（5 个事件）+ config.toml 托管块 + Codex skill
+smarter-memory doctor             # 自检：codex 登录、hooks、mcp、skill 等（11 项）
 
 # 到你日常用 Codex 的项目目录
 cd /path/to/your/repo
@@ -74,9 +75,9 @@ smarter-memory list               # 看看它记住了什么
 
 ### 3）TUI 首次引导（冷启是一次的）
 
-在项目目录运行 `smarter-memory tui`：首次启动进入四步引导（欢迎与产品概述 → 环境检查，可按 `i` 修复 hooks/MCP → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记；之后再打开 `tui` 直接进入主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助），需要给别的项目补冷启时从 **5 维护 → 重新运行首次引导** 进入（只重置引导标记，不清记忆）。详见 [docs/tui.md](docs/tui.md)。
+在项目目录运行 `smarter-memory tui`：首次启动进入四步引导（欢迎与产品概述 → 环境检查，含 skill，可按 `i` 修复 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记；之后再打开 `tui` 直接进入主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助），需要给别的项目补冷启时从 **5 维护 → 重新运行首次引导** 进入（只重置引导标记，不清记忆）。详见 [docs/tui.md](docs/tui.md)。
 
-完成首次引导/冷启后，运行一次 `codex`，在 `/hooks` 里**信任一次** smarter-memory 的 5 个 Hook（Codex 的硬性要求；别忘了）。
+完成首次引导/冷启后，运行一次 `codex`，在 `/hooks` 里**信任一次** smarter-memory 的 5 个 Hook（Codex 的硬性要求；别忘了）。Codex 会自动发现用户级 `~/.agents/skills/smarter-memory/SKILL.md`，需要时按 `description` 隐式加载，也可显式用 `$smarter-memory` 调用。
 
 验收：新会话开头出现 `<smarter-memory project="…">` 摘要（≤400 字）；提到相关文件/命令时出现 `<smarter-memory-hint>` 提示；让 Codex「用 memory_search 查一下…」能返回带 `sources` 的条目；结束会话等 2–3 秒，`smarter-memory status` 的 `deposits` +1。
 
@@ -97,7 +98,7 @@ smarter-memory show <item_id>                    # 条目 + 完整 revisions
 # 掌控
 smarter-memory status | disable | enable
 smarter-memory clear --yes                       # 只清当前项目
-smarter-memory uninstall                         # 还原 Codex 配置，保留记忆数据
+smarter-memory uninstall                         # 还原 Codex 配置与 skill，保留记忆数据
 ```
 
 ---
@@ -156,7 +157,7 @@ CLI（smarter-memory）/ TUI ─────────────────
 | **本地 Codex config 统一** | ✅ | 产品侧 `src/codex-config.ts` 解析本地 provider 并在 `doctor`/`status`/TUI 展示；`codex exec` 子进程显式继承 `CODEX_HOME`；`eval/` 隔离 `CODEX_HOME` 时继承本地 `config.toml` + `auth.json`，并支持 `provider.type=codex` 本地配置 provider（mini agent） |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 已就绪，等待发布凭证 |
 
-**已验证**：`npm test` 42/42 通过（27 单测 + 15 步 E2E，新增 codex-config、TUI 渲染、onboarding 一次性引导生命周期与非 TTY 行为）；`bash scripts/demo.sh` 在干净临时目录端到端通过；`npm run eval:smoke` 13/13 检查通过；`npm run eval:test` 35/35 通过（新增本地 Codex config 解析/合并/provider 测试）。
+**已验证**：`npm test` 45/45 通过（30 单测 + 15 步 E2E，新增 codex-config、TUI 渲染、onboarding 一次性引导生命周期、非 TTY 行为与 Codex skill 安装/还原）；`bash scripts/demo.sh` 在干净临时目录端到端通过；`npm run eval:smoke` 13/13 检查通过；`npm run eval:test` 35/35 通过（新增本地 Codex config 解析/合并/provider 测试）。
 
 ## FAQ
 
@@ -189,7 +190,7 @@ v0.1.0 不支持（依赖 Unix Socket），面向 macOS / Linux。
 ```bash
 npm install
 npm run build
-npm test            # 42 项：9 个单测文件（27 项）+ e2e.test.ts（15 步），约 18s
+npm test            # 45 项：10 个单测文件（30 项）+ e2e.test.ts（15 步），约 18s
 bash scripts/demo.sh
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

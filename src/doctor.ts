@@ -22,7 +22,7 @@ export interface DoctorOptions {
   probeDaemon?: boolean;
 }
 
-/** Collect the 10+ environment checks shared by `smarter-memory doctor` and the TUI onboarding. */
+/** Collect the 11+ environment checks shared by `smarter-memory doctor` and the TUI onboarding. */
 export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = {}): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   const major = Number(process.versions.node.split('.')[0]);
@@ -101,6 +101,14 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     detail: st.mcpConfigured
       ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml`
       : 'MCP block not configured',
+  });
+  checks.push({
+    name: 'skill',
+    group: 'install',
+    status: st.skillInstalled ? 'PASS' : 'WARN',
+    detail: st.skillInstalled
+      ? `Codex skill installed at ${st.skillPath}`
+      : `not installed at ${st.skillPath} (run \`smarter-memory install\`)`,
   });
   const alive = opts.probeDaemon === false ? await isDaemonAlive(cfg, 300) : await isDaemonAlive(cfg, 300);
   checks.push({

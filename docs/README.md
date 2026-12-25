@@ -23,6 +23,7 @@
 | 日期 | 结论 |
 | --- | --- |
 | 2026-12-25 | **首次体检**：此前仓库只有单文件 `README.md`（35 KB），无 `docs/`。问题：① 缺独立的产品口径（定位、边界、F1–F6、术语、表述红线）；② 缺「按角色/步骤」的快速上手（只有大段说明，没有可一键跑的离线路径）；③ 缺契约速查表与维护约定（CLI/env/schema 混在 README 里）；④ 缺 CHANGELOG 与 ADR。**已补**：拆分为本目录 7 篇专题 + 索引（本文件）+ CHANGELOG + `scripts/demo.sh`（已在干净临时目录实测通过）；README 重写为入口页；修正 3 处与代码不符的表述（未发布的 npm 安装命令被当作主路径、`LLM=auto` 语义、`SMARTER_MEMORY_DEBUG` 实际未消费）。 |
+| 2026-12-25 | **第四轮（Codex Skill 配套）**：新增 `skills/smarter-memory/SKILL.md`（随 install 写到 `~/.agents/skills/smarter-memory/SKILL.md`，可逆）；同步 README / contracts / product / quickstart / tui / architecture / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 45、`eval:test` 35、`eval:smoke` 13。 |
 | 2026-12-25 | **第三轮（TUI 与本地 Codex provider 同步）**：新增 `docs/tui.md`；同步 README / product / quickstart / architecture / contracts / evaluation / eval README / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
 | 2026-12-25 | **第二轮（M4 评测落地同步）**：新增 `eval/`（SWE-Bench-CL 评测基础设施）与 `eval/README.md` 运行手册。同步：README 状态行 / 文档导航 / 路线图 / 已验证 / 开发与测试；`docs/evaluation.md` 状态行、SWE-Bench-CL pin、§7 当前状态；`docs/README.md` 与 `maintenance.md` 文档地图/映射表/发版清单；`CHANGELOG.md`；`.gitignore` 增加 `eval/.cache/`、`eval/runs/` 与 Python 缓存；`package.json` 增加 `eval:smoke / eval:test / eval:doctor` 脚本（`eval/` 不进 npm `files`）。 |
 

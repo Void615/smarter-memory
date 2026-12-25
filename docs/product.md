@@ -16,7 +16,7 @@
 - **怎么用**：平时静默；关键节点用 ≤400 字摘要或 1–2 条提示轻推；需要细节时由 agent 主动 `memory_search` 深查。
 - **怎么管**：数据全部存在本机，SQLite 是真源、Markdown 是可读视图；人直接改 Markdown 即生效并锁定，agent 可纠偏但不可回滚，人可一键停用、清空、卸载。
 
-**一句话对比**：它不训练模型，不建向量库，不连云；它是 Codex 的 hooks + MCP 两个薄壳，卸载即还原。
+**一句话对比**：它不训练模型，不建向量库，不连云；它是 Codex 的 hooks + MCP 两个薄壳，外加一份随安装写入的 Codex Agent Skill，卸载即还原。
 
 ---
 
@@ -32,7 +32,7 @@
 | **T4 记忆过时** | agent 发现记忆与当前代码不符 | agent 主动纠偏并留痕；纠偏结果不会被下一次沉淀覆盖 |
 | **T5 人工审阅** | 想知道它记住了什么、想亲手改一条 | 打开本机 Markdown 直接改，改完即锁定生效 |
 
-**V1 非目标用户**：团队共享知识库、跨项目个人助理、非 Codex 的 Agent 宿主（协议层是 Codex hooks + MCP，通用化属规划）。
+**V1 非目标用户**：团队共享知识库、跨项目个人助理、非 Codex 的 Agent 宿主（协议层是 Codex hooks + MCP 与 `.agents/skills` 分发，通用化属规划）。
 
 ---
 
@@ -59,7 +59,7 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 | **F3** | **全链路溯源** | 每条记忆可查到从哪来、谁改的、改前改后；搜索结果带 sources | `revisions` 表、`SourceInfo`、`show` 命令 | `show <id>` 返回完整 revision trail；search 结果每条带 `sources[]` |
 | **F4** | **自主纠偏 + 防回滚** | agent 用 `memory_mutate` 纠偏（protection=1）后，自动沉淀不得覆盖/作废；已作废条目不复活 | `store` + `deposit/stage2.ts` 守卫、`blocked_protected / blocked_resurrect / missing_item` | 守卫命中数进 `totals.guards`；E2E 覆盖两类回滚场景 |
 | **F5** | **任务后异步增量沉淀** | 会话结束（Stop）只入队，后台去抖 1.5 s 后处理；不拖慢会话 | `jobs` 表、`spool/` 兜底、Stage1 压缩、四分类局部 DAG | 压缩率 ≥70%（fixture 实测）；无信号类别不调 LLM；`job_errors` 有计量 |
-| **F6** | **用户最小掌控** | 4 个 Markdown 文件可直接读改；CLI 可查看/纠偏/同步/清空/停用；TUI 提供概览/记忆浏览编辑作废/深查/状态/维护；`uninstall` 精确还原 Codex 配置 | `markdown.ts`、`installer.ts`、`tui/`、CLI `tui/list/show/search/mutate/sync/clear/disable/enable/uninstall` | 手改回填即 `protection=2`；TUI 人工编辑/作废即 `protection=2`；`uninstall` 后 `hooks.json`/`config.toml` 与原文件深等 |
+| **F6** | **用户最小掌控** | 4 个 Markdown 文件可直接读改；CLI 可查看/纠偏/同步/清空/停用；TUI 提供概览/记忆浏览编辑作废/深查/状态/维护；`uninstall` 精确还原 Codex 配置 | `markdown.ts`、`installer.ts`、`tui/`、CLI `tui/list/show/search/mutate/sync/clear/disable/enable/uninstall` | 手改回填即 `protection=2`；TUI 人工编辑/作废即 `protection=2`；`uninstall` 后 `hooks.json`/`config.toml`/skill 与原文件深等（用户改过 skill 则保留） |
 
 ---
 
@@ -67,12 +67,12 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 
 ### 5.1 V1 做什么（In Scope）
 
-- **宿主**：Codex CLI 的 hooks（`~/.codex/hooks.json`）与 MCP server（`~/.codex/config.toml` 托管块）。
+- **宿主**：Codex CLI 的 hooks（`~/.codex/hooks.json`）、MCP server（`~/.codex/config.toml` 托管块）与用户级 Codex skill（`~/.agents/skills/smarter-memory/SKILL.md`）。
 - **记忆模型**：固定四类（`nav / convention / pitfall / recent`），项目级隔离，每类一个 Markdown 文件。
 - **读**：5 个 0-LLM Hook（SessionStart 摘要、UserPromptSubmit / PreToolUse / PostToolUse 轻推、Stop 仅入队）+ MCP `memory_search`（三段深查，仅歧义时调用 Judge）。
 - **写**：首次引导中的一次性冷启 / `bootstrap`（最近 k 会话）与 `Stop` 异步沉淀；Stage1 确定性压缩 → 四分类局部 DAG（extract → 条件 reconcile → 守卫 apply）。
 - **治理**：防回滚守卫、`memory_mutate`（agent 纠偏，protection=1）、Markdown 手改回填（protection=2）、revisions 全量留痕。
-- **掌控**：TUI（概览 / 首次引导 / 记忆查看与管理 / 检索 / 状态 / 维护）与 CLI：install / uninstall / doctor / status / list / show / search / mutate / sync / clear / disable / enable / daemon / tui。
+- **掌控**：TUI（概览 / 首次引导 / 记忆查看与管理 / 检索 / 状态 / 维护）与 CLI：install / uninstall / doctor / status / list / show / search / mutate / sync / clear / disable / enable / daemon / tui；install 同时写入随包分发的 Codex skill（卸载可逆）。
 - **运行形态**：单实例本地 daemon（Unix Socket），懒启动、空闲 60 s 退出；CLI / Hook / MCP 均可触发；失败一律 fail-open。
 - **LLM 通道**：默认复用本机 `codex exec` 及其本地 Codex 配置（`~/.codex/config.toml` 的 model / model_provider / 自定义 `[model_providers.*]` / `openai_base_url` 与 `auth.json`，子进程显式继承 `CODEX_HOME`）；产品不保存独立 API key；测试/离线用 MockRunner；`SMARTER_MEMORY_LLM` 可切换。OAuth 等复杂鉴权（`auth.command`）由 Codex CLI 自己执行。
 - **计量**：`metrics` 表记录 LLM 调用、tokens、Hook 命中、搜索/沉淀次数、守卫数、手改数。
@@ -85,7 +85,7 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 | 向量检索 / embedding 索引 | 项目记忆规模小，分类路由 + 词法打分 + 按需 LLM 精排已够，且读路径要 0-LLM | 规模化后再评估 |
 | 训练 / 微调模型 | 产品是检索与注入层，不碰权重 | 不做 |
 | 自动改写用户的 prompt / 指令文件 | 轻推只追加 `additionalContext`，不替用户做决定 | 不做 |
-| 非 Codex 宿主（Claude Code、Cursor…） | 协议按 Codex hooks / MCP 落地 | 规划：MCP 部分天然通用，hooks 需适配层 |
+| 非 Codex 宿主（Claude Code、Cursor…） | 协议按 Codex hooks / MCP 与用户级 Codex skill 落地 | 规划：MCP 部分天然通用，hooks/skill 需适配层 |
 | Web / GUI 控制台 | V1 只提供终端 TUI 与 CLI，不引入浏览器/前端依赖；桌面端与移动端属规划 | 规划 |
 | 记忆条目的硬性数量上限 | 用摘要截断（400 字）与推送上限（2 条）控预算；规模治理属规划 | 规划 |
 | Windows 原生支持 | 依赖 Unix Socket 与 `node:sqlite`，当前面向 macOS / Linux | 规划 |
@@ -214,7 +214,7 @@ Agent 主动调用，四步：**分类路由 → 条目定位（0-LLM 打分）�
 
 评测矩阵与指标定义见 [evaluation.md](./evaluation.md)。V1 的功能验收基线：
 
-- **功能**：`npm test` 42 项通过（27 单测 + 15 步 E2E）；覆盖本地 Codex config 解析、TUI 渲染与选择器、onboarding 一次性引导生命周期（完成/重置不清记忆）、非 TTY 行为，以及 install → bootstrap → 5 Hook → MCP → 防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启；`npm run eval:test` 35 项、`npm run eval:smoke` 13 项检查通过。
+- **功能**：`npm test` 45 项通过（30 单测 + 15 步 E2E）；覆盖本地 Codex config 解析、TUI 渲染与选择器、onboarding 一次性引导生命周期（完成/重置不清记忆）、非 TTY 行为、Codex skill 安装/备份恢复/卸载保留用户修改，以及 install → bootstrap → 5 Hook → MCP → 防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启；`npm run eval:test` 35 项、`npm run eval:smoke` 13 项检查通过。
 - **成本**：读路径 LLM 调用 = 0；Hook 预算 10–25 ms（可配置）；Stage1 压缩率 ≥70%（fixture 实测）；深查默认能短路就不调 Judge。
 - **安全**：全本地数据；除用户自己的 `codex exec` 外无任何网络请求；无遥测。
 - **可控**：手改即生效并锁定；`uninstall` 后 Codex 配置与原文件逐字节一致（manifest 记录哈希校验）。

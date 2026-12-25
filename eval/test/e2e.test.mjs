@@ -38,6 +38,7 @@ test('prepareSeqEnv (smarter-memory): installs hooks + MCP into isolated CODEX_H
     assert.ok(seqEnv.memoryHome.startsWith(tmp));
     assert.ok(seqEnv.socketPath.startsWith(tmp));
     assert.equal(seqEnv.env.SMARTER_MEMORY_HOME, seqEnv.memoryHome);
+    assert.ok(seqEnv.env.SMARTER_MEMORY_AGENTS_HOME.startsWith(tmp), 'skill dir is isolated with the sequence');
     assert.equal(seqEnv.env.CODEX_HOME, seqEnv.codexHome);
 
     const hooks = JSON.parse(fs.readFileSync(path.join(seqEnv.codexHome, 'hooks.json'), 'utf8'));

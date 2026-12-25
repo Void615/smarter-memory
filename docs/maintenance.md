@@ -64,21 +64,21 @@
 | 特征编号 **F1–F6** | 自定义编号 | 全仓与 PRD 一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | `project_key = p_<sha1[:10]>` 或 `p_default` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.1.0 原型（M1–M3 已落地，M4 评测基础设施已就绪，TUI 与一次性引导、本地 Codex provider 统一已落地）」。测试相关数字统一写「`npm test` 42 项、eval 测试 35 项、smoke 13 项检查」（改测试后同步）。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.1.0 原型（M1–M3 已落地，M4 评测基础设施已就绪，TUI 与一次性引导、本地 Codex provider 统一已落地）」。测试相关数字统一写「`npm test` 45 项、eval 测试 35 项、smoke 13 项检查」（改测试后同步）。
 
 ## 4. 写作规范
 
 1. **结论先行**：每篇开头一段讲清「这篇是什么、给谁看、边界在哪」。
 2. **可复制**：命令块必须能在干净环境直接粘贴运行；涉及占位符用 `<item_id>` / `<project_key>`。
 3. **不重复事实**：默认值、字段名、权重数字只在 `contracts.md` / `architecture.md` 出现一次；其它文档引用时写「见 contracts.md §7」。
-4. **数字必须可验证**：如「42 项测试」「压缩率 ≥70%」「15 步 E2E」要与 `npm test` 当前结果一致；改测试后同步改文档。
+4. **数字必须可验证**：如「45 项测试」「压缩率 ≥70%」「15 步 E2E」要与 `npm test` 当前结果一致；改测试后同步改文档。
 5. **区分事实与规划**：未实现的内容标「规划」；不写「支持」而实际没有的能力。
 6. **对外表述守住 `product.md §13` 红线**。
 7. **ADR 不改史**：推翻旧决策时新增一条并写明 `Supersedes Dx`，旧条目保留。
 
 ## 5. 发版检查单（发版前逐项打勾）
 
-- [ ] `npm test` 全绿（当前 42 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项检查）与 `npm run eval:test`（35 项）全绿
+- [ ] `npm test` 全绿（当前 45 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项检查）与 `npm run eval:test`（35 项）全绿
 - [ ] `package.json` 版本号、`src/version.ts`、`CHANGELOG.md` 三处一致
 - [ ] `npm pack --dry-run` 检查产物包含 `dist/`、`docs/`、`scripts/`、`README.md`、`CHANGELOG.md`、`LICENSE`（`files` 已包含 docs 与 scripts，保证 npm 页面上的相对链接可打开；`eval/` 有意不入包，随 GitHub 仓库分发）
 - [ ] README 状态行、quickstart 的安装方式（源码 / npm）与事实一致
@@ -102,4 +102,5 @@
 | --- | --- |
 | 2026-12-25 | 首次体检：仓库此前只有 35KB 单文件 README，缺产品口径、快速上手、契约、评测、决策与维护约定。拆分为本目录 7 篇专题 + 索引（`docs/README.md`）+ CHANGELOG + `scripts/demo.sh`；修正 3 处与实现不符的表述：① README 把未发布的 `npm install -g smarter-memory` 当主路径 → 改为源码构建并标注未发布；② `SMARTER_MEMORY_LLM=auto` 并非按可用性回落 → 明确「当前与 codex 同路径」；③ `SMARTER_MEMORY_DEBUG` 标注为预留（代码未消费）。 |
 | 2026-12-25 | 第二轮体检（M4 评测落地）：新增 `eval/` 与 `eval/README.md`（评测运行手册，权威）；同步 README 状态行/导航/路线图/已验证数字、`docs/evaluation.md` 状态与 §7、文档地图与改代码映射表（新增 eval 行）、发版清单（增加 `eval:smoke` / `eval:test`）、`.gitignore`（`eval/.cache/`、`eval/runs/`、Python 缓存）、`package.json` 脚本。 |
+| 2026-12-25 | 第四轮（Codex Skill 配套）：新增 `skills/smarter-memory/SKILL.md`；`install/uninstall/doctor/TUI` 接入 skill 状态与可逆安装；`package.json.files`、demo 隔离、README/docs 全量同步；测试 `npm test` 45 项。 |
 | 2026-12-25 | 第三轮（TUI + 本地 Codex provider 统一）：新增 `docs/tui.md`，补齐 `docs/tui.md` 的引导一次性冷启口径、5 页面/键位/状态边界；同步 README 状态/特征/快速上手/路线图/数字、`product.md`（F1/F6/边界/§7/§11/术语）、`quickstart.md`（B4/B6）、`architecture.md`（§3.1/§9/§11–12）、`contracts.md`（CLI/RPC/文件/env/metrics/meta）、`evaluation.md` 与 `eval/README.md`（本地 Codex config 继承与 `provider.type=codex`）、`decisions.md`（D13/D14）；测试 `npm test` 42 项、`eval:test` 35 项、`eval:smoke` 13 项。 |

@@ -119,6 +119,15 @@
 - **代价**：引导完成态是本机一次性标记而非按项目；换项目补冷启需走维护页重置或 CLI `bootstrap --cwd`；TUI 仅支持交互式终端且窗口需 ≥50×14。
 - **替代方案**：每次打开 TUI 都提示/执行冷启（打扰且与 Stop 增量重复）；把冷启做成独立常驻按钮（用户明确反对）；用 Web UI（超出 V1 终端与零依赖边界）。
 
+
+## D15 · 配套 Codex Agent Skill，并作为 install 的可逆资产
+
+- **背景**：Hook 只在会话边界注入摘要/轻推，MCP 只暴露 `memory_search` / `memory_mutate`；Codex 默认不知道何时深查、何时纠偏、如何处理「记忆与当前代码冲突」，也不知道怎么引导用户开启 TUI/排查安装。
+- **决策**：① 仓库新增 `skills/smarter-memory/SKILL.md`（frontmatter `name/description` + 工作流/操作/边界），按 Codex Agent Skills 的用户级发现路径 `~/.agents/skills/` 分发；`package.json.files` 包含 `skills/`。② `install` 幂等写入 `~/.agents/skills/smarter-memory/SKILL.md`，manifest 记录原文件快照与安装内容哈希；`uninstall` 仅当文件未改动时删除或恢复原用户 skill，用户编辑过则保留。③ `doctor` 增加 `skill` 检查；TUI 引导检查/维护页与 toast 复用安装结果。④ 用 `SMARTER_MEMORY_AGENTS_HOME` 在测试/demo 中隔离用户级目录。
+- **理由**：Skill 是纯说明资产，不改 Codex 主流程；把「读摘要 → 深查 → 核对代码 → 纠偏 → 交给 Stop 沉淀」的用法固化给 Codex，并把 TUI 一次性引导/维护操作变成 agent 可协助的流程。安装与卸载沿用既有幂等/可逆契约。
+- **代价**：skill 内容是静态文本，不随库内条目变化；Codex 对 skill 的隐式触发依赖 `description`，必要时需用 `$smarter-memory` 显式调用；覆盖前存在的同名用户 skill 会被暂存于 manifest，用户编辑已安装 skill 后 uninstall 不再自动清理。
+- **替代方案**：只写进 README 让用户手工复制（容易缺失/过期）；把使用规则塞进 `AGENTS.md`（会改用户仓库文件，违背可逆）；新增独立 MCP「help」工具（增加宿主协议面，对模型引导弱于 Skill）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）

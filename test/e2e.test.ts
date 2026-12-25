@@ -124,6 +124,9 @@ after(async () => {
 test('E2E 01 install: registers 5 hooks + MCP server incrementally and idempotently', () => {
   const res = runCliJson(sb, ['install']);
   assert.deepEqual(res.hooksAdded, ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']);
+  assert.equal(res.skillInstalled, true);
+  assert.equal(fs.existsSync(res.skillPath), true);
+  assert.match(fs.readFileSync(res.skillPath, 'utf8'), /name: smarter-memory/);
   var hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(hooksAfterFirst.hooks.PreToolUse.length, 2);
   assert.deepEqual(hooksAfterFirst.hooks.PreToolUse[0], ORIGINAL_HOOKS.hooks.PreToolUse[0]);

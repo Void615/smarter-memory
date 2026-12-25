@@ -499,7 +499,7 @@ function onboardingHints(state: UiState): string {
   const step = state.onboarding.step;
   if (state.onboarding.editingCwd) return '输入项目目录路径 · Enter 确认 · Esc 取消';
   if (step === 'welcome') return 'Enter 开始环境检查 · Esc / q 退出';
-  if (step === 'checks') return state.onboarding.installing ? '正在安装 hooks 与 MCP…' : 'i 安装/修复 hooks 与 MCP · r 重新检查 · Enter 继续 · Esc 退出';
+  if (step === 'checks') return state.onboarding.installing ? '正在安装 hooks、MCP 与 skill…' : 'i 安装/修复 hooks、MCP 与 skill · r 重新检查 · Enter 继续 · Esc 退出';
   if (step === 'project') return state.onboarding.running ? '正在冷启…' : '←/→ 调整会话数 · e 修改项目目录 · Enter 开始冷启 · s 跳过冷启 · Esc 退出';
   if (step === 'running') return '正在冷启，请稍候…（Ctrl+C 退出）';
   if (step === 'result') return 'Enter 完成引导并进入主界面';
@@ -557,21 +557,22 @@ function onboardingWelcome(state: UiState, width: number): Line[] {
 
 function onboardingChecks(state: UiState, width: number): Line[] {
   const out: Line[] = [];
-  out.push(...wrapLines('先确认环境与安装状态。WARN 项通常不阻塞；hooks / MCP 未安装时可按 i 自动安装（精确可逆）。', width));
+  out.push(...wrapLines('先确认环境与安装状态。WARN 项通常不阻塞；hooks / MCP / skill 未安装时可按 i 自动安装（精确可逆）。', width));
   out.push(line(''));
   if (!state.checksLoaded && !state.onboarding.installing) {
     out.push(line('正在检查环境…', 'yellow'));
     return out;
   }
-  if (state.onboarding.installing) out.push(line('正在安装 hooks 与 MCP 到本地 Codex 配置…', 'yellow'));
+  if (state.onboarding.installing) out.push(line('正在安装 hooks、MCP 与 Codex skill…', 'yellow'));
   for (const c of state.checks) {
     out.push(...wrapLines(`[${c.status}] ${c.name.padEnd(14)} ${c.detail}`, width, '  ', checkTone(c.status)));
   }
   const hooks = state.checks.find((c) => c.name === 'hooks');
   const mcp = state.checks.find((c) => c.name === 'mcp');
-  if (hooks && mcp && (hooks.status !== 'PASS' || mcp.status !== 'PASS')) {
+  const skill = state.checks.find((c) => c.name === 'skill');
+  if (hooks && mcp && skill && (hooks.status !== 'PASS' || mcp.status !== 'PASS' || skill.status !== 'PASS')) {
     out.push(line(''));
-    out.push(...wrapLines('检测到 hooks 或 MCP 尚未安装：按 i 安装/修复；若想稍后处理，可直接 Enter 继续（Hook 未安装时不会自动轻推/沉淀）。', width, '', 'yellow'));
+    out.push(...wrapLines('检测到 hooks、MCP 或 skill 尚未安装：按 i 安装/修复；若想稍后处理，可直接 Enter 继续（Hook 未安装时不会自动轻推/沉淀）。', width, '', 'yellow'));
   }
   const fails = state.checks.filter((c) => c.status === 'FAIL');
   if (fails.length) {

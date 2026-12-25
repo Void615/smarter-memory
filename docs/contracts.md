@@ -9,9 +9,9 @@
 
 | 命令 | 参数 / 选项 | 行为 | 退出码 |
 | --- | --- | --- | --- |
-| `install` | `[--codex-home DIR] [--dry-run] [--json]` | 幂等写入 `hooks.json`（5 事件）+ `config.toml` 的 `[mcp_servers.smarter-memory]` 托管块；写 `install-manifest.json`（仅记首次安装前的原始状态） | 0；异常 1 |
-| `uninstall` | `[--codex-home DIR] [--json]` | 移除我们的 hook 条目与托管块；若文件原本不存在则删除；恢复首次安装前记录的状态；请求 daemon shutdown | 0 |
-| `doctor` | `[--codex-home DIR] [--json]` | 10 项自检：node≥22.5、`node:sqlite`、codex 可执行、codex 登录、本地 Codex provider（`codex_provider`）、数据目录可写、hooks、mcp、daemon、LLM 模式；有 FAIL 时退出码 1 | 0 / 1 |
+| `install` | `[--codex-home DIR] [--dry-run] [--json]` | 幂等写入 `hooks.json`（5 事件）+ `config.toml` 的 `[mcp_servers.smarter-memory]` 托管块 + Codex skill（`$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory/SKILL.md`）；写 `install-manifest.json`（仅记首次安装前的原始状态，含原 skill 备份） | 0；异常 1 |
+| `uninstall` | `[--codex-home DIR] [--json]` | 移除我们的 hook 条目与托管块；若文件原本不存在则删除；移除未改动的 skill（或恢复首次安装前的同名用户 skill；用户改过的 skill 保留）；恢复首次安装前记录的状态；请求 daemon shutdown | 0 |
+| `doctor` | `[--codex-home DIR] [--json]` | 11 项自检：node≥22.5、`node:sqlite`、codex 可执行、codex 登录、本地 Codex provider（`codex_provider`）、数据目录可写、hooks、mcp、skill、daemon、LLM 模式；有 FAIL 时退出码 1 | 0 / 1 |
 | `bootstrap` | `[--k N] [--cwd DIR] [--session ID] [--json]` | 冷启：取最近 k（默认 5）个会话沉淀四类记忆；幂等；超时 600 s | 0 / 1 |
 | `status` | `[--json]` | daemon 状态、项目计数、Markdown 路径、计量汇总、本地 Codex provider 与引导完成态；会先做一次手改回填 | 0 / 1 |
 | `list` | `[--category nav\|convention\|pitfall\|recent] [--all] [--cwd DIR] [--json]` | 列出当前项目条目（默认只 active） | 0 / 1 |
@@ -27,6 +27,13 @@
 | `version` / `help` | `--version`、`-v`、`--help`、`-h` | 版本 / 帮助 | 0；未知命令 2 |
 
 **全局约定**：机器可读输出用 `--json`（stdout 仅 JSON）；错误写 stderr（`error: <message>`）退出码 1；用法错误退出码 2。
+
+### 1.1 Codex Skill 契约（随 `install` 分发）
+
+- **源与目标**：源为随 npm 包分发的 `skills/smarter-memory/SKILL.md`；`install` 写到 `$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory/SKILL.md`，默认 `~/.agents/skills/smarter-memory/SKILL.md`（Codex 官方用户级 skill 发现目录）。`SMARTER_MEMORY_AGENTS_HOME` 仅供测试/隔离环境覆写，用户无需设置。
+- **格式**：frontmatter 必填 `name: smarter-memory`、`description`（触发与排除边界），正文指导 Codex：读 SessionStart 摘要/轻推 → 必要时 `memory_search` → 真相优先级（当前代码/测试 > 用户显式指令 > 记忆）→ 冲突时 `memory_mutate`（`reason` 必填）→ 说明 `memory_mutate` 不能新建条目；并指导用户跑 `doctor`/`tui` 一次性引导、维护与破坏性操作前先确认。
+- **可逆与幂等**：skill 文件末尾带 `smarter-memory-managed-skill` 标记。`install-manifest.json` 记录 `skillPath`、`skillExisted`、`skillBeforeContent`（原用户文件全文）、`skillInstalledHash`；重复 `install` 不把自装 skill 当用户文件备份。`uninstall` 仅在文件仍是未改动的托管版本时删除（若原文件存在则恢复原内容）；用户改过则保留。`install --dry-run` 的 `preview.skillPath/skillContent` 可预览。
+- **状态**：`installStatus()` 增加 `skillInstalled`、`skillPath`；`doctor` 的 `skill` 检查 PASS/WARN；TUI 引导检查、维护页安装与 toast 同步展示。
 
 ## 2. Hook 契约
 
@@ -151,7 +158,7 @@ $SMARTER_MEMORY_HOME（默认 ~/.smarter-memory）
 │   ├── 03-pitfalls.md
 │   └── 04-recent.md
 ├── spool/<ts>-<pid>.json          # Stop 兜底队列
-├── install-manifest.json          # 安装前置状态（用于精确卸载）
+├── install-manifest.json          # 安装前置状态（用于精确卸载；含 hooks/config/skill 首次快照）
 ├── daemon.pid
 ├── daemon.log
 └── disabled                       # disable 标记文件
@@ -164,6 +171,11 @@ $CODEX_HOME（默认 ~/.codex）
 ├── auth.json                      # Codex 登录凭据（只读；产品不修改，codex exec 子进程直接使用）
 ├── state_<N>.sqlite               # Codex 自己的状态库（只读；项目解析来源）
 └── sessions/**/*.jsonl            # Codex rollouts（只读；bootstrap/auth 读）
+```
+
+```
+$SMARTER_MEMORY_AGENTS_HOME（默认 ~/.agents）
+└── skills/smarter-memory/SKILL.md # install 写入的 Codex Agent Skill（带 managed 标记；uninstall 可逆）
 ```
 
 ## 6. SQLite Schema
@@ -191,6 +203,7 @@ $CODEX_HOME（默认 ~/.codex）
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `SMARTER_MEMORY_HOME` | `~/.smarter-memory` | 数据主目录 |
+| `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex 用户级 skill 根；skill 写入 `$.../skills/smarter-memory/SKILL.md`（测试/评测隔离用，一般无需设置） |
 | `SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME` | `~/.codex` | Codex 配置与会话目录（`SMARTER_MEMORY_CODEX_HOME` 优先）；`CodexRunner` 子进程显式传 `CODEX_HOME=<解析后的目录>`，因此 `codex exec` 复用同一份本地 `config.toml`/`auth.json` |
 | `SMARTER_MEMORY_SOCKET` | `$TMPDIR/sm-<sha1(home)[:12]>.sock`（无 TMPDIR 用 `/tmp`） | daemon socket |
 | `SMARTER_MEMORY_LLM` | `codex` | `codex` \| `auto` \| `mock`；`auto` 当前与 `codex` 同路径（无探测） |

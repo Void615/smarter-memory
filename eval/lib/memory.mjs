@@ -98,6 +98,7 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
       ...env,
       SMARTER_MEMORY_HOME: memoryHome,
       SMARTER_MEMORY_SOCKET: socketPath,
+      SMARTER_MEMORY_AGENTS_HOME: path.join(base, 'agents'),
       SMARTER_MEMORY_CODEX_HOME: codexHome,
       SMARTER_MEMORY_LLM: cfg.memory.llm_mode || 'codex',
     };

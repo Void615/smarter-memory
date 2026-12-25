@@ -6,8 +6,12 @@
 
 ### Added
 
+- **配套 Codex Agent Skill（`skills/smarter-memory/SKILL.md`）**：
+  - `install` 幂等写入 `~/.agents/skills/smarter-memory/SKILL.md`（可用 `SMARTER_MEMORY_AGENTS_HOME` 隔离）；manifest 记录 `skillPath/skillExisted/skillBeforeContent/skillInstalledHash`；`uninstall` 对未改动托管版本删除或恢复原用户 skill，用户改过则保留。
+  - skill 指导 Codex 读摘要/轻推、按需 `memory_search`、冲突时 `memory_mutate`（`reason` 必填）、真相优先级、不伪造新建条目，以及协助用户跑 `doctor`/`tui` 一次性引导与维护；`doctor` 新增 `skill` 检查（11 项），TUI 引导/维护/toast、`install --dry-run` 同步展示。
+  - `package.json.files` 加入 `skills`；`scripts/demo.sh` 与测试 sandbox 隔离 `SMARTER_MEMORY_AGENTS_HOME`；新增 `test/unit-skill.test.ts`（`npm test` 45 项）。
 - **TUI 与一次性引导冷启（`smarter-memory tui`）**：
-  - 首次启动进入四步引导：产品概述 → 环境检查（`i` 安装 hooks/MCP）→ 选择项目与最近 k 个会话 → 一次性冷启与结果；完成态写入 `meta.onboarding_*`，之后直接进入主界面；维护页「重新运行首次引导」只重置标记不清记忆；非 TTY 直接退出 1。
+  - 首次启动进入四步引导：产品概述 → 环境检查（`i` 安装 hooks/MCP/skill）→ 选择项目与最近 k 个会话 → 一次性冷启与结果；完成态写入 `meta.onboarding_*`，之后直接进入主界面；维护页「重新运行首次引导」只重置标记不清记忆；非 TTY 直接退出 1。
   - 主界面 5 页：概览、记忆（四类/过滤/含已作废；详情 `e` 编辑 → protection=2、`i` 作废、`s` 同步 Markdown）、检索（`memory_search`）、状态（daemon / 本地 Codex provider / doctor / 计量）、维护（安装/同步/重新引导/清空/停用）；`?` 帮助。
   - daemon 新增 `onboarding_status / onboarding_plan / onboarding_complete / onboarding_reset` RPC，`status` 返回 `llm.provider` 与 `onboarding`；Store 新增 `deleteMeta`。
   - `docs/tui.md` 产品与键位文档；新增 `test/unit-tui.test.ts`、`test/unit-onboarding.test.ts`。

@@ -404,7 +404,7 @@ export class TuiApp {
         this.draw();
         try {
           const res = install(this.cfg, {});
-          this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}`, 'ok');
+          this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
         } catch (e: any) {
           this.setToast(`安装失败：${String(e?.message ?? e)}`, 'error');
         }
@@ -928,7 +928,7 @@ export class TuiApp {
     try {
       if (action === 'install') {
         const res = install(this.cfg, {});
-        this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}`, 'ok');
+        this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
         await this.refreshChecks();
       } else if (action === 'sync') {
         await this.syncMarkdown();
