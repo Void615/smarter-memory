@@ -6,7 +6,7 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · 单 npm 包 · 全本地
 
-> **状态**：v0.1.0 原型，M1–M3 已落地（底座、冷启与沉淀 DAG、在线消费与自愈），M4 评测脚手架待接。
+> **状态**：v0.1.0 原型，M1–M3 已落地（底座、冷启与沉淀 DAG、在线消费与自愈），M4 评测基础设施已就绪（`eval/`，以 SWE-Bench-CL 为标准，加入 LLM provider 即可跑，见 [eval/README.md](eval/README.md)）。
 > **npm 尚未发布**（发布暂缓）：请按下方「快速上手」从源码构建，或 `npm pack` 本地安装。
 
 ---
@@ -127,7 +127,8 @@ CLI（smarter-memory） ──────────────────�
 | 技术架构：组件、进程模型、数据模型、读写路径、防回滚守卫、Markdown 回填、成本四杠杆 | [docs/architecture.md](docs/architecture.md) |
 | 接口契约：CLI、Hook、MCP、Daemon RPC、文件布局、SQLite schema、环境变量 | [docs/contracts.md](docs/contracts.md) |
 | 快速上手：离线体验 / 接入真实 Codex / 日常掌控 / 排障 / 卸载清单 | [docs/quickstart.md](docs/quickstart.md) |
-| 评测口径：3×3 矩阵（无 Memory / Codex Native / 本产品 × 效果/效率/成本）、指标、埋点映射、SOP | [docs/evaluation.md](docs/evaluation.md) |
+| 评测口径（产品侧）：3×3 矩阵（无 Memory / Codex Native / 本产品 × 效果/效率/成本）、指标、埋点映射、SOP | [docs/evaluation.md](docs/evaluation.md) |
+| 评测运行手册（`eval/`）：SWE-Bench-CL 数据与 pin、provider 配置、三种条件、判分、CL 指标、离线 smoke | [eval/README.md](eval/README.md) |
 | 设计决策（12 条 ADR）、已知限制、未决问题 | [docs/decisions.md](docs/decisions.md) |
 | 文档维护：改代码同步映射、口径词表、发版与体检清单 | [docs/maintenance.md](docs/maintenance.md) |
 | 变更日志 | [CHANGELOG.md](CHANGELOG.md) |
@@ -139,10 +140,10 @@ CLI（smarter-memory） ──────────────────�
 | **M1 底座** | ✅ | 数据模型、SQLite 真源、daemon、Hook/MCP/CLI 外壳、安装器、四类记忆 |
 | **M2 冷启与沉淀 DAG** | ✅ | `bootstrap`、Stage1 压缩、四类局部 DAG、防回滚守卫、Codex/Mock 双 Runner |
 | **M3 在线消费与自愈** | ✅ | 5 个 0-LLM Hook、`memory_search` 三段深查、`memory_mutate`、Markdown 回填、计量 |
-| **M4 评测** | ⏳ 待接 | 3×3 矩阵的自动脚手架（SWE-Bench-CL 主；DreamBench-SWE / SWE-CC / SWE-Explore；LongMemEval / MemoryAgentBench 快测），口径见 [docs/evaluation.md](docs/evaluation.md) |
+| **M4 评测基础设施** | ✅ 基础设施 | `eval/`：SWE-Bench-CL（8 序列 / 273 题，sha256 pin）+ openai / anthropic / codex / mock + `none / native / smarter-memory` 三条件 + command / swebench grader + 单遍与矩阵 CL 指标 + 报告；离线 smoke 通过（真实 LLM 实跑与官方 Docker 判分待外部条件，见 [eval/README.md](eval/README.md)） |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 已就绪，等待发布凭证 |
 
-**已验证**：`npm test` 36/36 通过（21 单测 + 15 步 E2E，覆盖 install → 冷启 → 5 Hook → MCP → 两类防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启）；`bash scripts/demo.sh` 在干净临时目录端到端通过。
+**已验证**：`npm test` 36/36 通过（21 单测 + 15 步 E2E，覆盖 install → 冷启 → 5 Hook → MCP → 两类防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启）；`bash scripts/demo.sh` 在干净临时目录端到端通过；`npm run eval:smoke` 13/13 检查通过；`npm run eval:test` 32/32 通过。
 
 ## FAQ
 
@@ -177,9 +178,11 @@ npm install
 npm run build
 npm test            # 36 项：6 个单测文件（21 项）+ e2e.test.ts（15 步），约 14s
 bash scripts/demo.sh
+npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
+npm run eval:test   # 评测测试 32 项（数据/指标/provider/grader/端到端）
 ```
 
-要求 Node ≥ 22.5。测试全部在 `/tmp` 的独立 sandbox 中运行，不会读写真实的 `~/.codex` 与 `~/.smarter-memory`。
+要求 Node ≥ 22.5。测试全部在 `/tmp` 的独立 sandbox 中运行，不会读写真实的 `~/.codex` 与 `~/.smarter-memory`。评测接入（配置 API key / `codex login` / 官方 SWE-bench 判分）见 [eval/README.md](eval/README.md)。
 
 ## License
 
