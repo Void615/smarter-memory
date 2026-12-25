@@ -148,6 +148,9 @@ export class CodexRunner implements LLMRunner {
           const child = spawn(this.cfg.codexBin, args, {
             env: {
               ...process.env,
+              // Reuse the same local Codex configuration (provider / gateway / auth) that
+              // Smarter Memory is installed against; the child never invents its own provider.
+              CODEX_HOME: this.cfg.codexHome,
               SMARTER_MEMORY_INTERNAL: '1',
             },
             stdio: ['ignore', 'pipe', 'pipe'],

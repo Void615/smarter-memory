@@ -87,7 +87,9 @@ export async function runEvaluation({ cfg, dataset, runId, log = () => {} }) {
   fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2));
 
   let provider = null;
-  if (cfg.agent.type === 'mini') provider = createProvider(cfg.provider);
+  if (cfg.agent.type === 'mini') {
+    provider = createProvider(cfg.provider, { agentType: 'mini', agentCodex: cfg.agent?.codex || {} });
+  }
 
   const allTasks = dataset.sequences.flatMap((s) => s.tasks);
   const totalTasks = allTasks.length;

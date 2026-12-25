@@ -1,7 +1,7 @@
 # 评测口径（3×3 矩阵 · M4 契约）
 
 > 来源：原始 PRD 的评测设计；结合 V1 已实现的埋点（`metrics` 表、`revisions` 表、`DepositSummary`）给出可执行口径。
-> **状态（2026-12-25）**：M4 评测基础设施已落地在 [`eval/`](../eval/README.md)——以 SWE-Bench-CL 为标准，provider-ready（openai / anthropic / codex / mock）。本文件保留**产品侧评测口径、埋点映射与实验 SOP**；运行手册、配置字段、判分命令与指标实现细节以 [eval/README.md](../eval/README.md) 为准。
+> **状态（2026-12-25）**：M4 评测基础设施已落地在 [`eval/`](../eval/README.md)——以 SWE-Bench-CL 为标准，provider-ready；**评测与记忆生成统一复用本机 Codex 配置 provider**（`~/.codex/config.toml` + `auth.json`，隔离 `CODEX_HOME` 时继承 provider/model 并只合并 `features.memories`），另保留 openai / anthropic / mock 作为后备/离线通道。本文件保留**产品侧评测口径、埋点映射与实验 SOP**；运行手册、配置字段、判分命令与指标实现细节以 [eval/README.md](../eval/README.md) 为准。
 
 ## 1. 评测要回答的问题
 
@@ -100,7 +100,7 @@ SELECT action, source, COUNT(*) n FROM revisions GROUP BY action, source ORDER B
 
 ## 5. 实验 SOP
 
-1. **环境隔离**：每次实验用独立目录 `SMARTER_MEMORY_HOME=/tmp/eval/<run>/home`、`CODEX_HOME=/tmp/eval/<run>/codex`；`SMARTER_MEMORY_SOCKET` 也指向该目录，避免相互污染；实验前清理进程与 state DB。
+1. **环境隔离**：每次实验用独立目录 `SMARTER_MEMORY_HOME=/tmp/eval/<run>/home`、`CODEX_HOME=/tmp/eval/<run>/codex`；`SMARTER_MEMORY_SOCKET` 也指向该目录，避免相互污染；实验前清理进程与 state DB。隔离 `CODEX_HOME` 从用户本地 Codex 目录继承 `config.toml`（provider/model/网关）与 `auth.json`，只覆盖/合并 `[features].memories`，保证没有 Memory / Native / 本产品三条条件走的是同一个本地 provider。
 2. **三组配置**：
    - A：不安装本产品；确认 Codex native memories 关闭（`config.toml` 中 `[features] memories = false` 或等价设置）；
    - B：不安装本产品；打开 Codex native memories；
@@ -137,7 +137,7 @@ SELECT action, source, COUNT(*) n FROM revisions GROUP BY action, source ORDER B
 
 ## 7. 当前状态与下一步
 
-- **已具备（M4 基础设施，2026-12-25）**：`eval/` 以 SWE-Bench-CL 为标准落地——数据加载与 sha256 校验；`none / native / smarter-memory` 三种条件（每序列隔离 `CODEX_HOME` + `SMARTER_MEMORY_HOME` + socket，C 条件自动 `install` hooks/MCP 并每任务 drain 异步沉淀）；OpenAI 兼容 / Anthropic / Codex / Mock 四种后端；mini ReAct agent 与 Codex CLI agent；`command`（离线 fixture）与 `swebench`（官方 harness + 报告回填）两种 grader；单遍指标 + 矩阵型 CL 指标（`ACC/F/BWT/FT/AULC/CL-Fβ/CL-Score`，有单测）；`predictions.jsonl / instances.jsonl / tasks.jsonl / metrics.json / summary.md / learning_curve.csv` 产物与多 run 对比。离线 smoke 13 项检查、eval 测试 32 项全绿；**接入 API key 或 `codex login` 即可实跑**。[eval/README.md](../eval/README.md)
+- **已具备（M4 基础设施，2026-12-25）**：`eval/` 以 SWE-Bench-CL 为标准落地——数据加载与 sha256 校验；`none / native / smarter-memory` 三种条件（每序列隔离 `CODEX_HOME` + `SMARTER_MEMORY_HOME` + socket，C 条件自动 `install` hooks/MCP 并每任务 drain 异步沉淀）；本地 Codex config（默认，隔离 `CODEX_HOME` 继承本地 provider/model/auth）/ OpenAI 兼容 / Anthropic / Codex CLI / Mock；mini ReAct agent 与 Codex CLI agent；`command`（离线 fixture）与 `swebench`（官方 harness + 报告回填）两种 grader；单遍指标 + 矩阵型 CL 指标（`ACC/F/BWT/FT/AULC/CL-Fβ/CL-Score`，有单测）；`predictions.jsonl / instances.jsonl / tasks.jsonl / metrics.json / summary.md / learning_curve.csv` 产物与多 run 对比。离线 smoke 13 项检查、eval 测试 35 项全绿；**本地 Codex 配置就绪（`codex login` 或自定义 `[model_providers.*]` + env_key）即可实跑**，继承逻辑见 `eval/lib/codex-config.mjs`。[eval/README.md](../eval/README.md)
 - **尚未完成**：真实 LLM / Codex 实跑与官方 Docker harness 判分（本机无 key、无 Docker，见 [eval/README.md §10](../eval/README.md#10-已验证--未验证)）；replay 探针调度（F/FT/BWT 在单遍模式下留空）；其余专项/快测基准接入；人工盲评与报告归档流程。
-- **产品侧已具备**：`npm test` 36 项（含压缩率 ≥70%、守卫、去重、手改回填、计量字段）；`metrics`/`revisions`/`jobs` 全链路埋点；demo 可离线复现读/写路径。
+- **产品侧已具备**：`npm test` 42 项（含压缩率 ≥70%、守卫、去重、手改回填、计量字段、TUI 渲染与一次性引导生命周期）；`metrics`/`revisions`/`jobs` 全链路埋点；demo 可离线复现读/写路径；`docs/tui.md` 记录交互层。
 - **回归门禁**：每次改读/写路径后先跑 `npm test`；改 hook / 安装器 / 沉淀或评测口径后追加 `npm run eval:smoke` 与 `npm run eval:test`；若 `strategy` 分布显著偏向 `judge`（Judge 触发率升高）或 `reduction_ratio` 中位数 <70%，视为成本回归，需解释。

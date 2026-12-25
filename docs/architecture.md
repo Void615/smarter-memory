@@ -8,7 +8,7 @@
 2. **读路径 0-LLM 且不阻塞**：5 个 Hook 只做本地 SQLite 读取 + 词法打分；默认预算 10–25 ms；任何异常/超时都 fail-open（exit 0）。
 3. **单实例 daemon**：懒启动、Unix Socket、空闲 60 s 退出；Hook / MCP / CLI 都是薄壳。
 4. **写路径必须过守卫**：LLM 只产出候选 op；落库由 `validateOps` + `applyOps` 的确定性规则裁决。
-5. **本地边界**：数据只在 `$SMARTER_MEMORY_HOME`；唯一的外呼是沉淀/精排时以用户自己的 Codex 配额跑 `codex exec`。
+5. **本地边界**：数据只在 `$SMARTER_MEMORY_HOME`；唯一的外呼是沉淀/精排时以用户自己的 Codex 配额跑 `codex exec`，并复用其本地 `CODEX_HOME` 配置（provider/model/auth），产品不保存独立 API key。
 6. **可逆安装**：只动 `hooks.json`（追加 5 个事件条目）与 `config.toml`（托管块）；`uninstall` 精确还原。
 
 ## 2. 组件图
@@ -43,9 +43,12 @@
         │                       │                          （手改回填）│
         └───────────────────────┼─────────────────────────────────┘
                                 ▼
-                     llm/ CodexRunner（codex exec 隔离调用）
+                     llm/ CodexRunner（codex exec，子进程显式继承 CODEX_HOME，
+                         复用本地 config.toml 的 provider/model/auth）
                         或 MockRunner（测试/离线）
 ```
+
+> 客户端薄壳共四类：Codex Hook、Codex MCP、CLI 命令与 TUI（`smarter-memory tui`）；它们都经同一个 Unix Socket 调 daemon，不各自读写数据库。
 
 ## 3. 进程模型与生命周期
 
@@ -55,6 +58,7 @@
 | `shell/mcp.js` | Codex 会话期间常驻（stdio） | JSON-RPC：`initialize`、`tools/list`、`tools/call` → 调 daemon RPC |
 | `daemon` | 懒启动，空闲 60 s 退出 | 所有读写、队列、Markdown 同步、LLM 调用 |
 | `cli.js` | 每次命令一个短命进程 | 参数解析 + 调 daemon 或本地 installer |
+| `tui`（同进程） | 用户在交互终端运行期间常驻 | raw mode + 备用屏渲染；经 Unix Socket 调 daemon；首次未完成引导时进入四步引导（环境检查 → 项目/k → 一次性冷启 → 结果），否则直接进主界面；非 TTY 直接退出 1 |
 
 **懒启动**：`daemon/client.ts` 的 `ensureDaemon()` 先尝试连接 socket；连接失败则 `spawnDaemon()`（`detached` 启动 `daemon/entry.js`，stdio 重定向到 `daemon.log`），再轮询连接最多 2.5 s（`START_WAIT_MS`）。同机并发起多个短命壳时由 daemon 侧的 socket 绑定互斥，多余的直接连上已有实例。
 
@@ -65,6 +69,16 @@
 **Stop 的去抖与兜底**：
 - daemon 收到 `Stop`：把 `deposit` job 入 `jobs` 表（`queued`），worker 去抖 1.5 s（`DEBOUNCE_MS`）后执行；同一会话多次 Stop 合并。
 - daemon 不可达：`hook.js` 调 `spawnDaemon()` 并同步把 payload 写 `spool/<ts>-<pid>.json`；daemon 启动时把 spool 文件转成 job 后删除。
+
+
+### 3.1 首次引导与 TUI（`src/tui/`）
+
+- **定位**：TUI 是 daemon 的另一个薄客户端，不直接读写 SQLite/Markdown；只有安装器与 `disabled` 标记文件例外。
+- **引导完成态**：持久化在 `meta` 表（`onboarding_completed_at`、`onboarding_version`、`onboarding_project_key`、`onboarding_summary`）。`tui` 启动先调 `status` / `onboarding_status`：未完成则进首次引导，已完成直接进主界面。
+- **一次性冷启**：引导第 3 步调 `onboarding_plan`（只读预览最近 k 个会话与已有记忆数）→ 第 4 步调 `bootstrap`（与 CLI 同一 RPC，幂等）→ `onboarding_complete` 写完成态与 `kind=onboarding` 计量。跳过的路径写 `summary.skipped=true`。之后增量沉淀仍由 Stop Hook 负责。
+- **重置**：维护页「重新运行首次引导」或 `tui --reset-onboarding` 调 `onboarding_reset`，只删 4 个 onboarding meta 键并记 `detail.action=reset`，不清 items/revisions/Markdown；冷启本身幂等，已沉淀 session 会跳过。
+- **渲染与状态机**：`tui/types.ts`（UiState/表单/引导步骤）、`tui/selectors.ts`（列表/搜索/计数/时间/保护标签）、`tui/render.ts`（纯函数 `renderScreen(state, cols, rows)`，含主界面 5 页与帮助/引导页）、`tui/text.ts`（CJK 宽度、截断、换行、ANSI）、`tui/app.ts`（raw mode、键盘状态机、RPC、toast/spinner/resize、非 TTY 拒绝）。
+- **产品口径**：冷启是引导过程中的一次性过程，主界面不设“随时再冷启”入口；CLI `bootstrap` 保留为自动化/评测/高级入口。详见 [tui.md](./tui.md)。
 
 ## 4. 数据模型
 
@@ -231,6 +245,7 @@ signal(category) ──无证据──► skipped: no_signal（0 次 LLM）
 
 | 组件 | 作用 |
 | --- | --- |
+| `codex-config.ts` | 解析本地 `$CODEX_HOME/config.toml`（`model` / `model_provider` / `[model_providers.<id>]` / `openai_base_url` / `env_key` / `auth`）与 `auth.json`，供 `doctor`、`status`、TUI 展示本地 provider 与就绪状态 |
 | `runner.ts` | `LLMRunner` 接口：`run({purpose, system, prompt, outputSchema}) → {json, usage, duration_ms, channel, model}` |
 | `codex-runner.ts` | 组装 `codex exec` 参数、探测能力、解析 JSONL 输出、抽取 usage |
 | `mock-runner.ts` | 确定性假实现：按 prompt 特征返回固定 ops，供单测/E2E/demo 离线使用 |
@@ -247,6 +262,7 @@ codex exec --json --ephemeral --disable hooks --sandbox read-only \
   "<system + prompt>"   （prompt 经由 stdin 传入）
 ```
 
+- 子进程环境显式带 `CODEX_HOME=cfg.codexHome`（优先 `SMARTER_MEMORY_CODEX_HOME`，否则 `CODEX_HOME`/`~/.codex`），因此天然继承用户本地 `config.toml` 的 provider（官方登录、`openai_base_url` 或自定义 `[model_providers.<id>]` 网关）与 `auth.json`；`auth.command` 等由 Codex CLI 自行执行。
 - 能力探测：先试 `--no-read-memories`，不支持则退回 `-c features.memories=false`（`detectCodexCaps`）。
 - `--ephemeral` 不写会话历史；`--disable hooks` 不触发 Hook；`--sandbox read-only` 只读；子进程带 `SMARTER_MEMORY_INTERNAL=1`。
 - 超时 `CODEX_TIMEOUT_MS`（默认 180 s）；非零退出/非 JSON 输出 → 抛错，由调用方降级（Judge → `judge_fallback`；沉淀 → 本次类别失败）。
@@ -275,12 +291,15 @@ codex exec --json --ephemeral --disable hooks --sandbox read-only \
 | 压缩 | `deposit/stage1.ts` | 确定性压缩 |
 | 沉淀 | `deposit/stage2.ts`, `deposit/engine.ts` | 类别 DAG、守卫 apply、bootstrap/Stop 编排 |
 | LLM | `llm/*` | Runner 接口、Codex/Mock 实现、提示词 |
+| 本地 Codex 配置 | `codex-config.ts` | 解析本地 provider/model/base_url/auth，展示给 doctor/status/TUI |
+| 自检 | `doctor.ts` | `collectDoctorChecks`：环境/安装/本地 provider 检查（CLI doctor、TUI 引导与状态页共用） |
+| TUI | `tui/*` | 交互界面：首次引导（一次性冷启）、概览、记忆查看/编辑/作废/同步、检索、状态、维护 |
 | 消费 | `consume/matcher.ts`, `push.ts`, `search.ts` | 词法匹配、轻推评分、三段深查 |
 | Markdown | `markdown.ts` | 渲染、解析、同步回填 |
 | Daemon | `daemon/server.ts`, `client.ts`, `entry.ts` | Socket 服务、RPC 路由、job worker；客户端连接/懒启动 |
 | 外壳 | `shell/hook.ts`, `shell/mcp.ts` | Hook 入口（fail-open）、MCP stdio 服务器 |
 | 安装 | `installer.ts` | hooks.json / config.toml 幂等安装与精确卸载 |
-| CLI | `cli.ts` | 全部子命令 |
+| CLI | `cli.ts` | 全部子命令（含 `tui`、`doctor`、`bootstrap`） |
 | 版本 | `version.ts` | 版本号唯一来源（`package.json` 同步） |
 
 ## 12. 已知限制
@@ -290,7 +309,9 @@ codex exec --json --ephemeral --disable hooks --sandbox read-only \
 - **Judge 与 reconcile**：依赖 Codex CLI 的输出遵循 JSON Schema；`codex` 不可用或无额度时写路径降级为「本次沉淀失败」，读路径不受影响。
 - **state DB schema 探测**：Codex 的 `state_*.sqlite` 表结构靠列名启发式识别，Codex 升级改表名时可能回退到 `p_default`。
 - **条目规模**：V1 不做全库摘要/压缩（无「记忆整理器」），长期使用后需要人工 `clear` 或后续版本引入治理。
-- **M4 评测脚手架**：尚未实现自动跑 3×3 矩阵的脚本；当前靠 `metrics` 表 + 测试 + 手动采样。
+- **M4 评测基础设施**：已落地 `eval/`（SWE-Bench-CL 加载/pin、三条件隔离环境、本地 Codex config / openai / anthropic / mock、mini 与 codex agent、两种 grader、CL 指标与报告）；真实 LLM 实跑与官方 Docker 判分依赖外部条件（`codex login`/API key、Docker、swebench 包）。`eval/` 隔离 `CODEX_HOME` 时会继承用户本地 `config.toml` 的 provider/model（只安全合并 `[features].memories`）并复制本地 `auth.json`；`provider.type=codex` 走本地配置解析出的 OpenAI 兼容通道（mini agent，要求 `env_key`/API key；`wire_api=responses` 时不支持 chat/completions 的网关应改用 `agent.type=codex`）。
+- **TUI**：终端交互最小尺寸建议 `80×24`（硬下限 `50×14`）；无鼠标/无多窗口；Windows 同样不支持。
+- **会话/项目映射**：`onboarding_status` 的 `current_project` 按传入 `cwd` 实时解析；引导完成态是本机一次性标记，不按项目重复强制。
 - **`SMARTER_MEMORY_DEBUG`**：配置里有字段，但当前版本没有实际日志开关消费它（预留）。
 
 ## 13. 扩展点
@@ -299,6 +320,7 @@ codex exec --json --ephemeral --disable hooks --sandbox read-only \
 | --- | --- |
 | 新 Hook 事件 / 新宿主适配 | `shell/hook.ts` 事件归一化 + `installer.ts` 的 `HOOK_EVENTS` + `consume/push.ts` |
 | 新 MCP 工具 | `shell/mcp.ts` 的 `TOOLS` + `tools/call` 路由 + `daemon/server.ts` 对应 RPC |
+| 新 TUI 页面 / 表单 | `tui/types.ts`（Tab/FormMode）→ `tui/selectors.ts`/`render.ts` → `tui/app.ts` 的 `onMainKey`/`switchTab`；业务能力先走 daemon RPC |
 | 新记忆类别 | `types.ts` `CATEGORIES`/`CATEGORY_META` + `markdown.ts` 文件名 + `prompts.ts` + `signals.ts`（会牵涉大量枚举，V1 有意固定四类） |
 | 换 LLM 通道 | 实现 `LLMRunner` 接口并在 `llm/index.ts` 注册 |
 | 评测接入 | 消费 `metrics` 表与 `revisions` 表；参考 [evaluation.md](./evaluation.md) |

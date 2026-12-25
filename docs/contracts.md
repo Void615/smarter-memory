@@ -11,9 +11,9 @@
 | --- | --- | --- | --- |
 | `install` | `[--codex-home DIR] [--dry-run] [--json]` | 幂等写入 `hooks.json`（5 事件）+ `config.toml` 的 `[mcp_servers.smarter-memory]` 托管块；写 `install-manifest.json`（仅记首次安装前的原始状态） | 0；异常 1 |
 | `uninstall` | `[--codex-home DIR] [--json]` | 移除我们的 hook 条目与托管块；若文件原本不存在则删除；恢复首次安装前记录的状态；请求 daemon shutdown | 0 |
-| `doctor` | `[--codex-home DIR] [--json]` | 10 项自检：node≥22.5、`node:sqlite`、codex 可执行、codex 登录、数据目录可写、hooks、mcp、daemon、LLM 模式；有 FAIL 时退出码 1 | 0 / 1 |
+| `doctor` | `[--codex-home DIR] [--json]` | 10 项自检：node≥22.5、`node:sqlite`、codex 可执行、codex 登录、本地 Codex provider（`codex_provider`）、数据目录可写、hooks、mcp、daemon、LLM 模式；有 FAIL 时退出码 1 | 0 / 1 |
 | `bootstrap` | `[--k N] [--cwd DIR] [--session ID] [--json]` | 冷启：取最近 k（默认 5）个会话沉淀四类记忆；幂等；超时 600 s | 0 / 1 |
-| `status` | `[--json]` | daemon 状态、项目计数、Markdown 路径、计量汇总；会先做一次手改回填 | 0 / 1 |
+| `status` | `[--json]` | daemon 状态、项目计数、Markdown 路径、计量汇总、本地 Codex provider 与引导完成态；会先做一次手改回填 | 0 / 1 |
 | `list` | `[--category nav\|convention\|pitfall\|recent] [--all] [--cwd DIR] [--json]` | 列出当前项目条目（默认只 active） | 0 / 1 |
 | `show <item_id>` | `[--json]` | 条目 + 全部 revisions（id/action/source/session/reason/时间） | 0 / 1 |
 | `search <query>` | `[--limit N] [--cwd DIR] [--json]` | 与 MCP `memory_search` 完全同一实现 | 0 / 1；缺 query 为 2 |
@@ -23,6 +23,7 @@
 | `disable` | `[--json]` | 写 `$HOME/disabled` 标记并请求 daemon 退出；此后 Hook 静默、MCP 报错提示 | 0 |
 | `enable` | `[--json]` | 删 `disabled` 标记 | 0 |
 | `daemon start\|stop\|status` | — | 手动控制 daemon（默认 `status`） | start 失败 1 |
+| `tui` | `[--cwd DIR] [--reset-onboarding] [--no-color]` | 交互式 TUI：未完成引导则进入四步首次引导（含一次性冷启），否则进入主界面（概览/记忆/检索/状态/维护）；`--reset-onboarding` 只重置引导标记不清记忆；非 TTY 直接报错退出 1 | 0 / 1 |
 | `version` / `help` | `--version`、`-v`、`--help`、`-h` | 版本 / 帮助 | 0；未知命令 2 |
 
 **全局约定**：机器可读输出用 `--json`（stdout 仅 JSON）；错误写 stderr（`error: <message>`）退出码 1；用法错误退出码 2。
@@ -119,7 +120,11 @@
 | --- | --- | --- |
 | `ping` | — | `{ pid, uptime_ms }` |
 | `hook` | HookPayload | `{ hit, additionalContext?, items?, note?, server_ms }` |
-| `status` | — | `StatusResult`（daemon/projects/totals/metrics/llm） |
+| `status` | `{ cwd? }`（可选，用于 `onboarding.current_project`） | `StatusResult`：`daemon` / `projects` / `totals` / `metrics` / `llm { mode, codex_home, codex_bin, provider: CodexProviderInfo }` / `onboarding: OnboardingStatus` |
+| `onboarding_status` | `{ cwd? }` | `OnboardingStatus { completed, version, completed_at, project_key, summary, current_project? }` |
+| `onboarding_plan` | `{ cwd?, k? }` | `OnboardingPlan { project, sessions[{session_id,cwd,transcript_path,recency,already_deposited}], existing_active, existing_invalidated, k }`（只读预览） |
+| `onboarding_complete` | `{ cwd?, summary? }` | 写 `meta.onboarding_completed_at/version/project_key/summary`，记 `metrics(kind=onboarding, detail.action=complete)`，返回 `OnboardingStatus` |
+| `onboarding_reset` | `{ cwd?, project_key? }` | 删除 4 个 onboarding meta 键并记 `detail.action=reset`，不清记忆；返回 `OnboardingStatus` |
 | `bootstrap` | `{ k?, cwd?, session_id? }` | `DepositSummary & { project }` |
 | `memory_search` | `{ query, limit?, cwd?, session_id? }` | `SearchResult` |
 | `memory_mutate` | `{ item_id, action, title?, content?, triggers?, reason?, actor?, cwd?, session_id? }` | `{ item, protection, markdown_dir }` |
@@ -130,6 +135,8 @@
 | `metrics` | — | `MetricsSummary` |
 | `drain` | `{ timeout_ms? }` | 等待队列清空后的 job 摘要（测试用） |
 | `shutdown` | — | graceful 退出 |
+
+`CodexProviderInfo`（`status.llm.provider`）：`configPath`、`configExists`、`model`、`providerId`、`providerName`、`baseUrl`、`wireApi`、`envKey`、`envKeyPresent`、`authFile`、`authFileExists`、`authCommand`、`ready`、`source`。来源为 `$CODEX_HOME/config.toml` 的 `model` / `model_provider` / `[model_providers.<id>]`（`name/base_url/wire_api/env_key/auth`）或内置 openai 的 `openai_base_url`。
 
 错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`TIMEOUT`、`BAD_REQUEST`、`INTERNAL`。
 
@@ -153,7 +160,8 @@ $SMARTER_MEMORY_HOME（默认 ~/.smarter-memory）
 ```
 $CODEX_HOME（默认 ~/.codex）
 ├── hooks.json                     # 由 install 追加 5 个事件条目
-├── config.toml                    # 追加 [mcp_servers.smarter-memory] 托管块
+├── config.toml                    # 追加 [mcp_servers.smarter-memory] 托管块；用户自身的 model/model_provider/[model_providers.*]/openai_base_url 原样保留并被复用
+├── auth.json                      # Codex 登录凭据（只读；产品不修改，codex exec 子进程直接使用）
 ├── state_<N>.sqlite               # Codex 自己的状态库（只读；项目解析来源）
 └── sessions/**/*.jsonl            # Codex rollouts（只读；bootstrap/auth 读）
 ```
@@ -164,7 +172,7 @@ $CODEX_HOME（默认 ~/.codex）
 
 | 表 | 主键 | 关键列 | 用途 |
 | --- | --- | --- | --- |
-| `meta` | `key` | `value` | 版本号等元信息 |
+| `meta` | `key` | `value` | 版本号、以及首次引导完成态：`onboarding_completed_at` / `onboarding_version` / `onboarding_project_key` / `onboarding_summary` |
 | `projects` | `project_key` | `codex_project_id`, `name`, `roots`(JSON), `created_at`, `updated_at` | 项目注册表 |
 | `items` | `id` (`itm_<hex>`) | `project_key`, `category`, `title`, `content`, `triggers`(JSON), `status`(active/invalidated), `protection`(0/1/2), `version`, `use_count`, `last_used_at`, `created_at`, `updated_at`, `invalidated_at`, `invalidated_reason` | 记忆条目 |
 | `revisions` | `id` 自增 | `item_id`, `project_key`, `action`, `before_json`, `after_json`, `reason`, `session_id`, `source`, `created_at` | 全量变更溯源 |
@@ -176,14 +184,14 @@ $CODEX_HOME（默认 ~/.codex）
 
 `revisions.action` 取值：`create` / `update` / `invalidate` / `merge` / `human_edit` / `human_status` / `human_create` / `human_delete` / `agent_update` / `agent_invalidate` / `human_update` / `human_invalidate`；`source`：`bootstrap` / `stop` / `deposit` / `agent` / `human_cli` / `human_markdown`。
 
-**metrics 汇总（`MetricsSummary`）**：`llm_calls`, `llm_tokens_in`, `llm_tokens_out`, `hooks`, `hook_hits`, `searches`, `deposits`, `deposit_skipped`, `job_errors`, `markdown_human_edits`, `mutations`, `by_kind`（`{count, tokens_in, tokens_out, latency_ms}`）。明细 `kind`：`llm_call`, `llm_error`, `hook`, `search`, `deposit`, `deposit_skipped`, `job_error`, `mutation`, `markdown_human_edit`, `clear_project`。守卫数在 deposit 明细的 `detail` 与返回的 `DepositSummary.totals.guards` 里，不单独成表。
+**metrics 汇总（`MetricsSummary`）**：`llm_calls`, `llm_tokens_in`, `llm_tokens_out`, `hooks`, `hook_hits`, `searches`, `deposits`, `deposit_skipped`, `job_errors`, `markdown_human_edits`, `mutations`, `by_kind`（`{count, tokens_in, tokens_out, latency_ms}`）。明细 `kind`：`llm_call`, `llm_error`, `hook`, `search`, `deposit`, `deposit_skipped`, `job_error`, `mutation`, `markdown_human_edit`, `clear_project`, `onboarding`（`detail.action = complete | reset`）。守卫数在 deposit 明细的 `detail` 与返回的 `DepositSummary.totals.guards` 里，不单独成表。
 
 ## 7. 环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `SMARTER_MEMORY_HOME` | `~/.smarter-memory` | 数据主目录 |
-| `SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME` | `~/.codex` | Codex 配置与会话目录（`SMARTER_MEMORY_CODEX_HOME` 优先） |
+| `SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME` | `~/.codex` | Codex 配置与会话目录（`SMARTER_MEMORY_CODEX_HOME` 优先）；`CodexRunner` 子进程显式传 `CODEX_HOME=<解析后的目录>`，因此 `codex exec` 复用同一份本地 `config.toml`/`auth.json` |
 | `SMARTER_MEMORY_SOCKET` | `$TMPDIR/sm-<sha1(home)[:12]>.sock`（无 TMPDIR 用 `/tmp`） | daemon socket |
 | `SMARTER_MEMORY_LLM` | `codex` | `codex` \| `auto` \| `mock`；`auto` 当前与 `codex` 同路径（无探测） |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | Codex 可执行文件名/路径 |

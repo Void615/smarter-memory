@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppConfig, getConfig } from './config';
 import { callDaemon, ensureDaemon, isDaemonAlive } from './daemon/client';
-import { install, installStatus, uninstall } from './installer';
+import { collectDoctorChecks } from './doctor';
+import { install, uninstall } from './installer';
 import { BootstrapResult, StatusResult } from './protocol';
 import { CATEGORIES, CATEGORY_META, ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
+import { runTui } from './tui/app';
 import { VERSION } from './version';
 
 interface Parsed {
@@ -73,6 +73,9 @@ Memory
   mutate <item_id> --action update|invalidate [--title T] [--content C] [--triggers JSON] --reason R
   sync [--cwd DIR]                            Re-read Markdown (human edits are back-filled and locked)
   clear [--cwd DIR] --yes                     Clear all memory for the current project
+
+Interactive
+  tui [--cwd DIR] [--reset-onboarding]        TUI: overview, one-time onboarding cold start, memory, search, status
 
 Control
   disable | enable                            Temporarily disable / re-enable the plugin
@@ -329,68 +332,7 @@ function cmdEnable(cfg: AppConfig, p: Parsed): void {
 }
 
 async function cmdDoctor(cfg: AppConfig, p: Parsed): Promise<void> {
-  const checks: Array<{ name: string; status: 'PASS' | 'WARN' | 'FAIL'; detail: string }> = [];
-  const major = Number(process.versions.node.split('.')[0]);
-  const minor = Number(process.versions.node.split('.')[1] ?? 0);
-  checks.push({
-    name: 'node_version',
-    status: major > 22 || (major === 22 && minor >= 5) ? 'PASS' : 'FAIL',
-    detail: `node ${process.versions.node} (need >= 22.5)`,
-  });
-  try {
-    const db = new DatabaseSync(':memory:');
-    db.close();
-    checks.push({ name: 'node_sqlite', status: 'PASS', detail: 'node:sqlite available' });
-  } catch (e: any) {
-    checks.push({ name: 'node_sqlite', status: 'FAIL', detail: String(e?.message ?? e) });
-  }
-  const ver = spawnSync(cfg.codexBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
-  const verLine = `${ver.stdout ?? ''}\n${ver.stderr ?? ''}`
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('WARNING'))
-    .pop();
-  checks.push({
-    name: 'codex_binary',
-    status: ver.status === 0 ? 'PASS' : 'WARN',
-    detail: ver.status === 0 ? verLine || 'codex found' : `codex not runnable (${cfg.codexBin}) — set SMARTER_MEMORY_LLM=mock for offline use`,
-  });
-  if (ver.status === 0) {
-    const login = spawnSync(cfg.codexBin, ['login', 'status'], { encoding: 'utf8', timeout: 8000 });
-    const out = `${login.stdout ?? ''}${login.stderr ?? ''}`;
-    const loggedIn = /logged in/i.test(out) && !/not logged in/i.test(out);
-    checks.push({
-      name: 'codex_login',
-      status: loggedIn ? 'PASS' : 'WARN',
-      detail: loggedIn ? 'codex is logged in (real codex exec channel available)' : 'codex not logged in — LLM channel will fail until login or SMARTER_MEMORY_LLM=mock',
-    });
-  }
-  try {
-    ensureDir(cfg.home);
-    fs.accessSync(cfg.home, fs.constants.W_OK);
-    checks.push({ name: 'data_home', status: 'PASS', detail: `${cfg.home} writable` });
-  } catch (e: any) {
-    checks.push({ name: 'data_home', status: 'FAIL', detail: String(e?.message ?? e) });
-  }
-  const st = installStatus(cfg, flagStr(p, 'codex-home'));
-  checks.push({
-    name: 'hooks',
-    status: st.hooksInstalled ? 'PASS' : 'WARN',
-    detail: st.hooksInstalled ? `${st.hookEvents.length} events in ${st.codexHome}/hooks.json` : `not installed in ${st.codexHome}/hooks.json (run \`smarter-memory install\`)`,
-  });
-  checks.push({
-    name: 'mcp',
-    status: st.mcpConfigured ? 'PASS' : 'WARN',
-    detail: st.mcpConfigured ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml` : 'MCP block not configured',
-  });
-  const alive = await isDaemonAlive(cfg, 300);
-  checks.push({ name: 'daemon', status: alive ? 'PASS' : 'WARN', detail: alive ? `running (socket ${cfg.socketPath})` : 'not running (starts lazily on demand)' });
-  checks.push({
-    name: 'llm_mode',
-    status: 'PASS',
-    detail: cfg.llmMode === 'mock' ? 'mock runner (deterministic offline)' : `codex exec (${cfg.codexBin})`,
-  });
-
+  const checks = await collectDoctorChecks(cfg, { codexHome: flagStr(p, 'codex-home') });
   if (flagBool(p, 'json')) {
     printJson({ checks });
   } else {
@@ -467,6 +409,15 @@ async function main(): Promise<void> {
       return;
     case 'daemon':
       await cmdDaemon(cfg, p);
+      return;
+    case 'tui':
+      process.exitCode = await runTui({
+        cfg,
+        cwd: path.resolve(flagStr(p, 'cwd') || process.cwd()),
+        version: VERSION,
+        color: flagBool(p, 'no-color') ? false : undefined,
+        resetOnboarding: flagBool(p, 'reset-onboarding'),
+      });
       return;
     case 'version':
     case '--version':

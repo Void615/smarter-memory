@@ -6,6 +6,15 @@
 
 ### Added
 
+- **TUI 与一次性引导冷启（`smarter-memory tui`）**：
+  - 首次启动进入四步引导：产品概述 → 环境检查（`i` 安装 hooks/MCP）→ 选择项目与最近 k 个会话 → 一次性冷启与结果；完成态写入 `meta.onboarding_*`，之后直接进入主界面；维护页「重新运行首次引导」只重置标记不清记忆；非 TTY 直接退出 1。
+  - 主界面 5 页：概览、记忆（四类/过滤/含已作废；详情 `e` 编辑 → protection=2、`i` 作废、`s` 同步 Markdown）、检索（`memory_search`）、状态（daemon / 本地 Codex provider / doctor / 计量）、维护（安装/同步/重新引导/清空/停用）；`?` 帮助。
+  - daemon 新增 `onboarding_status / onboarding_plan / onboarding_complete / onboarding_reset` RPC，`status` 返回 `llm.provider` 与 `onboarding`；Store 新增 `deleteMeta`。
+  - `docs/tui.md` 产品与键位文档；新增 `test/unit-tui.test.ts`、`test/unit-onboarding.test.ts`。
+- **本地 Codex 配置 provider 统一（产品 + eval）**：
+  - `src/codex-config.ts` 解析 `$CODEX_HOME/config.toml`（model/model_provider/自定义 `[model_providers.<id>]`/openai_base_url/env_key/auth）与 `auth.json`；`doctor` 新增 `codex_provider` 检查；`status`/TUI 展示解析结果；`CodexRunner` 子进程显式继承 `CODEX_HOME`。
+  - `eval/lib/codex-config.mjs`：`prepareSeqEnv` 的隔离 `CODEX_HOME` 继承本地 `config.toml`（安全合并 `[features].memories`，不产生重复表）与本地 `auth.json`；新增 `provider.type=codex`（mini agent 解析本地配置的 model/base_url/env_key/http_headers）；`eval doctor` 展示本地 Codex 配置/provider 就绪状态；`eval/test/codex-config.test.mjs`。
+
 - **M4 评测基础设施 `eval/`（SWE-Bench-CL 标准，provider-ready）**：
   - 数据层：pin 到 `thomasjoshi/agents-never-forget@74a38a90baace25635f3827ee2f98caff24b3768` 的 `SWE-Bench-CL-Curriculum.json`（8 序列 / 273 题，下载即校验 sha256，缓存 `eval/.cache/datasets`），同时支持 `Task-Stream`（`T_1..T_5`）格式；`FAIL_TO_PASS / PASS_TO_PASS` 兼容 JSON 与 Python repr 字符串；`--sequence / --limit / --task` 选择子集。
   - CLI（`eval/cli.mjs`，零三方依赖）：`doctor`、`list-sequences`、`export-instances`、`run`、`report`（单 run 重算 + `--runs` 多 run 对比）、`grade-swebench`、`smoke`。
@@ -14,7 +23,7 @@
   - 三种条件（仅 codex agent 支持 `native` / `smarter-memory`）：`none`（`features.memories=false`）、`native`（`memories=true`）、`smarter-memory`（每序列隔离 `CODEX_HOME` + `SMARTER_MEMORY_HOME` + socket，拷入 `auth.json`，`install` 写入 hooks/MCP，`--dangerously-bypass-hook-trust`，原生 memories 默认关闭；每任务后 drain 异步沉淀并差分采集 `status --json` 指标，序列结束停 daemon）。
   - 判分：`command`（apply `test_patch` 后执行命令，退出码 0 即 resolved，限 fixture/自建仓库）、`swebench`（产出 `predictions.jsonl` / `instances.jsonl`，`grade-swebench` 调官方 harness 或 `--report` 回填 `resolved_ids`）。
   - 指标与报告：单遍 `success_rate / duration / steps / tool_calls / tool_use_efficiency / tokens / 记忆差分`；矩阵型 CL 指标 `ACC / F / BWT / FT / AULC / CL-P / CL-S / CL-Fβ / CL-Score`（由 `kind=probe` 行计算，单遍流下诚实返回 `not_available`）；产物 `metrics.json / summary.md / learning_curve.csv / tasks.jsonl / run.json`。
-  - 测试与烟测：`eval/test/` 32 项（dataset / metrics / providers HTTP stub / graders / mini agent / 隔离环境安装 / resume / e2e）全绿；`eval/cli.mjs smoke` 用临时 git fixture + MockProvider 跑通正例（2/2 resolved）与负例（1/2 resolved），13 项检查通过。
+  - 测试与烟测：`eval/test/` 35 项（dataset / metrics / codex-config / providers HTTP stub / graders / mini agent / 隔离环境安装 / resume / e2e）全绿；`eval/cli.mjs smoke` 用临时 git fixture + MockProvider 跑通正例（2/2 resolved）与负例（1/2 resolved），13 项检查通过。
   - 配置样例：`eval/configs/swebench-cl.{openai,anthropic,codex}.json`；运行手册：`eval/README.md`。
 - 文档体系：`docs/` 新增 8 篇（1 篇索引 + 7 篇专题）——`docs/README.md`（文档地图）、`product.md`（产品口径权威）、`architecture.md`、`contracts.md`、`quickstart.md`、`evaluation.md`、`decisions.md`、`maintenance.md`。
 - `scripts/demo.sh`：离线 5 分钟演示（MockRunner，临时 `SMARTER_MEMORY_HOME` / `CODEX_HOME`，不碰真实环境）。

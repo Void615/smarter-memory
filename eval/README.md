@@ -14,9 +14,9 @@
 cd smarter-memory
 npm run build                      # 需要 dist/cli.js（smarter-memory 条件与 eval:test 会用到）
 npm run eval:smoke                 # 离线端到端：临时 git fixture + MockProvider，约 3 秒，13 项检查
-npm run eval:test                  # 32 项：dataset / metrics / providers / graders / e2e，约 8 秒
+npm run eval:test                  # 35 项：dataset / metrics / 本地 Codex provider 配置 / providers / graders / e2e，约 8 秒
 node eval/cli.mjs list-sequences   # 首次运行会下载并校验 SWE-Bench-CL 数据（sha256 pin）
-node eval/cli.mjs doctor           # 体检：provider key、codex 登录、docker、swebench、数据缓存
+node eval/cli.mjs doctor           # 体检：本地 Codex config provider、codex 登录、docker、swebench、数据缓存
 ```
 
 `eval:smoke` 不碰真实 `~/.codex`、不发网络请求；它在 `/tmp/sm-eval-smoke-*` 里建一个两个任务的 git 仓库，用脚本化 MockProvider 驱动真实的 mini agent 循环（`read_file` / `bash` / `write_file`），跑一正一负两轮，验证判分、指标、`predictions.jsonl`、`learning_curve.csv`、`summary.md` 全部落盘。
@@ -45,47 +45,46 @@ node eval/cli.mjs export-instances --out eval/.cache/exports/swc-instances.jsonl
 
 ---
 
-## 3. 加入 LLM provider 即可跑
+## 3. 使用本地 Codex 配置的 provider（默认）
 
-三条路径，任选其一；配置都在 `eval/configs/`，也可以复制一份改。
+**评测与记忆生成统一复用本机 Codex 配置**（`~/.codex/config.toml` + `~/.codex/auth.json`，或 `$CODEX_HOME`）。不需要在 eval 里重复配置 API key 或网关：
 
-### 路径 A：OpenAI 兼容 API（mini agent）
-
-```bash
-export OPENAI_API_KEY=sk-...
-# 只改模型/网关：编辑 eval/configs/swebench-cl.openai.json 的 provider.model / base_url
-node eval/cli.mjs doctor -c eval/configs/swebench-cl.openai.json     # 应无 ❌
-node eval/cli.mjs run -c eval/configs/swebench-cl.openai.json --sequence pytest-dev_pytest_sequence --limit 2
-```
-
-任意 OpenAI 兼容网关（DeepSeek、通义/DashScope、OpenRouter、vLLM、Ollama `/v1`…）只需改 `base_url`、`model`、`api_key_env`。请求走标准 `/chat/completions` + function calling（`eval/lib/providers/openai.mjs`，纯 `fetch`，无 SDK 依赖）。
-
-### 路径 B：Anthropic Messages API（mini agent）
+- `codex` agent（默认，支持 3×3 条件矩阵）：每个序列创建隔离的 `CODEX_HOME`，**完整继承**本地 `config.toml`（`model` / `model_provider` / `custom [model_providers.<id>]` 的 `base_url`/`wire_api`/`env_key`/`http_headers`/`auth` / `openai_base_url` 等），只安全合并 `[features].memories = true|false`（不会产生重复 `[features]` 表），并复制本地 `auth.json`；`codex exec` 因此使用你本地同一套 provider 与登录。
+- **产品记忆生成**（`condition=smarter-memory` 的沉淀/Judge）：运行在同一个隔离 `CODEX_HOME` 下（`SMARTER_MEMORY_CODEX_HOME=<序列隔离 codex 目录>`），所以 `dist/cli.js install` 与 `codex exec` 的本地 provider 配置完全一致。
+- `mini` agent 也可用本地配置：`provider.type=codex` 会解析 `agent.codex.local_home`（默认 `$CODEX_HOME`/`~/.codex`）的 `model_provider`、`base_url`、`env_key`、`http_headers`，走 OpenAI 兼容 `/chat/completions`。它需要该 `env_key` 对应的 key 在环境里（或 `auth.json` 里有 `OPENAI_API_KEY`）；若本地网关 `wire_api=responses` 且不提供 chat/completions，请用 `agent.type=codex`（Codex CLI 原生支持 Responses API 与 `auth.command`）。
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-node eval/cli.mjs run -c eval/configs/swebench-cl.anthropic.json --sequence pytest-dev_pytest_sequence --limit 2
-```
-
-请求走 `/v1/messages` + tool use（`eval/lib/providers/anthropic.mjs`），自动合并连续 `tool_result` 与 system 块。
-
-### 路径 C：Codex CLI（唯一支持 `native` 与 `smarter-memory` 条件的路径）
-
-```bash
-codex login                                   # 一次即可；eval 会把 ~/.codex/auth.json 拷到每个序列隔离的 CODEX_HOME
-node eval/cli.mjs doctor -c eval/configs/swebench-cl.codex.json
+codex login                                   # 若用官方登录；自定义网关则准备好 ~/.codex/config.toml 与 env_key
+node eval/cli.mjs doctor -c eval/configs/swebench-cl.codex.json     # 看 local codex config / provider / auth 是否 ok
 node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --condition none --sequence pytest-dev_pytest_sequence --limit 2
 node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --condition native --sequence pytest-dev_pytest_sequence --limit 2
 node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --condition smarter-memory --sequence pytest-dev_pytest_sequence --limit 2
 ```
 
-Codex 路径把 `codex exec` 当 agent 后端（`eval/lib/agents/codex.mjs`）：`--cd <workspace> --sandbox workspace-write --json -o <last-message> -`，prompt 走 stdin；**不加 `--ephemeral`**（记忆条件需要会话落盘与 Stop hook）。`--model` 来自 `provider.model`（`null` 则用 Codex 默认模型）。
+Codex 路径把 `codex exec` 当 agent 后端（`eval/lib/agents/codex.mjs`）：`--cd <workspace> --sandbox workspace-write --json -o <last-message> -`，prompt 走 stdin；**不加 `--ephemeral`**（记忆条件需要会话落盘与 Stop hook）。`--model` 来自 `provider.model`（`null` 则用本地 Codex 配置里的默认模型）。
+
+### mini agent 用本地配置（`provider.type=codex`）
+
+```bash
+node eval/cli.mjs doctor -c eval/configs/swebench-cl.codex.json --agent mini
+node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --agent mini --condition none --limit 2
+```
+
+本地配置里若 `env_key = "MYGW_API_KEY"`，请先 `export MYGW_API_KEY=...`；`doctor` 会显示 `local codex provider`、解析出的 `model/base_url/wire_api/auth` 与阻塞项。
+
+### 可选后备路径（非本地 Codex 配置）
+
+以下 provider 保留用于没有本地 Codex 网关或做对照实验时；`condition=native/smarter-memory` 仍必须用 `agent.type=codex`。
+
+- **OpenAI 兼容 API（mini agent）**：`export OPENAI_API_KEY=...` 后使用 `eval/configs/swebench-cl.openai.json`（`provider.base_url/model/api_key_env` 可指向 DeepSeek、DashScope、OpenRouter、vLLM、Ollama `/v1` 等；请求走 `/chat/completions`）。
+- **Anthropic Messages API（mini agent）**：`export ANTHROPIC_API_KEY=...` 后使用 `eval/configs/swebench-cl.anthropic.json`（走 `/v1/messages` + tool use）。
+- **MockProvider**：仅用于 `eval:smoke` 与测试，不发真实请求。
 
 ### provider / agent / condition 的关系
 
 | 维度 | 可选值 | 说明 |
 | --- | --- | --- |
-| `provider.type` | `openai` `anthropic` `mock` | mini agent 的对话后端；`mock` 只给 smoke/测试用 |
+| `provider.type` | `codex` `openai` `anthropic` `mock` | mini agent 的对话后端；`codex`=解析本地 Codex 配置（继承 provider/model/base_url/env_key/http_headers），`mock` 只给 smoke/测试用 |
 | `agent.type` | `mini` `codex` | `mini`：通用 ReAct 循环（工具 `bash` / `read_file` / `write_file`，`max_steps` 上限），仅支持 `condition=none`；`codex`：Codex CLI，支持三种 condition |
 | `condition` | `none` `native` `smarter-memory` | 见下方 3×3 矩阵 |
 | `grader.type` | `command` `swebench` | 离线 fixture 判分 / 官方 SWE-bench harness 判分 |
@@ -97,6 +96,8 @@ Codex 路径把 `codex exec` 当 agent 后端（`eval/lib/agents/codex.mjs`）�
 | `provider.model / base_url / api_key_env / temperature / max_tokens / timeout_ms` | — | API 模型、网关、key 所在环境变量 |
 | `agent.max_steps / command_timeout_ms / task_timeout_ms` | `40 / 60000 / 1800000` | mini 步数、单条 bash 超时、单任务总超时 |
 | `agent.codex.bin / sandbox / native_memories / bypass_hook_trust / auth_source / extra_args` | `codex / workspace-write / false / true / ~/.codex/auth.json / []` | Codex 后端细节 |
+| `agent.codex.local_home` | 未设置（用 `$CODEX_HOME` 或 `~/.codex`） | 本地 Codex 配置目录；隔离 `CODEX_HOME` 时从该目录继承 `config.toml` 与 `auth.json` |
+| `agent.codex.config_toml_extra` | 空 | 追加到隔离 `config.toml` 末尾的额外 TOML（放在特征位合并之后） |
 | `condition` | `none` | 见 §4 |
 | `memory.llm_mode / drain_timeout_ms` | `codex / 120000` | 本产品沉淀用的 LLM 通道（`SMARTER_MEMORY_LLM`）与每任务等待沉淀完成的上限 |
 | `workspace.root / repos_dir / update_mirrors / keep` | `eval/.cache/…` | 任务工作区、bare mirror 缓存、是否清理工作区 |
@@ -108,9 +109,9 @@ Codex 路径把 `codex exec` 当 agent 后端（`eval/lib/agents/codex.mjs`）�
 
 | 条件 | 怎么实现（每个序列独立隔离） | 适用 agent |
 | --- | --- | --- |
-| `none`（A 无 Memory） | 隔离 `CODEX_HOME` 写 `[features] memories = false`，不装本产品 | mini / codex |
-| `native`（B Codex Native） | 隔离 `CODEX_HOME` 写 `memories = true`，不装本产品 | 仅 codex |
-| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入 `auth.json` → `node dist/cli.js install --codex-home <home>` 写入 5 个 Hook + MCP 托管块 → 追加 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME` 与 `SMARTER_MEMORY_SOCKET` | 仅 codex |
+| `none`（A 无 Memory） | 隔离 `CODEX_HOME` 继承本地 `config.toml`（provider/model 原样保留）+ 安全合并 `[features] memories = false`，不装本产品 | mini / codex |
+| `native`（B Codex Native） | 隔离 `CODEX_HOME` 继承本地配置 + 合并 `memories = true`，不装本产品 | 仅 codex |
+| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入本地 `auth.json` → 写入继承本地 provider/model 的 `config.toml` 并合并 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `node dist/cli.js install --codex-home <home>` 写入 5 个 Hook + MCP 托管块（不会重复 `[features]`）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME` 与 `SMARTER_MEMORY_SOCKET` | 仅 codex |
 
 关键隔离与续接语义（`eval/lib/memory.mjs`、`eval/lib/runner.mjs`）：
 
@@ -205,7 +206,7 @@ eval/runs/<run_id>/
 ├── summary.md                # 人读报告（总览 / 分序列 / 记忆 / CL / 学曲线表 / 限制）
 ├── learning_curve.csv        # 逐题曲线
 ├── tasks/<instance_id>/      # agent.json、transcript.json（mini）或 codex-exec.*.jsonl（codex）、agent.patch、grade.*.log
-├── env/<sequence_id>/        # 隔离的 codex/（hooks.json、config.toml、sessions）+ memory/（memory.db、*.md）+ memory.sock
+├── env/<sequence_id>/        # 隔离的 codex/（config.toml 继承本地 provider、auth.json、hooks.json、sessions）+ memory/（memory.db、*.md）+ memory.sock
 └── swebench-report/          # 官方 harness 的 report json 与日志（若已运行 grade-swebench）
 ```
 
@@ -226,7 +227,8 @@ eval/
 │   ├── config.mjs            # 默认配置、合并、${ENV} 展开、校验、脱敏、DATASET_PIN
 │   ├── dataset.mjs           # 下载/缓存/sha256 校验、两种格式解析、子集选择、SWE-bench 实例转换
 │   ├── workspace.mjs         # bare mirror + 每任务独立 checkout、垃圾文件过滤、patch 收集
-│   ├── providers/            # index / openai / anthropic / mock / util（fetch，无 SDK）
+│   ├── codex-config.mjs      # 解析本地 ~/.codex/config.toml、合并 features.memories、构建隔离 config
+│   ├── providers/            # index（含 codex-local）/ openai / anthropic / mock / util（fetch，无 SDK）
 │   ├── agents/               # index / mini（ReAct 循环 + 3 工具）/ codex（CLI 封装）/ prompt
 │   ├── memory.mjs            # 序列级隔离环境、install、status 快照、drain、差分、停 daemon
 │   ├── graders.mjs           # apply test_patch、command grader、swebench harness 调用与报告回填
@@ -234,7 +236,7 @@ eval/
 │   ├── report.mjs            # metrics.json / summary.md / learning_curve.csv、多 run 对比
 │   ├── runner.mjs            # 序列→任务编排、resume、超时与错误捕获、产物落盘
 │   └── smoke.mjs             # 离线 fixture（2 任务）+ 正/负两轮 smoke
-├── test/                     # dataset / metrics / providers / graders / e2e 共 32 项（node:test）
+├── test/                     # dataset / metrics / codex-config / providers / graders / e2e 共 35 项（node:test）
 └── README.md
 ```
 
@@ -244,7 +246,9 @@ eval/
 
 ## 9. 常见问题
 
-**`run` 时 provider 报 401 / Missing API key？** 先 `node eval/cli.mjs doctor -c <config>`：❌ 就是缺 key 或配置写错；`api_key_env` 指定的环境变量未导出时会回退读 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`。
+**`run` 时 provider 报 401 / Missing API key？** 先 `node eval/cli.mjs doctor -c <config>`：对 `codex` agent 看 `local codex config` / `local codex provider` / `codex auth`；对 `agent.type=mini + provider.type=codex` 看解析出的 `env_key` 是否已导出；对 openai/anthropic 后备路径看 `api key` 检查项。
+
+**自定义网关在 eval 里没生效？** 确认写的是 `~/.codex/config.toml`（或把 `agent.codex.local_home` 指到你的 `CODEX_HOME`）且 `model_provider` 指向了 `[model_providers.<id>]`；隔离 `CODEX_HOME` 会原样继承该文件，只改 `[features].memories`。
 
 **`condition=smarter-memory requires agent.type=codex`？** 对：`native` / `smarter-memory` 依赖 Codex 的 hooks/MCP，只能由 Codex CLI 承载。
 
@@ -263,7 +267,7 @@ eval/
 **已验证（本机实测，2026-12-25）**
 
 - `npm run eval:smoke`：13/13 检查通过（正例 2/2 resolved、负例 1/2、垃圾文件不进 patch、tool 统计、报告三件套）。
-- `npm run eval:test`：32/32 通过——含 dataset（两种格式 + 真实缓存 8 序列/273 题）、metrics（单遍聚合 + 3×3 矩阵手算校验 + CL-Score）、providers（本地 HTTP stub 验证 OpenAI/Anthropic 请求体与响应解析）、graders、mini agent 工具执行与越界拒绝、resume 跳过、`prepareSeqEnv(smarter-memory)` 真实写入 `hooks.json`（5 事件）+ `config.toml` MCP 块并拉起 daemon。
+- `npm run eval:test`：35/35 通过——含 dataset、metrics、codex-config（本地 provider 解析 / features 安全合并 / 隔离配置构建 / codex-local provider 解析与缺 key 报错）、providers（本地 HTTP stub 验证 OpenAI/Anthropic 请求体与响应解析）、graders、mini agent、resume 跳过、`prepareSeqEnv(smarter-memory)` 真实写入 `hooks.json`（5 事件）+ `config.toml`（保留本地 provider 且只有一个 `[features]`）并拉起 daemon。
 - 真实数据：`list-sequences` 下载并校验 sha256，8 序列 273 题；`export-instances` 导出 273 行。
 - 真实仓库链路：对 `pytest-dev__pytest-5262` 完成 GitHub mirror clone → `base_commit` checkout → `test_patch` 用 `git apply` 干净应用（F2P 1 条 / P2P 108 条）。
 - `doctor` 对三种配置的检查输出（缺 key / 缺 codex auth / 缺 docker 均如实报 ⚠️/❌）。

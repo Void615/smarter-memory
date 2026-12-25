@@ -94,6 +94,7 @@ smarter-memory doctor
 [PASS] node_sqlite    node:sqlite available
 [PASS] codex_binary   codex-cli x.y.z
 [PASS] codex_login    codex is logged in (real codex exec channel available)
+[PASS] codex_provider provider=openai model=gpt-5.1-codex base_url=https://api.openai.com/v1 wire_api=responses auth=OPENAI_API_KEY (set) / auth.json
 [PASS] data_home      /Users/you/.smarter-memory writable
 [PASS] hooks          5 events in /Users/you/.codex/hooks.json
 [PASS] mcp            mcp_servers.smarter-memory configured in /Users/you/.codex/config.toml
@@ -101,22 +102,33 @@ smarter-memory doctor
 ```
 
 - `codex_login` 为 WARN：在终端执行 `codex login`；只想先看效果可临时 `export SMARTER_MEMORY_LLM=mock`。
+- `codex_provider` 会显示从本机 `~/.codex/config.toml` 解析出的本地 provider（`model_provider`、自定义 `[model_providers.<id>]` 的 `base_url`/`wire_api`/`env_key` 或 `openai_base_url`）：记忆生成复用这套本地配置，不另配 key。
 - `daemon` 为 WARN：正常，daemon 懒启动（首次调用才起来）。
 
 ### B5 关键一步：在 Codex 里信任 Hook
 
 Codex 对新增 Hook 需要一次性确认：运行 `codex`，打开 `/hooks`，确认信任 `smarter-memory` 的 5 个 Hook。不信任则 Hook 不会执行（`doctor` 无法替你判断这一步）。
 
-### B6 冷启：从最近会话沉淀
+### B6 首次引导（TUI，推荐）与冷启
+
+冷启被定位为**引导过程中的一次性过程**：
 
 ```bash
 cd /path/to/your/repo            # 到你日常用 Codex 的项目目录
+smarter-memory tui
+```
+
+首次运行会进入四步引导：`欢迎与产品概述 → 环境检查（可按 i 安装/修复 hooks 与 MCP）→ 选择项目与最近 k 个会话（←/→ 调 k，e 改目录，Enter 开始，s 跳过）→ 冷启结果`。完成后写入引导标记，并进入主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助）。以后再次运行 `tui` 直接进入主界面，不会重复引导。
+
+需要纯脚本或给别人演示时仍可用 CLI `bootstrap`（与引导中的冷启同一 RPC，同样幂等）：
+
+```bash
 smarter-memory bootstrap         # 默认取最近 5 个会话；--k N 调整；--json 可机读
 smarter-memory status
 smarter-memory list
 ```
 
-`bootstrap` 会逐个会话输出 stage1 压缩率与四类 DAG 结果（`created/updated/updated/invalidated/guards/tokens`）；已有 `nav/convention/pitfall/recent` 内容后即可进入日常使用。
+`bootstrap` 会逐个会话输出 stage1 压缩率与四类 DAG 结果（`created/updated/updated/invalidated/guards/tokens`）；已有 `nav/convention/pitfall/recent` 内容后即可进入日常使用。TUI 的完整键位、页面与状态边界见 [tui.md](./tui.md)。
 
 ### B7 开一次真实 Codex 会话验收
 
@@ -128,6 +140,8 @@ smarter-memory list
 ---
 
 ## 路径 C：日常掌控
+
+> 也可以在 `smarter-memory tui` 里完成：`2` 记忆浏览/编辑/作废、`3` 深查、`4` 状态、`5` 维护（安装/同步/重新引导/清空/停用）。下面命令适合脚本化与排障。
 
 ### C1 审阅与手改 Markdown
 

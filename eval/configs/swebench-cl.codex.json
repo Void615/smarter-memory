@@ -16,7 +16,7 @@
     }
   },
   "condition": "smarter-memory",
-  "condition_note": "Override with --condition none|native to run the 3x3 condition matrix. smarter-memory installs hooks + MCP into an isolated CODEX_HOME per sequence and disables native memories.",
+  "condition_note": "Override with --condition none|native to run the 3x3 condition matrix. Isolated CODEX_HOME per sequence inherits your local ~/.codex/config.toml (model/model_provider/[model_providers.*]/openai_base_url) + auth.json and only merges features.memories; smarter-memory additionally installs hooks + MCP into that isolated home.",
   "memory": {
     "llm_mode": "codex",
     "drain_timeout_ms": 120000

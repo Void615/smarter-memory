@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { expandHome } from './config.mjs';
+import { buildIsolatedCodexConfig, resolveLocalCodexHome } from './codex-config.mjs';
 
 function safeName(s) {
   return String(s).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120);
@@ -47,9 +48,15 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
   const codexHome = path.join(base, 'codex');
   fs.mkdirSync(codexHome, { recursive: true });
 
-  const authSource = expandHome(cfg.agent?.codex?.auth_source || '~/.codex/auth.json');
+  // Inherit the user's local Codex provider/model settings (config.toml) and auth.
+  const localHome = resolveLocalCodexHome(cfg);
+  const localConfigPath = path.join(localHome, 'config.toml');
+  const localConfigText = fs.existsSync(localConfigPath) ? fs.readFileSync(localConfigPath, 'utf8') : '';
+  const explicitAuth = cfg.agent?.codex?.auth_source ? expandHome(cfg.agent.codex.auth_source) : null;
+  const authCandidates = [path.join(localHome, 'auth.json'), expandHome('~/.codex/auth.json'), explicitAuth].filter(Boolean);
+  const authSource = authCandidates.find((p) => fs.existsSync(p)) || null;
   const authDest = path.join(codexHome, 'auth.json');
-  if (fs.existsSync(authSource)) {
+  if (authSource) {
     fs.copyFileSync(authSource, authDest);
     try {
       fs.chmodSync(authDest, 0o600);
@@ -57,8 +64,19 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
       /* ignore */
     }
   } else if (cfg.agent.type === 'codex') {
-    log(`[memory] warning: Codex auth file not found at ${authSource}; run \`codex login\` once or set agent.codex.auth_source`);
+    log(
+      `[memory] warning: no Codex auth.json found under ${localHome} or ~/.codex; if your local provider is API-key/gateway based make sure ${path.join(localHome, 'config.toml')} and its env_key are set`,
+    );
   }
+
+  const memoriesOn = condition === 'native' ? true : condition === 'smarter-memory' ? cfg.agent?.codex?.native_memories === true : false;
+  const configText = buildIsolatedCodexConfig({
+    localConfigText,
+    memoriesOn,
+    extraToml: cfg.agent?.codex?.config_toml_extra || cfg.agent?.codex?.extra_config_toml || '',
+  });
+  const isolatedConfigPath = path.join(codexHome, 'config.toml');
+  fs.writeFileSync(isolatedConfigPath, configText);
 
   const env = { ...process.env, CODEX_HOME: codexHome };
   const result = {
@@ -66,15 +84,14 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
     condition,
     dir: base,
     codexHome,
+    localCodexHome: localHome,
     env,
     memoryHome: null,
     socketPath: null,
     projects: new Map(), // cwd(workspace) -> project name recorded when first seen
   };
 
-  if (condition === 'native') {
-    fs.writeFileSync(path.join(codexHome, 'config.toml'), '[features]\nmemories = true\n');
-  } else if (condition === 'smarter-memory') {
+  if (condition === 'smarter-memory') {
     const memoryHome = path.join(base, 'memory');
     const socketPath = path.join(base, 'memory.sock');
     const memEnv = {
@@ -90,25 +107,12 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
         `smarter-memory install failed (${install.status}): ${(install.stderr || install.stdout).slice(0, 600)}`,
       );
     }
-    // Native Codex memories are disabled in this condition by default (policy: native off, smarter-memory on).
-    const nativeOn = cfg.agent?.codex?.native_memories === true;
-    fs.appendFileSync(
-      path.join(codexHome, 'config.toml'),
-      `\n[features]\nmemories = ${nativeOn ? 'true' : 'false'}\n${cfg.agent?.codex?.config_toml_extra || ''}`,
-    );
     result.memoryHome = memoryHome;
     result.socketPath = socketPath;
     result.env = memEnv;
     log(`[memory] prepared smarter-memory condition for ${sequence.id} (home=${memoryHome})`);
-  } else {
-    // condition=none: native memories explicitly off for parity when using the Codex agent
-    fs.writeFileSync(path.join(codexHome, 'config.toml'), '[features]\nmemories = false\n');
   }
-
-  // Ensure Codex does not pick up a user-level config with unexpected features.
-  if (cfg.agent?.codex?.extra_config_toml) {
-    fs.appendFileSync(path.join(codexHome, 'config.toml'), `\n${cfg.agent.codex.extra_config_toml}\n`);
-  }
+  log(`[memory] isolated CODEX_HOME=${codexHome} inherits local config from ${localConfigPath}`);
   return result;
 }
 

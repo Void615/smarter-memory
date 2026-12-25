@@ -18,6 +18,7 @@ import { runEvaluation, defaultRunId } from './lib/runner.mjs';
 import { applySwebenchReport, gradeWithSwebench, predictionsJsonlPath } from './lib/graders.mjs';
 import { runSmoke } from './lib/smoke.mjs';
 import { expandHome } from './lib/config.mjs';
+import { resolveLocalCodexProvider, describeLocalCodexProvider } from './lib/codex-config.mjs';
 
 function parseArgs(argv) {
   const opts = {};
@@ -113,8 +114,12 @@ async function cmdDoctor(opts) {
   add('ok', 'config', cfgPath ? path.resolve(cfgPath) : '(built-in defaults)');
   add('ok', 'condition / agent / grader', `${cfg.condition} / ${cfg.agent.type} / ${cfg.grader.type}`);
 
+  const local = resolveLocalCodexProvider(cfg, process.env);
+  add(local.configExists ? 'ok' : 'warn', 'local codex config', `${local.configPath}${local.configExists ? '' : ' (not found — falling back to openai defaults)'}`);
+  add('ok', 'local codex provider', describeLocalCodexProvider(local));
+
   if (cfg.agent.type === 'mini') {
-    add('ok', 'provider', `${cfg.provider.type} (model=${cfg.provider.model || 'unset'})`);
+    add('ok', 'provider', `${cfg.provider.type} (model=${cfg.provider.model || (cfg.provider.type === 'codex' ? local.model || 'unset' : 'unset')})`);
     if (cfg.provider.type === 'openai') {
       const key = cfg.provider.api_key || (cfg.provider.api_key_env ? process.env[cfg.provider.api_key_env] : '') || process.env.OPENAI_API_KEY;
       add(key ? 'ok' : 'fail', 'api key', key ? 'present' : `missing — export ${cfg.provider.api_key_env || 'OPENAI_API_KEY'} or set provider.api_key`);
@@ -124,7 +129,14 @@ async function cmdDoctor(opts) {
     } else if (cfg.provider.type === 'mock') {
       add('warn', 'provider', 'mock provider — only for smoke/tests, not a real evaluation');
     } else if (cfg.provider.type === 'codex') {
-      add('warn', 'provider', 'provider.type=codex only labels predictions; agent.type=codex is the real requirement');
+      const model = cfg.provider.model || local.model;
+      const baseUrl = cfg.provider.base_url || local.baseUrl;
+      const envKey = cfg.provider.api_key_env || local.envKey || 'OPENAI_API_KEY';
+      const key = cfg.provider.api_key || process.env[envKey] || local.authFileKey;
+      add(model ? 'ok' : 'fail', 'model', model || `missing — set model in ${local.configPath} or provider.model`);
+      add(baseUrl ? 'ok' : 'fail', 'base_url', baseUrl || `missing — configure [model_providers.${local.providerId}] base_url in ${local.configPath}`);
+      add(key ? 'ok' : 'fail', 'api key', key ? `present (${envKey} / local codex auth)` : `missing — export ${envKey} (env_key in local codex config), or use --agent codex to reuse local Codex auth/Responses API`);
+      if (local.wireApi === 'responses') add('warn', 'wire_api', 'local codex provider uses wire_api=responses; mini agent calls /chat/completions — use --agent codex unless your gateway also exposes chat/completions');
     }
   } else {
     const bin = cfg.agent.codex.bin || 'codex';
@@ -134,8 +146,10 @@ async function cmdDoctor(opts) {
       const v = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 15000 });
       add(v.status === 0 ? 'ok' : 'warn', 'codex version', (v.stdout || v.stderr || '').trim().split('\n')[0] || 'unknown');
     }
-    const auth = expandHome(cfg.agent.codex.auth_source || '~/.codex/auth.json');
-    add(fs.existsSync(auth) ? 'ok' : 'warn', 'codex auth', fs.existsSync(auth) ? `${auth} (will be copied per sequence)` : `not found: ${auth} — run \`codex login\``);
+    const explicitAuth = cfg.agent.codex.auth_source ? expandHome(cfg.agent.codex.auth_source) : null;
+    const authOk = local.authExists || Boolean(explicitAuth && fs.existsSync(explicitAuth));
+    add(authOk ? 'ok' : 'warn', 'codex auth', authOk ? `${local.authExists ? local.authFile : explicitAuth} (copied per sequence)` : `not found under ${local.codexHome} or auth_source — run \`codex login\``);
+    add('ok', 'codex config inheritance', `isolated CODEX_HOME per sequence copies ${local.configPath} (provider/model preserved) + feature flags`);
     add('ok', 'codex sandbox', cfg.agent.codex.sandbox || 'workspace-write');
   }
 
@@ -369,7 +383,7 @@ Common options:
   -c, --config <file>    JSON config (see eval/configs/)
   --condition <none|native|smarter-memory>
   --agent <mini|codex>   Agent backend (mini = provider-driven ReAct loop; codex = Codex CLI)
-  --provider <openai|anthropic|mock> --model <name>
+  --provider <codex|openai|anthropic|mock> --model <name>   (codex = inherit local ~/.codex/config.toml provider)
   --grader <command|swebench> [--grader-command "..."]
   --sequence <a,b> --limit <n> --task <instance_id,...>
   --run-id <id> --no-resume --keep --dry-run
@@ -377,7 +391,7 @@ Common options:
 Examples:
   node eval/cli.mjs smoke
   node eval/cli.mjs list-sequences
-  OPENAI_API_KEY=... node eval/cli.mjs run -c eval/configs/swebench-cl.openai.json --limit 2 --dry-run
+  node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --limit 2 --dry-run
   node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --condition smarter-memory --sequence pytest-dev_pytest_sequence
   node eval/cli.mjs report --run-dir eval/runs/<run_id>
   node eval/cli.mjs report --runs eval/runs/a,eval/runs/b --out eval/runs/compare.md

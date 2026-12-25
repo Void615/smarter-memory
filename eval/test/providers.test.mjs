@@ -170,5 +170,6 @@ test('MockProvider: scripted tool calls, exhaustion error, provider factory', as
   assert.equal(createProvider({ type: 'mock' }).type, 'mock');
   assert.equal(providerLabel({ type: 'openai', model: 'gpt-x' }, 'mini'), 'openai:gpt-x');
   assert.equal(providerLabel({ type: 'codex', model: null }, 'codex'), 'codex-cli:default');
-  assert.throws(() => createProvider({ type: 'codex' }), /agent\.type=codex/);
+  assert.equal(providerLabel({ type: 'codex', model: null }, 'mini'), 'codex-local:default');
+  assert.throws(() => createProvider({ type: 'codex' }, { agentType: 'codex' }), /agent\.type=codex/);
 });

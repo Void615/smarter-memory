@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as net from 'node:net';
+import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { handlePostToolUse, handlePreToolUse, handleSessionStart, handleUserPromptSubmit } from '../consume/push';
 import { searchMemory } from '../consume/search';
@@ -8,7 +9,7 @@ import { createRunner } from '../llm';
 import { LLMRunner } from '../llm/runner';
 import { syncAllMarkdown, writeAllMarkdown, projectMarkdownDir, markdownPath } from '../markdown';
 import { listRecentSessions, resolveProject } from '../project-resolver';
-import { DaemonRequest, DaemonResponse, StatusResult } from '../protocol';
+import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
 import { Store, JobRecord } from '../store/store';
 import {
   CATEGORIES,
@@ -180,6 +181,14 @@ export class DaemonServer {
         return this.handleHook(params);
       case 'status':
         return this.handleStatus();
+      case 'onboarding_status':
+        return this.handleOnboardingStatus(params);
+      case 'onboarding_plan':
+        return this.handleOnboardingPlan(params);
+      case 'onboarding_complete':
+        return this.handleOnboardingComplete(params);
+      case 'onboarding_reset':
+        return this.handleOnboardingReset(params);
       case 'bootstrap':
         return this.handleBootstrap(params);
       case 'memory_search':
@@ -326,8 +335,102 @@ export class DaemonServer {
       projects,
       totals: this.store.totals(),
       metrics: this.store.summaryMetrics(),
-      llm: { mode: this.cfg.llmMode },
+      llm: {
+        mode: this.cfg.llmMode,
+        codex_home: this.cfg.codexHome,
+        codex_bin: this.cfg.codexBin,
+        provider: resolveCodexProvider(this.cfg.codexHome, process.env),
+      },
+      onboarding: this.handleOnboardingStatus({}),
     };
+  }
+
+  // ------------------------------------------------------------ onboarding
+  private handleOnboardingStatus(params: Record<string, unknown>): OnboardingStatus {
+    const completedAt = this.store.getMeta('onboarding_completed_at');
+    const version = this.store.getMeta('onboarding_version') || '1';
+    const projectKey = this.store.getMeta('onboarding_project_key');
+    const summaryRaw = this.store.getMeta('onboarding_summary');
+    const summary = summaryRaw ? safeJsonParse<Record<string, unknown>>(summaryRaw) ?? {} : null;
+    const status: OnboardingStatus = {
+      completed: Boolean(completedAt),
+      version,
+      completed_at: completedAt,
+      project_key: projectKey,
+      summary,
+    };
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
+    if (cwd) {
+      const project = resolveProject({ cwd }, this.cfg);
+      const counts = this.store.categoryCounts(project.project_key);
+      const totalActive = Object.values(counts).reduce((a, c) => a + c.active, 0);
+      const totalInvalidated = Object.values(counts).reduce((a, c) => a + c.invalidated, 0);
+      status.current_project = {
+        project_key: project.project_key,
+        name: project.name,
+        counts,
+        total_active: totalActive,
+        total_invalidated: totalInvalidated,
+      };
+    }
+    return status;
+  }
+
+  /** Read-only preview for the onboarding wizard: recent sessions + existing memory state. */
+  private handleOnboardingPlan(params: Record<string, unknown>): OnboardingPlan {
+    const kRaw = Number(params.k ?? this.cfg.defaultK);
+    const k = Math.max(1, Math.min(50, Number.isFinite(kRaw) ? Math.floor(kRaw) : this.cfg.defaultK));
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
+    const project = resolveProject({ cwd }, this.cfg);
+    const sessions = listRecentSessions(project, k, this.cfg).map((s) => ({
+      session_id: s.session_id,
+      cwd: s.cwd ?? null,
+      transcript_path: s.transcript_path,
+      recency: s.recency ?? null,
+      already_deposited: Boolean(this.store.getSession(s.session_id)),
+    }));
+    const counts = this.store.categoryCounts(project.project_key);
+    const existingActive = Object.values(counts).reduce((a, c) => a + c.active, 0);
+    const existingInvalidated = Object.values(counts).reduce((a, c) => a + c.invalidated, 0);
+    return {
+      project: { project_key: project.project_key, name: project.name, roots: project.roots },
+      sessions,
+      existing_active: existingActive,
+      existing_invalidated: existingInvalidated,
+      k,
+    };
+  }
+
+  private handleOnboardingComplete(params: Record<string, unknown>): OnboardingStatus {
+    const nowIso = new Date().toISOString();
+    this.store.setMeta('onboarding_completed_at', nowIso);
+    this.store.setMeta('onboarding_version', '1');
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
+    let projectKey: string | null = null;
+    if (cwd) {
+      const project = resolveProject({ cwd }, this.cfg);
+      projectKey = project.project_key;
+      this.store.setMeta('onboarding_project_key', projectKey);
+    }
+    if (params.summary && typeof params.summary === 'object') {
+      this.store.setMeta('onboarding_summary', JSON.stringify(params.summary).slice(0, 4000));
+    }
+    this.store.addMetric('onboarding', {
+      project_key: projectKey,
+      detail: { action: 'complete', skipped: Boolean((params.summary as any)?.skipped) },
+    });
+    return this.handleOnboardingStatus(params);
+  }
+
+  private handleOnboardingReset(params: Record<string, unknown>): OnboardingStatus {
+    for (const key of ['onboarding_completed_at', 'onboarding_version', 'onboarding_project_key', 'onboarding_summary']) {
+      this.store.deleteMeta(key);
+    }
+    this.store.addMetric('onboarding', {
+      project_key: typeof params.project_key === 'string' ? params.project_key : null,
+      detail: { action: 'reset' },
+    });
+    return this.handleOnboardingStatus(params);
   }
 
   // ------------------------------------------------------------- bootstrap

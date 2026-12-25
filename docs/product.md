@@ -1,6 +1,6 @@
 # 产品说明（产品口径 · 权威来源）
 
-> 适用版本：**v0.1.0 原型**（M1–M3 已落地：底座、冷启与沉淀 DAG、在线消费与自愈；M4 评测套件待接）。
+> 适用版本：**v0.1.0 原型**（M1–M3 已落地：底座、冷启与沉淀 DAG、在线消费与自愈；M4 评测基础设施已就绪；TUI 与一次性引导冷启、本地 Codex provider 统一已落地）。
 > 本文是产品口径的**唯一权威来源**。README 是入口摘要，其余文档是技术展开，均不得与本文冲突；口径变更须先改本文（见 [maintenance.md](./maintenance.md)）。
 > 文中标记「V1 实现」的内容以当前代码为准；标记「规划」的内容尚未实现。
 
@@ -54,12 +54,12 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 
 | 编号 | 特征 | 用户可感知的行为 | V1 实现锚点 | 验收信号 |
 | --- | --- | --- | --- | --- |
-| **F1** | **冷启** | `smarter-memory bootstrap` 取最近 k（默认 5）个 Codex 会话，自动沉淀四类记忆；重复执行幂等 | `deposit/engine.ts`、`session-reader.ts`、`sessions` 表 | 冷启后有 `nav/convention/pitfall/recent` 内容；同会话 `already_deposited` 跳过 |
+| **F1** | **冷启（引导中的一次性过程）** | `smarter-memory tui` 首次引导里对当前项目取最近 k（默认 5）个 Codex 会话做一次性冷启，完成后记住引导完成态，之后不再自动进入；CLI `smarter-memory bootstrap` 保留为自动化/高级入口，自身幂等 | `tui/app.ts`、`daemon/server.ts`（onboarding_*）、`deposit/engine.ts`、`session-reader.ts`、`sessions` 表 | 首次引导后四类记忆有内容；再次打开 TUI 直接进主界面；同会话 `already_deposited` 跳过；维护页重置引导只清标记不清记忆 |
 | **F2** | **轻触达 + 主动深查** | 5 个 Hook 静默运行，命中才注入 ≤2 条提示；需要细节时 agent 调 `memory_search` 做三段深查 | `consume/push.ts`、`consume/search.ts`、`shell/hook.ts`、`shell/mcp.ts` | Hook 预算 10–25 ms；同一会话同一事件同一条目不重复推；深查能短路就不调 LLM |
 | **F3** | **全链路溯源** | 每条记忆可查到从哪来、谁改的、改前改后；搜索结果带 sources | `revisions` 表、`SourceInfo`、`show` 命令 | `show <id>` 返回完整 revision trail；search 结果每条带 `sources[]` |
 | **F4** | **自主纠偏 + 防回滚** | agent 用 `memory_mutate` 纠偏（protection=1）后，自动沉淀不得覆盖/作废；已作废条目不复活 | `store` + `deposit/stage2.ts` 守卫、`blocked_protected / blocked_resurrect / missing_item` | 守卫命中数进 `totals.guards`；E2E 覆盖两类回滚场景 |
 | **F5** | **任务后异步增量沉淀** | 会话结束（Stop）只入队，后台去抖 1.5 s 后处理；不拖慢会话 | `jobs` 表、`spool/` 兜底、Stage1 压缩、四分类局部 DAG | 压缩率 ≥70%（fixture 实测）；无信号类别不调 LLM；`job_errors` 有计量 |
-| **F6** | **用户最小掌控** | 4 个 Markdown 文件可直接读改；CLI 可查看/纠偏/同步/清空/停用；`uninstall` 精确还原 Codex 配置 | `markdown.ts`、`installer.ts`、CLI `list/show/search/mutate/sync/clear/disable/enable/uninstall` | 手改回填即 `protection=2`；`uninstall` 后 `hooks.json`/`config.toml` 与原文件深等 |
+| **F6** | **用户最小掌控** | 4 个 Markdown 文件可直接读改；CLI 可查看/纠偏/同步/清空/停用；TUI 提供概览/记忆浏览编辑作废/深查/状态/维护；`uninstall` 精确还原 Codex 配置 | `markdown.ts`、`installer.ts`、`tui/`、CLI `tui/list/show/search/mutate/sync/clear/disable/enable/uninstall` | 手改回填即 `protection=2`；TUI 人工编辑/作废即 `protection=2`；`uninstall` 后 `hooks.json`/`config.toml` 与原文件深等 |
 
 ---
 
@@ -70,11 +70,11 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 - **宿主**：Codex CLI 的 hooks（`~/.codex/hooks.json`）与 MCP server（`~/.codex/config.toml` 托管块）。
 - **记忆模型**：固定四类（`nav / convention / pitfall / recent`），项目级隔离，每类一个 Markdown 文件。
 - **读**：5 个 0-LLM Hook（SessionStart 摘要、UserPromptSubmit / PreToolUse / PostToolUse 轻推、Stop 仅入队）+ MCP `memory_search`（三段深查，仅歧义时调用 Judge）。
-- **写**：`bootstrap`（最近 k 会话）与 `Stop` 异步沉淀；Stage1 确定性压缩 → 四分类局部 DAG（extract → 条件 reconcile → 守卫 apply）。
+- **写**：首次引导中的一次性冷启 / `bootstrap`（最近 k 会话）与 `Stop` 异步沉淀；Stage1 确定性压缩 → 四分类局部 DAG（extract → 条件 reconcile → 守卫 apply）。
 - **治理**：防回滚守卫、`memory_mutate`（agent 纠偏，protection=1）、Markdown 手改回填（protection=2）、revisions 全量留痕。
-- **掌控**：install / uninstall / doctor / status / list / show / search / mutate / sync / clear / disable / enable / daemon。
+- **掌控**：TUI（概览 / 首次引导 / 记忆查看与管理 / 检索 / 状态 / 维护）与 CLI：install / uninstall / doctor / status / list / show / search / mutate / sync / clear / disable / enable / daemon / tui。
 - **运行形态**：单实例本地 daemon（Unix Socket），懒启动、空闲 60 s 退出；CLI / Hook / MCP 均可触发；失败一律 fail-open。
-- **LLM 通道**：默认复用本机 `codex exec`；测试/离线用 MockRunner；`SMARTER_MEMORY_LLM` 可切换。
+- **LLM 通道**：默认复用本机 `codex exec` 及其本地 Codex 配置（`~/.codex/config.toml` 的 model / model_provider / 自定义 `[model_providers.*]` / `openai_base_url` 与 `auth.json`，子进程显式继承 `CODEX_HOME`）；产品不保存独立 API key；测试/离线用 MockRunner；`SMARTER_MEMORY_LLM` 可切换。OAuth 等复杂鉴权（`auth.command`）由 Codex CLI 自己执行。
 - **计量**：`metrics` 表记录 LLM 调用、tokens、Hook 命中、搜索/沉淀次数、守卫数、手改数。
 
 ### 5.2 V1 不做什么（Out of Scope / 非目标）
@@ -86,7 +86,7 @@ F 编号来自原始 PRD，对外沟通、评测与路线图统一使用这套�
 | 训练 / 微调模型 | 产品是检索与注入层，不碰权重 | 不做 |
 | 自动改写用户的 prompt / 指令文件 | 轻推只追加 `additionalContext`，不替用户做决定 | 不做 |
 | 非 Codex 宿主（Claude Code、Cursor…） | 协议按 Codex hooks / MCP 落地 | 规划：MCP 部分天然通用，hooks 需适配层 |
-| 自动评测脚手架（M4） | V1 先保证原型可跑、可测；评测口径见 [evaluation.md](./evaluation.md) | 下一步 |
+| Web / GUI 控制台 | V1 只提供终端 TUI 与 CLI，不引入浏览器/前端依赖；桌面端与移动端属规划 | 规划 |
 | 记忆条目的硬性数量上限 | 用摘要截断（400 字）与推送上限（2 条）控预算；规模治理属规划 | 规划 |
 | Windows 原生支持 | 依赖 Unix Socket 与 `node:sqlite`，当前面向 macOS / Linux | 规划 |
 
@@ -145,7 +145,7 @@ Agent 主动调用，四步：**分类路由 → 条目定位（0-LLM 打分）�
 
 ### 7.3 沉淀（Deposit，异步）
 
-- 触发：`bootstrap`（冷启，最近 k 个会话）；`Stop`（任务后，去抖 1.5 s 后处理）。
+- 触发：TUI 首次引导中的一次性冷启或 CLI `bootstrap`（最近 k 个会话）；`Stop`（任务后，去抖 1.5 s 后处理）。
 - 流程：读会话 → Stage1 确定性压缩 → 按类别信号决定是否进入该类 DAG → `extract`（LLM）→ 条件 `reconcile`（仅当出现 update/invalidate、同批次重名或与既有标题冲突）→ `applyOps`（确定性守卫）→ 写 Markdown 视图。
 - 幂等：同一 `session_id` 已沉淀则跳过（`already_deposited`）；重复 `bootstrap` 不会重复写。
 - 失败：单类失败只记录该 trace 与 `job_errors`，不影响其他类；任务失败不阻塞会话。
@@ -153,20 +153,24 @@ Agent 主动调用，四步：**分类路由 → 条目定位（0-LLM 打分）�
 ### 7.4 纠偏（Mutate）
 
 - **agent 纠偏**：Codex 通过 MCP `memory_mutate(action=update|invalidate, reason=…)` 修正过时记忆 → `protection=1`，留 revision（source=`agent`）。
-- **人改**：直接编辑 Markdown 或 `smarter-memory mutate …` → `protection=2`（Markdown 手改在下次同步时识别并回填）。
+- **人改**：TUI 记忆详情 `e`/`i`、直接编辑 Markdown、或 `smarter-memory mutate …` → `protection=2`（Markdown 手改在下次同步时识别并回填）。
 - 纠偏后的条目：自动沉淀**不得覆盖、不得作废**；只能由人再次显式修改。
 
 ### 7.5 用户掌控（最小充分集）
 
 | 想做什么 | 怎么做 |
 | --- | --- |
-| 看记住了什么 | 打开 `$SMARTER_MEMORY_HOME/projects/<project_key>/01~04-*.md`；或 `smarter-memory list [--category]` |
+| 首次引导 / 一次性冷启 | 在项目目录运行 `smarter-memory tui`，按四步引导完成；之后自动增量沉淀 |
+| 看产品概述与当前状态 | `smarter-memory tui` → `1` 概览 / `4` 状态（含本地 Codex provider、doctor、计量） |
+| 看记住了什么 | `smarter-memory tui` → `2` 记忆（四类/过滤/含已作废，`Enter` 详情）；或打开 `$SMARTER_MEMORY_HOME/projects/<project_key>/01~04-*.md`；或 `smarter-memory list [--category]` |
 | 查一条的来龙去脉 | `smarter-memory show <item_id>`（条目 + 完整 revisions） |
-| 改一条 | 直接改 Markdown，下次 sync（`smarter-memory sync` 或任意 status/install 后）回填并锁定；或 `smarter-memory mutate` |
+| 改一条 / 作废一条 | TUI 详情 `e` 编辑或 `i` 作废（填写原因，`protection=2`）；或直接改 Markdown，下次 sync 回填并锁定；或 `smarter-memory mutate` |
+| 深查一条记忆 | TUI → `3` 检索（同 MCP `memory_search`）；或 `smarter-memory search <query>` |
 | 停用 | `smarter-memory disable`（写 `disabled` 标记，Hook 直接返回）；`enable` 恢复 |
 | 清空本项目记忆 | `smarter-memory clear --yes` |
 | 卸载 | `smarter-memory uninstall`（还原 `hooks.json` / `config.toml`，保留记忆数据目录） |
-| 排查环境 | `smarter-memory doctor` / `status` |
+| 排查环境 | `smarter-memory tui` → `4` 状态；或 `smarter-memory doctor` / `status` |
+| 对另一个项目补一次冷启 | TUI → `5` 维护 → 重新运行首次引导（只重置引导标记，不清记忆）；或 CLI `bootstrap --cwd <dir>` |
 
 ---
 
@@ -210,7 +214,7 @@ Agent 主动调用，四步：**分类路由 → 条目定位（0-LLM 打分）�
 
 评测矩阵与指标定义见 [evaluation.md](./evaluation.md)。V1 的功能验收基线：
 
-- **功能**：`npm test` 36 项通过（21 单测 + 15 步 E2E）；E2E 覆盖 install → bootstrap → 5 Hook → MCP → 防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启。
+- **功能**：`npm test` 42 项通过（27 单测 + 15 步 E2E）；覆盖本地 Codex config 解析、TUI 渲染与选择器、onboarding 一次性引导生命周期（完成/重置不清记忆）、非 TTY 行为，以及 install → bootstrap → 5 Hook → MCP → 防回滚 → 手改回填 → disable/enable → 计量 → uninstall 精确还原 → 空闲退出/懒重启；`npm run eval:test` 35 项、`npm run eval:smoke` 13 项检查通过。
 - **成本**：读路径 LLM 调用 = 0；Hook 预算 10–25 ms（可配置）；Stage1 压缩率 ≥70%（fixture 实测）；深查默认能短路就不调 Judge。
 - **安全**：全本地数据；除用户自己的 `codex exec` 外无任何网络请求；无遥测。
 - **可控**：手改即生效并锁定；`uninstall` 后 Codex 配置与原文件逐字节一致（manifest 记录哈希校验）。
@@ -235,7 +239,9 @@ Agent 主动调用，四步：**分类路由 → 条目定位（0-LLM 打分）�
 | reconcile | 仅在有冲突/重复时触发的第二次 LLM 合并 |
 | 守卫（guard） | applyOps 的确定性防回滚规则：`blocked_protected` / `blocked_resurrect` / `missing_item` |
 | 回填（sync） | 把 Markdown 中的人工修改同步回 SQLite 并锁定 |
-| 冷启（bootstrap） | 从最近 k 个历史会话批量沉淀 |
+| 冷启（bootstrap） | 首次引导中的一次性过程：从最近 k 个历史会话批量沉淀；CLI `bootstrap` 仍可作为自动化/高级入口 |
+| 首次引导（onboarding） | `tui` 首次启动的四步向导（概述 → 环境检查 → 项目/k → 一次性冷启/结果）；完成态存 `meta` 表，之后不再自动进入 |
+| 本地 Codex provider | `~/.codex/config.toml` 声明的模型通道（官方 openai 登录或自定义 `[model_providers.<id>]` 网关）；产品与 `eval/` 都复用它，不另配 key |
 | spool | Stop Hook 在 daemon 不可用时的本地兜底队列 |
 | Runner | LLM 调用通道：`CodexRunner`（真实）/ `MockRunner`（测试） |
 

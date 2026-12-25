@@ -103,6 +103,24 @@
 
 ---
 
+## D13 · 本地 Codex provider 是唯一默认模型通道（产品与评测统一）
+
+- **背景**：产品原本通过 `codex exec` 天然复用 `~/.codex` 登录，但 `eval/` 隔离 `CODEX_HOME` 时只拷了 `auth.json` 并重写一个只含 `[features]` 的 `config.toml`，会丢失用户本地 `model_provider` / 自定义 `[model_providers.<id>]` / `openai_base_url`；评测和记忆生成可能走到不同 provider。
+- **决策**：① 产品新增 `src/codex-config.ts` 解析本地 `config.toml`（model、provider、base_url、wire_api、env_key、auth、http_headers），在 `doctor` / `status` / TUI 展示，但不复制凭据；`CodexRunner` 子进程显式传 `CODEX_HOME` 继承本地配置；OAuth 等 `auth.command` 留给 Codex CLI。② `eval/lib/codex-config.mjs` 在 `prepareSeqEnv` 里继承本地 `config.toml`，用逐表合并只更新 `[features].memories`（不产生重复表），复制本地 `auth.json`，并支持 `provider.type=codex` 让 mini agent 解析同一份本地配置（model/base_url/env_key/http_headers）。
+- **理由**：用户已在 Codex 里配好账号或网关，应用层不应再维护第二套 key；评测条件矩阵必须与真实产品的模型通道一致才有意义。
+- **代价**：自定义网关 `wire_api=responses` 时 mini agent（`/chat/completions`）可能不可用，需用 `agent.type=codex`；`env_key` 对应的环境变量必须由用户进程暴露；浅层 TOML 解析只覆盖 Codex 配置常用字段（顶层键 + 表 + inline table），复杂 TOML 语法不保证。
+- **替代方案**：eval 里独立配置 openai/anthropic API key（与用户日常 Codex provider 脱节）；要求产品新增自己的 key/provider 配置（重复配置且违背本地优先）。
+
+## D14 · 冷启是首次引导中的一次性过程；TUI 是薄客户端
+
+- **背景**：用户认为冷启应属于「引导过程」，不应作为常驻入口反复触发；已有 CLI `bootstrap` 适合自动化但缺少面向人的产品概述、首次引导与记忆管理界面。
+- **决策**：① `smarter-memory tui` 首次启动按 `meta.onboarding_completed_at` 判断：未完成进入四步引导（概述 → 环境检查 → 项目/k → 一次性冷启/结果），完成后持久化标记，之后直接进主界面；维护页提供「重新运行首次引导」但只重置标记不清记忆，CLI `bootstrap` 保留。② TUI 通过 daemon RPC 访问所有业务数据，自身只操作终端渲染与键盘状态机（另有安装器与 `disabled` 标记文件例外）；渲染为纯函数便于单测；非 TTY 直接退出 1。
+- **理由**：一次性引导把冷启成本收敛到首次安装，之后由 Stop Hook 异步增量沉淀；保留 CLI/RPC 不牺牲自动化与评测能力。
+- **代价**：引导完成态是本机一次性标记而非按项目；换项目补冷启需走维护页重置或 CLI `bootstrap --cwd`；TUI 仅支持交互式终端且窗口需 ≥50×14。
+- **替代方案**：每次打开 TUI 都提示/执行冷启（打扰且与 Stop 增量重复）；把冷启做成独立常驻按钮（用户明确反对）；用 Web UI（超出 V1 终端与零依赖边界）。
+
+---
+
 ## 已知限制（非决策，是当前边界）
 
 | 限制 | 影响 | 备注 |
@@ -114,7 +132,8 @@
 | 无「记忆整理器」 | 长期使用条目可能变多，靠摘要/推送截断控预算 | 规划 |
 | `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
 | `auto` 无探测 | 与 `codex` 同路径 | 文档已注明 |
-| M4 评测脚手架缺失 | 3×3 矩阵目前需手工跑 | 见 evaluation.md |
+| M4 评测依赖外部条件 | 真实 LLM 实跑/官方 Docker 判分需用户本地 Codex 配置、Docker 与 swebench 包 | 见 eval/README.md；3×3 矩阵仍由多次 run + report 对比 |
+| TUI 仅终端 | 无鼠标/Web；窗口需 ≥50×14（建议 80×24） | 见 tui.md |
 
 ## 未决问题（Open Questions）
 
