@@ -24,7 +24,7 @@ function sectionLines(factPack: string, heading: string): string[] {
 function parseCommands(factPack: string): ParsedCommand[] {
   const out: ParsedCommand[] = [];
   for (const line of sectionLines(factPack, 'Commands')) {
-    const m = /^`(.+?)` => (OK|FAILED)(?: \\(exit=(-?\\d+)\\))? :: (.*)$/.exec(line);
+    const m = /^`(.+?)` => (OK|FAILED)(?: \(exit=(-?\d+)\))? :: (.*)$/.exec(line);
     if (m) out.push({ cmd: m[1], status: m[2], exit: m[3] !== undefined ? Number(m[3]) : null, summary: m[4] });
   }
   return out;
