@@ -4,7 +4,7 @@
 
 ## 1. 不可破坏的设计约束
 
-1. **项目内自洽**：配置、数据库、运行时产物都在 `<project>/.smarter-memory/`；不写用户项目其它文件（不改 `.gitignore`、不写指令文件）。
+1. **项目内自洽**：配置、数据库、运行时产物都在 `<project>/.smemory/`；不写用户项目其它文件（不改 `.gitignore`、不写指令文件）。
 2. **生成只在会话结束**：唯一钩子是 `Stop`，只入队、不输出；失败一律 fail-open。
 3. **生成侧可配置，引擎不变量不可配置**：页/字段/规则/prompt 来自 config；守卫、状态机、溯源写死在引擎。
 4. **数据不可回滚**：agent / 人工编辑过（protection>0）的条目不被自动覆盖；invalidated 不复活。
@@ -14,7 +14,7 @@
 ## 2. 组件
 
 ```
-┌────────────── Codex 侧 ──────────────┐        ┌──────── 项目目录 <project>/.smarter-memory/ ────────┐
+┌────────────── Codex 侧 ──────────────┐        ┌──────── 项目目录 <project>/.smemory/ ────────┐
 │ hooks.json: Stop → dist/shell/hook.js│        │ config.json   页 / 字段 / 规则 / prompt / limits       │
 │ config.toml: [mcp_servers.smarter-memory] ──┐  │ memory.db     SQLite (items, revisions, sessions,     │
 └──────────────────────────────────────┘        │               jobs, projects, metrics, meta)          │
@@ -33,12 +33,12 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 
 ## 3. 进程与文件模型
 
-- **项目根**：`findProjectRoot(cwd)` 从 cwd 向上找已存在的 `.smarter-memory/`，否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
+- **项目根**：`findProjectRoot(cwd)` 从 cwd 向上找已存在的 `.smemory/`，否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
 - **daemon 实例**：每个项目根一个；socket = `os.tmpdir()/sm-<sha1(projectDir).slice(0,12)>.sock`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
 - **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。
 - **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.json` 无需重启 daemon）；缺失 → 内置 9 页预设（`source=default`），非法 → 回退预设（`source=invalid_fallback`，doctor FAIL）。
-- **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页写到 `.smarter-memory/config.json`，已存在绝不覆盖。
+- **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页写到 `.smemory/config.json`，已存在绝不覆盖。
 
 ## 4. 数据模型（SQLite schema v2）
 

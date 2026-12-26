@@ -60,10 +60,10 @@
 | 冷启（bootstrap） | 「初始化」 | 最近 k=5 个会话；产品口径是首次引导中的一次性过程 |
 | 首次引导（onboarding） | 「新手教程」 | `tui` 四步引导；完成态存 `meta.onboarding_*` |
 | 本地 Codex provider | 「自带模型通道」 | `~/.codex/config.toml` 声明的模型通道 |
-| 项目内目录 | 「全局库」 | `<project>/.smarter-memory/`：config.json / memory.db / runtime / spool |
+| 项目内目录 | 「全局库」 | `<project>/.smemory/`：config.json / memory.db / runtime / spool |
 | 文档形态 memory（整合后） | 「Markdown 视图」「投影」 | 一期不做；dreaming 是后续层 |
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
-| 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smarter-memory/` 的目录（向上查找），否则 cwd；`project_key = p_<sha1[:10]>` |
+| 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找），否则 cwd；`project_key = p_<sha1[:10]>` |
 
 **称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.2.2 原型（配置驱动 9 页结构、Stop-only 生成、页目录→页内检索、只编辑反馈、双 skill、左树右内容 TUI）」。测试数字统一写「`npm test` 44 项（9 单测 29 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 

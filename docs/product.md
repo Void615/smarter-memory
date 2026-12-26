@@ -18,7 +18,7 @@
 | 概念 | 定义 |
 | --- | --- |
 | **生成（generate）** | agent 从 session 到**第一级（L1）memory 结果**的过程。L1 保留原始粒度；后续整合（dreaming 等）消费 L1，不在一期范围。 |
-| **页（page）** | 一种 memory 结构：`id / title / description / fields / include / exclude / signals / prompt`。由项目内 `.smarter-memory/config.json` 定义，默认 9 页预设。 |
+| **页（page）** | 一种 memory 结构：`id / title / description / fields / include / exclude / signals / prompt`。由项目内 `.smemory/config.json` 定义，默认 9 页预设。 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（系统维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，内容本身，字段名与说明由页声明）。 |
 | **控制字段** | 引擎不变量，不进配置：身份、归属、状态（active/invalidated）、保护级别（0 自动 / 1 agent 纠偏 / 2 人工）、版本、使用计数、时间戳。 |
 | **业务字段** | 描述这条记忆内容本身的字段，因页而异（如约定页 `rule/scope/why`）。不做「置信度 / 生效条件 / 过期时间」之类功能预设。 |
@@ -26,7 +26,7 @@
 | **整合文档形态 memory** | 如 `AGENTS.md` / `CLAUDE.md` 一类的文档形态记忆。**一期不做**：Markdown 不是条目的投影，具体形态与用途后续再定。 |
 | **召回** | agent 主动通过 MCP 工具使用记忆：先页目录，再页内检索。一期取消 hook 强制注入。 |
 | **反馈** | `memory_edit`：只编辑已有 active 条目；不新增、不直删、不直接作废。 |
-| **项目级** | 项目根 = 含 `.smarter-memory/` 的目录（向上查找），否则为 cwd；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 |
+| **项目级** | 项目根 = 含 `.smemory/` 的目录（向上查找），否则为 cwd；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 |
 
 ## 4. 默认 9 页结构
 
@@ -42,7 +42,7 @@
 | 指针 | `pointer` | 去哪儿看 | `name` 名称·`loc` URL/路径/ID·`when` 何时去 | URL / 文档 / 看板 / 链接 / 入口 / … |
 | 术语 | `term` | 术语、缩写、内部系统名 | `term` 术语·`meaning` 含义·`alias` 别称 | 术语/简称/缩写/别名/指的是/含义/… |
 
-每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smarter-memory/config.json`，可增删页、改字段、改 prompt。字段与信号的精确值以 `src/memory-config.ts` 的默认预设为准，见 [contracts.md](./contracts.md#configjson)。
+每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smemory/config.json`，可增删页、改字段、改 prompt。字段与信号的精确值以 `src/memory-config.ts` 的默认预设为准，见 [contracts.md](./contracts.md#configjson)。
 
 ## 5. 核心特征（F1–F7）
 
@@ -56,7 +56,7 @@
 
 ## 6. 边界与非目标（一期）
 
-- 不写 `AGENTS.md` / `CLAUDE.md`，不修改 `.gitignore`；默认不侵入用户项目（只建 `.smarter-memory/`）。
+- 不写 `AGENTS.md` / `CLAUDE.md`，不修改 `.gitignore`；默认不侵入用户项目（只建 `.smemory/`）。
 - 不做 hook 强制注入 / 会话摘要 / 关键词轻推（等上下文结构稳定后再议）。
 - 不产出 Markdown 文档形态 memory；不做条目→Markdown 投影与手改回填。
 - 不做跨项目共享、团队协作、向量检索、复杂语义路由（页内词法检索 + 人工/agent 选择页）。
@@ -83,7 +83,7 @@
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
 | deposit | 把 session 生成成 L1 条目的过程（bootstrap 或 Stop 触发的 job） |
 | dreaming | 未来对 L1 做整合的层（一期未做） |
-| `.smarter-memory/` | 项目内稳定目录：`config.json` / `memory.db` / `runtime/` / `spool/` |
+| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `runtime/` / `spool/` |
 
 ## 9. 表述红线
 

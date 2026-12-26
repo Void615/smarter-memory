@@ -396,7 +396,10 @@ export class DaemonServer {
     const kRaw = Number(params.k ?? this.cfg.defaultK);
     const k = Math.max(1, Math.min(50, Number.isFinite(kRaw) ? Math.floor(kRaw) : this.cfg.defaultK));
     const project = this.resolveProjectFromParams(params);
-    const sessions = listRecentSessions(project, k, this.cfg);
+    const sessionId = typeof params.session_id === 'string' && params.session_id.trim() ? params.session_id.trim() : undefined;
+    const sessions = sessionId
+      ? listRecentSessions(project, Number.MAX_SAFE_INTEGER, this.cfg).filter((s) => s.session_id === sessionId)
+      : listRecentSessions(project, k, this.cfg);
     const summary = await depositSessions(this.store, this.runner, this.cfg, {
       projectKey: project.project_key,
       sessions,

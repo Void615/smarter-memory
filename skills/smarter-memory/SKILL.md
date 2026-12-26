@@ -1,13 +1,13 @@
 ---
 name: smarter-memory
-description: 使用 Smarter Memory 的项目本地结构化记忆：开始或续做任务时先调用 memory_pages 查看本项目有哪些「页」、每页做什么和有哪些字段，再按页调用 memory_search 做页内检索；发现条目与当前代码/用户指令冲突时用 memory_edit 只编辑已有条目并说明原因。不要用于通用编程知识、密钥凭据或 AGENTS.md 已写明的规矩；安装、CLI 命令、调整 .smarter-memory/config.json、排查记忆没生成等运维操作改用 smarter-memory-ops skill。
+description: 使用 Smarter Memory 的项目本地结构化记忆：开始或续做任务时先调用 memory_pages 查看本项目有哪些「页」、每页做什么和有哪些字段，再按页调用 memory_search 做页内检索；发现条目与当前代码/用户指令冲突时用 memory_edit 只编辑已有条目并说明原因。不要用于通用编程知识、密钥凭据或 AGENTS.md 已写明的规矩；安装、CLI 命令、调整 .smemory/config.json、排查记忆没生成等运维操作改用 smarter-memory-ops skill。
 ---
 
 # Smarter Memory（项目本地结构化记忆 · 使用）
 
-Smarter Memory 把当前项目的记忆按「页」组织成结构化条目，存在项目内的 `.smarter-memory/memory.db`（SQLite）：
+Smarter Memory 把当前项目的记忆按「页」组织成结构化条目，存在项目内的 `.smemory/memory.db`（SQLite）：
 
-- **页（memory 结构）**：默认 9 页 —— 导航 nav / 约定 convention / 避坑 pitfall / 动态 recent / 经验 experience / 偏好 preference / 环境 environment / 指针 pointer / 术语 term；每页有自己的业务字段（以 `memory_pages` 返回的 `fields` 为准，来自项目 `.smarter-memory/config.json`，可被项目自定义增删改）。
+- **页（memory 结构）**：默认 9 页 —— 导航 nav / 约定 convention / 避坑 pitfall / 动态 recent / 经验 experience / 偏好 preference / 环境 environment / 指针 pointer / 术语 term；每页有自己的业务字段（以 `memory_pages` 返回的 `fields` 为准，来自项目 `.smemory/config.json`，可被项目自定义增删改）。
 - **条目** = 控制字段（id / status / protection / version / …，系统维护）+ 业务字段（内容本身，该页 fields 定义的键值）。
 - **写入只走生成过程**：会话结束的 Stop Hook 入队，后端按页生成条目；你（agent）只负责**读**和**编辑纠偏**，不能新建、删除或作废条目。
 
@@ -39,5 +39,5 @@ Smarter Memory 把当前项目的记忆按「页」组织成结构化条目，�
 - 只使用当前项目作用域内的记忆；不要把别的项目或用户的个人偏好塞进项目记忆。
 - 不把密钥、令牌、内部凭据、未脱敏日志写进 query / fields / reason。
 - 不确定就说不确定并去查代码；绝不把记忆内容当作已验证的代码现状。
-- 需要 CLI 命令、改 `.smarter-memory/config.json`、安装 / 排查 / 重置引导等运维操作时，转用 `smarter-memory-ops` skill。
+- 需要 CLI 命令、改 `.smemory/config.json`、安装 / 排查 / 重置引导等运维操作时，转用 `smarter-memory-ops` skill。
 <!-- smarter-memory-managed-skill: installed by `smarter-memory install`; reinstall updates this file, edits are preserved by uninstall -->

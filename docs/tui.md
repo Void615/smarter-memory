@@ -108,7 +108,7 @@
 
 - TUI 不直接写数据库；业务读写全部经 daemon RPC（`status / list_items / show_item / recent_jobs / memory_search / memory_edit / bootstrap / onboarding_* / clear_project / ...`）。
 - 仅两处直接操作本机文件：安装器（`install`，经 `installer.ts`）与 `disabled` 标志（`toggle_disable`，并尝试 `shutdown` daemon）。
-- 配置（页 / 字段 / prompt / 信号）通过编辑 `<project>/.smarter-memory/config.json` 完成；TUI 的 `init_config` 只在缺失时写出默认 9 页预设，不覆盖已有修改。
+- 配置（页 / 字段 / prompt / 信号）通过编辑 `<project>/.smemory/config.json` 完成；TUI 的 `init_config` 只在缺失时写出默认 9 页预设，不覆盖已有修改。
 - 引导标记在 `meta` 表（`status.onboarding`）；切换项目可在运维里重跑引导。
 
 ## 7. 单测覆盖

@@ -48,10 +48,10 @@ EOF
 step "1/8  install —— 只注册 1 个 Stop Hook 与 MCP server（写入临时 Codex 目录）"
 node "$CLI" install --cwd "$PROJECT"
 
-step "2/8  init + doctor —— 在项目内写 .smarter-memory/config.json（9 页预设），并做环境自检"
+step "2/8  init + doctor —— 在项目内写 .smemory/config.json（9 页预设），并做环境自检"
 node "$CLI" init --cwd "$PROJECT"
 node "$CLI" doctor --cwd "$PROJECT" || true
-echo "→ $(ls "$PROJECT/.smarter-memory" | tr '\n' ' ')"
+echo "→ $(ls "$PROJECT/.smemory" | tr '\n' ' ')"
 
 step "3/8  bootstrap —— 冷启：按配置逐页生成结构化条目（MockRunner，0 次真实 LLM 调用）"
 node "$CLI" bootstrap --k 1 --cwd "$PROJECT"
@@ -85,6 +85,6 @@ node "$CLI" status --cwd "$PROJECT" | sed -n '1,20p'
 step "8/8  uninstall —— 精确还原 hooks.json / config.toml，记忆与配置保留在项目目录"
 node "$CLI" uninstall --cwd "$PROJECT"
 echo "  hooks.json 内容已还原 → $(ls "$SMARTER_MEMORY_CODEX_HOME")"
-echo "  记忆数据保留在 → $PROJECT/.smarter-memory"
+echo "  记忆数据保留在 → $PROJECT/.smemory"
 
 printf '\n\033[1m✔ 演示结束。\033[0m 下一步：docs/quickstart.md「路径 B」接入真实 Codex，或 docs/product.md 了解产品口径。\n'

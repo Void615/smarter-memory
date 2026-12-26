@@ -66,7 +66,7 @@ Setup
   doctor                                      Environment & installation health check
 
 Memory
-  init [--cwd DIR]                            Write the default 9-page config to <project>/.smarter-memory/config.json
+  init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.json
   bootstrap [--k N] [--cwd DIR]               Cold start: generate L1 memory from the N most recent Codex sessions
   status [--cwd DIR] [--json]                 Daemon status, per-page counts, metering
   pages [--cwd DIR] [--json]                  Page catalog (what each page is for + fields + active count)
@@ -85,7 +85,7 @@ Control
   version | help
 
 Common options: --json  --cwd DIR  --codex-home DIR
-Project data: <project>/.smarter-memory/ (config.json, memory.db, runtime/)
+Project data: <project>/.smemory/ (config.json, memory.db, runtime/)
 Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill)
 `;
 

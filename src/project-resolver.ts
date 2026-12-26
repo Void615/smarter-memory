@@ -6,15 +6,21 @@ import { ResolvedProject, ResolvedSession } from './types';
 import { canonicalPath, isPathWithin, safeJsonParse, sha1 } from './util';
 
 /**
- * Project identity = a directory tree anchored by `.smarter-memory/`.
- * Walk up from cwd looking for an existing `.smarter-memory/`; if none exists, the cwd itself is the project root.
+ * Project identity = a directory tree anchored by `.smemory/`.
+ * Walk up from cwd looking for an existing `.smemory/`; if none exists, the cwd itself is the project root.
+ * `excludeDir` skips a directory whose canonical path matches the global home (defense in depth when
+ * SMARTER_MEMORY_HOME is customized to share the same path).
  */
-export function findProjectRoot(cwd: string): string {
+export function findProjectRoot(cwd: string, excludeDir?: string): string {
   const start = canonicalPath(cwd);
+  const excluded = excludeDir ? canonicalPath(excludeDir) : null;
   let dir = start;
   for (;;) {
     try {
-      if (fs.existsSync(path.join(dir, PROJECT_DIR_NAME))) return dir;
+      const candidate = path.join(dir, PROJECT_DIR_NAME);
+      if ((!excluded || canonicalPath(candidate) !== excluded) && fs.existsSync(candidate)) {
+        return dir;
+      }
     } catch {
       /* ignore */
     }
@@ -42,24 +48,50 @@ interface SessionMeta {
   cwd?: string;
 }
 
-/** Read the session_meta record (first lines) of a Codex rollout JSONL file. */
+const SESSION_META_CHUNK_BYTES = 16 * 1024;
+const SESSION_META_MAX_BYTES = 4 * 1024 * 1024;
+const SESSION_META_MAX_LINES = 8;
+
+function parseSessionMetaLine(line: string): SessionMeta | null {
+  if (!line.trim()) return null;
+  const rec = safeJsonParse<any>(line);
+  if (!rec) return null;
+  const p = rec.payload ?? rec;
+  const id = p?.id ?? p?.session_id ?? rec.session_id;
+  if (id && (rec.type === 'session_meta' || rec.type === undefined)) {
+    return { session_id: String(id), cwd: typeof p.cwd === 'string' ? p.cwd : undefined };
+  }
+  return null;
+}
+
+/** Read the session_meta record (first lines) of a Codex rollout JSONL file, streaming past large header lines. */
 export function readSessionMeta(file: string): SessionMeta | null {
   let fd: number | null = null;
   try {
     fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(16 * 1024);
-    const n = fs.readSync(fd, buf, 0, buf.length, 0);
-    const text = buf.subarray(0, n).toString('utf8');
-    const lines = text.split('\n').slice(0, 8);
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const rec = safeJsonParse<any>(line);
-      if (!rec) continue;
-      const p = rec.payload ?? rec;
-      const id = p?.id ?? p?.session_id ?? rec.session_id;
-      if (id && (rec.type === 'session_meta' || rec.type === undefined)) {
-        return { session_id: String(id), cwd: typeof p.cwd === 'string' ? p.cwd : undefined };
+    const chunk = Buffer.alloc(SESSION_META_CHUNK_BYTES);
+    let offset = 0;
+    let carry = '';
+    let linesChecked = 0;
+
+    while (offset < SESSION_META_MAX_BYTES && linesChecked < SESSION_META_MAX_LINES) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, offset);
+      if (n <= 0) break;
+      offset += n;
+      carry += chunk.subarray(0, n).toString('utf8');
+
+      let nl: number;
+      while ((nl = carry.indexOf('\n')) >= 0 && linesChecked < SESSION_META_MAX_LINES) {
+        const line = carry.slice(0, nl);
+        carry = carry.slice(nl + 1);
+        linesChecked++;
+        const meta = parseSessionMetaLine(line);
+        if (meta) return meta;
       }
+    }
+
+    if (linesChecked < SESSION_META_MAX_LINES && carry.trim()) {
+      return parseSessionMetaLine(carry);
     }
   } catch {
     /* unreadable */

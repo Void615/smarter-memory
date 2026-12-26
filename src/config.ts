@@ -5,13 +5,13 @@ import { findProjectRoot } from './project-resolver';
 import { sha1 } from './util';
 
 export interface AppConfig {
-  /** Global home: manifest, disable flag (~/.smarter-memory). Project data lives in <projectRoot>/.smarter-memory. */
+  /** Global home: manifest, disable flag (~/.smarter-memory). Project data lives in <projectRoot>/.smemory. */
   home: string;
-  /** Resolved project root (the directory that owns .smarter-memory/). */
+  /** Resolved project root (the directory that owns .smemory/). */
   projectRoot: string;
-  /** <projectRoot>/.smarter-memory */
+  /** <projectRoot>/.smemory */
   projectDir: string;
-  /** <projectRoot>/.smarter-memory/config.json */
+  /** <projectRoot>/.smemory/config.json */
   configPath: string;
   codexHome: string;
   dbPath: string;
@@ -44,7 +44,7 @@ function envInt(name: string, fallback: number): number {
 
 /**
  * Resolve runtime configuration from environment variables.
- * Project scope is derived from cwd: walk up looking for `.smarter-memory/`, otherwise the cwd itself.
+ * Project scope is derived from cwd: walk up looking for `.smemory/`, otherwise the cwd itself.
  * Tests isolate state by pointing cwd at a sandbox project dir (and SMARTER_MEMORY_HOME at a temp home).
  */
 export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {}): AppConfig {
@@ -60,7 +60,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
   const startCwd = path.resolve(
     cwdOverride || process.env.SMARTER_MEMORY_PROJECT || process.cwd(),
   );
-  const projectRoot = findProjectRoot(startCwd);
+  const projectRoot = findProjectRoot(startCwd, home);
   const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
   // Keep the Unix socket path short (< 108 bytes on Linux) and unique per project directory.
   const socketPath =

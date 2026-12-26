@@ -15,7 +15,7 @@ export const SYSTEM_EXTRACT =
 
 /**
  * Output schema derived from the page's configured business fields (single source of truth:
- * structure / fields / rules all come from `.smarter-memory/config.json`).
+ * structure / fields / rules all come from `.smemory/config.json`).
  */
 export function buildOpsSchema(page: PageDef): Record<string, unknown> {
   const fieldProps: Record<string, unknown> = {};

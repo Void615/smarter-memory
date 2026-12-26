@@ -52,6 +52,22 @@ test('codex-config: resolves local provider readiness for gateway env_key and bu
     assert.equal(openai.baseUrl, 'https://api.openai.com/v1');
     assert.equal(openai.configExists, false);
     fs.rmSync(empty, { recursive: true, force: true });
+
+    const bearerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-codexconfig-bearer-'));
+    try {
+      fs.writeFileSync(
+        path.join(bearerDir, 'config.toml'),
+        'model = "m2"\nmodel_provider = "localgw"\n[model_providers.localgw]\nbase_url = "http://127.0.0.1:1234/v1"\nexperimental_bearer_token = "tok-should-not-leak"\n',
+      );
+      const bearer = resolveCodexProvider(bearerDir, {});
+      assert.equal(bearer.bearerTokenPresent, true);
+      assert.equal(bearer.ready, true);
+      const desc = describeCodexProvider(bearer);
+      assert.match(desc, /auth=bearer-token/);
+      assert.ok(!desc.includes('tok-should-not-leak'));
+    } finally {
+      fs.rmSync(bearerDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
