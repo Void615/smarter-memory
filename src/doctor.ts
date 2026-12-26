@@ -1,11 +1,13 @@
-import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { antigravityAdapter, antigravityInstallStatus } from './adapters/antigravity';
+import { codexAdapter } from './adapters/codex';
+import { resolveTargets, type InstallTarget } from './adapters/index';
+import { resolveCodexProvider } from './codex-config';
 import { AppConfig } from './config';
-import { describeCodexProvider, resolveCodexProvider } from './codex-config';
-import { installStatus } from './installer';
-import { loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { isDaemonAlive } from './daemon/client';
+import { loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { ensureDir } from './util';
 
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
@@ -19,11 +21,13 @@ export interface DoctorCheck {
 
 export interface DoctorOptions {
   codexHome?: string;
+  geminiHome?: string;
+  target?: InstallTarget;
   /** Include the live daemon probe (needs async socket ping). Default true. */
   probeDaemon?: boolean;
 }
 
-/** Collect the 11+ environment checks shared by `smarter-memory doctor` and the TUI onboarding. */
+/** Collect environment & harness checks shared by `smarter-memory doctor` and the TUI onboarding. */
 export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = {}): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   const major = Number(process.versions.node.split('.')[0]);
@@ -42,43 +46,6 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     checks.push({ name: 'node_sqlite', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
 
-  const ver = spawnSync(cfg.codexBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
-  const verLine = `${ver.stdout ?? ''}\n${ver.stderr ?? ''}`
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('WARNING'))
-    .pop();
-  checks.push({
-    name: 'codex_binary',
-    group: 'codex',
-    status: ver.status === 0 ? 'PASS' : 'WARN',
-    detail:
-      ver.status === 0
-        ? verLine || 'codex found'
-        : `codex not runnable (${cfg.codexBin}) — set SMARTER_MEMORY_LLM=mock for offline use`,
-  });
-  if (ver.status === 0) {
-    const login = spawnSync(cfg.codexBin, ['login', 'status'], { encoding: 'utf8', timeout: 8000 });
-    const out = `${login.stdout ?? ''}${login.stderr ?? ''}`;
-    const loggedIn = /logged in/i.test(out) && !/not logged in/i.test(out);
-    checks.push({
-      name: 'codex_login',
-      group: 'codex',
-      status: loggedIn ? 'PASS' : 'WARN',
-      detail: loggedIn
-        ? 'codex is logged in (real codex exec channel available)'
-        : 'codex not logged in — LLM channel will fail until login or SMARTER_MEMORY_LLM=mock',
-    });
-  }
-
-  const provider = resolveCodexProvider(cfg.codexHome, process.env);
-  checks.push({
-    name: 'codex_provider',
-    group: 'codex',
-    status: provider.ready || cfg.llmMode === 'mock' ? 'PASS' : 'WARN',
-    detail: `${describeCodexProvider(provider)} · config=${provider.configExists ? provider.configPath : 'not found (Codex default)'}`,
-  });
-
   try {
     ensureDir(cfg.home);
     fs.accessSync(cfg.home, fs.constants.W_OK);
@@ -86,7 +53,7 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   } catch (e: any) {
     checks.push({ name: 'data_home', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
-  // Project-scoped checks: config.json (page preset) + .smemory/ directory.
+
   try {
     const cfgFile = memoryConfigPath(cfg.projectRoot);
     const exists = fs.existsSync(cfgFile);
@@ -116,6 +83,7 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   } catch (e: any) {
     checks.push({ name: 'memory_config', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
+
   try {
     ensureDir(cfg.projectDir);
     fs.accessSync(cfg.projectDir, fs.constants.W_OK);
@@ -124,32 +92,20 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     checks.push({ name: 'memory_dir', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
 
-  const st = installStatus(cfg, opts.codexHome);
-  checks.push({
-    name: 'hooks',
-    group: 'install',
-    status: st.hooksInstalled ? 'PASS' : 'WARN',
-    detail: st.hooksInstalled
-      ? `${st.hookEvents.length} events (${st.hookEvents.join(', ')}) in ${st.codexHome}/hooks.json`
-      : `not installed in ${st.codexHome}/hooks.json (run \`smarter-memory install\`)`,
-  });
-  checks.push({
-    name: 'mcp',
-    group: 'install',
-    status: st.mcpConfigured ? 'PASS' : 'WARN',
-    detail: st.mcpConfigured
-      ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml`
-      : 'MCP block not configured',
-  });
-  const missingSkills = st.skills.filter((s) => !s.installed);
-  checks.push({
-    name: 'skill',
-    group: 'install',
-    status: missingSkills.length ? 'WARN' : 'PASS',
-    detail: missingSkills.length
-      ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
-      : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
-  });
+  const targets = resolveTargets(opts.target, cfg, { codexHome: opts.codexHome, geminiHome: opts.geminiHome });
+  const includeCodex = targets.includes('codex');
+  const includeAgy =
+    targets.includes('antigravity') ||
+    Boolean(opts.geminiHome) ||
+    antigravityInstallStatus(cfg, opts.geminiHome).installed;
+
+  if (includeCodex) {
+    checks.push(...codexAdapter.collectDoctorChecks(cfg, opts));
+  }
+  if (includeAgy) {
+    checks.push(...antigravityAdapter.collectDoctorChecks(cfg, opts));
+  }
+
   if (opts.probeDaemon !== false) {
     const alive = await isDaemonAlive(cfg, 300);
     checks.push({
@@ -159,6 +115,9 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
       detail: alive ? `running (socket ${cfg.socketPath})` : 'not running (starts lazily on demand)',
     });
   }
+
+  const codexHome = path.resolve(opts.codexHome || cfg.codexHome);
+  const provider = resolveCodexProvider(codexHome, process.env);
   checks.push({
     name: 'llm_mode',
     group: 'llm',
@@ -166,7 +125,11 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     detail:
       cfg.llmMode === 'mock'
         ? 'mock runner (deterministic offline)'
-        : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`,
+        : cfg.llmMode === 'agy'
+          ? `agy -p (${cfg.agyBin})`
+          : cfg.llmMode === 'auto'
+            ? `auto (codex → agy; codex=${cfg.codexBin}, agy=${cfg.agyBin})`
+            : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`,
   });
   return checks;
 }

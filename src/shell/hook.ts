@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { getAdapter, type HarnessId } from '../adapters';
 import { getConfig } from '../config';
 import { rawRequest, spawnDaemon } from '../daemon/client';
 import { HookPayload } from '../types';
-import { atomicWriteFileSync, nowMs, safeJsonParse } from '../util';
+import { atomicWriteFileSync, safeJsonParse } from '../util';
 
 interface HookRpcResult {
   hit: boolean;
@@ -19,13 +20,41 @@ function readStdin(): string {
   }
 }
 
-function normalizeEvent(raw: string): 'Stop' | null {
-  const s = raw.replace(/[_\-.\s]/g, '').toLowerCase();
-  return s === 'stop' ? 'Stop' : null;
+function parseHookArgv(argv: string[]): { eventArg: string; harnessArg?: HarnessId } {
+  let eventArg = '';
+  let harnessArg: HarnessId | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--harness' && argv[i + 1]) {
+      const v = argv[++i].toLowerCase();
+      if (v === 'codex' || v === 'antigravity') harnessArg = v;
+      continue;
+    }
+    if (a.startsWith('--harness=')) {
+      const v = a.slice('--harness='.length).toLowerCase();
+      if (v === 'codex' || v === 'antigravity') harnessArg = v;
+      continue;
+    }
+    if (!a.startsWith('--') && !eventArg) {
+      eventArg = a;
+    }
+  }
+  return { eventArg, harnessArg };
 }
 
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' && v.length > 0 ? v : undefined;
+function detectHarness(harnessArg: HarnessId | undefined, input: Record<string, unknown>): HarnessId {
+  if (harnessArg) return harnessArg;
+  if (input.conversationId !== undefined || input.workspacePaths !== undefined) return 'antigravity';
+  return 'codex';
+}
+
+function emitOutput(output: string): void {
+  if (!output) return;
+  try {
+    fs.writeSync(1, output + '\n');
+  } catch {
+    /* ignore broken stdout */
+  }
 }
 
 function spoolStop(cfg: ReturnType<typeof getConfig>, payload: HookPayload): void {
@@ -38,43 +67,53 @@ function spoolStop(cfg: ReturnType<typeof getConfig>, payload: HookPayload): voi
 }
 
 /**
- * 一期只保留 Stop 钩子：会话结束时把 session 入队等待生成（spool → daemon job）。
- * 不再向会话注入任何上下文（无 hookSpecificOutput），默认也不做指令文件侵入。
+ * Stop-only hook bridge supporting both Codex and Antigravity.
+ * - Codex Stop: silent (no stdout).
+ * - Antigravity Stop: always emits `{}` so strict protojson parsing succeeds even when skipped/disabled.
  */
 async function main(): Promise<void> {
-  if (process.env.SMARTER_MEMORY_INTERNAL === '1') return;
-
-  const eventArg = String(process.argv[2] || process.env.SMARTER_MEMORY_EVENT || '');
+  const { eventArg: rawEventArg, harnessArg } = parseHookArgv(process.argv.slice(2));
+  const eventArg = String(rawEventArg || process.env.SMARTER_MEMORY_EVENT || '');
   const raw = readStdin();
   const input = safeJsonParse<Record<string, unknown>>(raw) ?? {};
-  const event = normalizeEvent(
-    eventArg || String(input.hook_event_name ?? input.hookEventName ?? input.event ?? ''),
-  );
-  if (!event) return; // only Stop is handled; anything else is ignored silently
+  const harness = detectHarness(harnessArg, input);
+  const adapter = getAdapter(harness);
+  const parsed = adapter.parseHookInput(eventArg, input);
+  if (!parsed) return;
 
-  const payload: HookPayload = {
-    event,
-    session_id: asString(input.session_id ?? input.sessionId),
-    cwd: asString(input.cwd) || process.cwd(),
-    transcript_path: asString(input.transcript_path ?? input.transcriptPath),
-    received_at: nowMs(),
-  };
-  const cfg = getConfig({ cwd: payload.cwd });
-  if (fs.existsSync(cfg.disableFlagPath)) return;
+  const output = adapter.formatHookOutput(parsed.event);
+
+  if (process.env.SMARTER_MEMORY_INTERNAL === '1') {
+    emitOutput(output);
+    return;
+  }
+
+  const cfg = getConfig({ cwd: parsed.payload.cwd });
+  if (fs.existsSync(cfg.disableFlagPath) || parsed.skipEnqueue) {
+    emitOutput(output);
+    return;
+  }
 
   try {
-    await rawRequest<HookRpcResult>(cfg.socketPath, 'hook', payload as unknown as Record<string, unknown>, cfg.hookBudgetStopMs);
+    await rawRequest<HookRpcResult>(
+      cfg.socketPath,
+      'hook',
+      parsed.payload as unknown as Record<string, unknown>,
+      cfg.hookBudgetStopMs,
+    );
   } catch (err: any) {
     // Daemon unreachable: fail-open. Spool the Stop event and lazily start the daemon.
     if (err?.code === 'ENOENT' || err?.code === 'ECONNREFUSED' || err?.code === 'TIMEOUT') {
-      spoolStop(cfg, payload);
+      spoolStop(cfg, parsed.payload);
       spawnDaemon(cfg);
     }
+  } finally {
+    emitOutput(output);
   }
 }
 
 main()
   .catch(() => {
-    /* fail-open: hooks must never break the Codex session */
+    /* fail-open: hooks must never break the host session */
   })
   .finally(() => process.exit(0));

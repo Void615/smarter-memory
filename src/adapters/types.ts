@@ -1,0 +1,133 @@
+import type { AppConfig } from '../config';
+import type { DoctorCheck } from '../doctor';
+import type { LLMRunner } from '../llm/runner';
+import type { TranscriptEvents } from '../session-reader';
+import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
+
+export type HarnessId = 'codex' | 'antigravity';
+export type InstallTarget = HarnessId | 'all' | 'auto';
+
+export const BUNDLED_SKILL_NAMES = ['smarter-memory', 'smarter-memory-ops'] as const;
+export const PRIMARY_SKILL_NAME = 'smarter-memory';
+export const SKILL_MARKER = 'smarter-memory-managed-skill';
+export const BLOCK_START = '# >>> smarter-memory (managed) >>>';
+export const BLOCK_END = '# <<< smarter-memory (managed) <<<';
+
+export interface SkillManifestRecord {
+  name: string;
+  path: string;
+  existed: boolean;
+  beforeContent: string | null;
+  installedHash: string;
+}
+
+export interface InstallSkillResult {
+  name: string;
+  path: string;
+  installed: boolean;
+  existed: boolean;
+}
+
+export interface UninstallSkillResult {
+  name: string;
+  path: string;
+  removed: boolean;
+  restored: boolean;
+  preserved: boolean;
+}
+
+export interface SkillStatus {
+  name: string;
+  path: string;
+  installed: boolean;
+}
+
+export interface AntigravityManifestFile {
+  relPath: string;
+  hash: string;
+}
+
+export interface AntigravityManifestRecord {
+  geminiHome: string;
+  pluginDir: string;
+  files: AntigravityManifestFile[];
+  installedAt: number;
+}
+
+export interface InstallManifest {
+  version: string;
+  codexHome: string;
+  hooksPath: string;
+  configPath: string;
+  hookJs: string;
+  mcpJs: string;
+  hooksExisted: boolean;
+  hookEventsBefore: string[];
+  configExisted: boolean;
+  configBeforeHash: string | null;
+  installedAt: number;
+  /** Per-skill records (v0.2.1+). Legacy single-skill fields below mirror the primary skill. */
+  skills?: SkillManifestRecord[];
+  skillPath?: string | null;
+  skillExisted?: boolean;
+  skillBeforeContent?: string | null;
+  skillInstalledHash?: string | null;
+  /** Shallow global AGENTS.md managed block provenance. */
+  agentsMdPath?: string | null;
+  agentsMdExisted?: boolean;
+  /** Antigravity native plugin installation record. */
+  antigravity?: AntigravityManifestRecord;
+}
+
+export interface HarnessInstallOptions {
+  codexHome?: string;
+  geminiHome?: string;
+  dryRun?: boolean;
+  noAgentsMd?: boolean;
+  target?: InstallTarget;
+}
+
+export interface AntigravityInstallResult {
+  geminiHome: string;
+  pluginDir: string;
+  filesWritten: string[];
+  dryRun: boolean;
+  preview?: Record<string, string>;
+}
+
+export interface AntigravityUninstallResult {
+  geminiHome: string;
+  pluginDir: string;
+  filesRemoved: string[];
+  filesPreserved: string[];
+  pluginDirRemoved: boolean;
+}
+
+export interface AntigravityInstallStatus {
+  geminiHome: string;
+  pluginDir: string;
+  installed: boolean;
+  presentFiles: string[];
+  missingFiles: string[];
+}
+
+export interface ParsedHookInput {
+  harness: HarnessId;
+  event: HookEvent;
+  payload: HookPayload;
+  skipEnqueue?: boolean;
+  skipReason?: string;
+}
+
+export interface HarnessAdapter {
+  readonly id: HarnessId;
+  readonly displayName: string;
+  isDetected(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string }): boolean;
+  parseHookInput(eventArg: string, rawInput: Record<string, unknown>): ParsedHookInput | null;
+  formatHookOutput(event: HookEvent): string;
+  listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[];
+  canParseTranscript(firstRecord: unknown): boolean;
+  parseTranscript(raw: string): TranscriptEvents;
+  collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string }): DoctorCheck[];
+  createRunner(cfg: AppConfig): LLMRunner;
+}

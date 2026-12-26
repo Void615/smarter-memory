@@ -1,11 +1,26 @@
+import { spawnSync } from 'node:child_process';
 import { AppConfig } from '../config';
+import { AgyRunner, isAgyRunnable } from './agy-runner';
 import { CodexRunner } from './codex-runner';
 import { MockRunner } from './mock-runner';
 import { LLMRunner } from './runner';
 
+function isCodexRunnable(codexBin: string): boolean {
+  try {
+    return spawnSync(codexBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+  } catch {
+    return false;
+  }
+}
+
 export function createRunner(cfg: AppConfig): LLMRunner {
   if (cfg.llmMode === 'mock') return new MockRunner();
-  // 'codex' (default) and 'auto' both use the real channel; auto simply shares the same code path.
+  if (cfg.llmMode === 'agy') return new AgyRunner(cfg);
+  if (cfg.llmMode === 'auto') {
+    if (isCodexRunnable(cfg.codexBin)) return new CodexRunner(cfg);
+    if (isAgyRunnable(cfg.agyBin)) return new AgyRunner(cfg);
+    return new CodexRunner(cfg);
+  }
   return new CodexRunner(cfg);
 }
 
@@ -13,3 +28,4 @@ export * from './runner';
 export * from './prompts';
 export { MockRunner } from './mock-runner';
 export { CodexRunner, buildCodexArgs, parseCodexJsonl, extractJsonFromText, detectCodexCaps } from './codex-runner';
+export { AgyRunner, buildAgyArgs, parseAgyJson, INTERNAL_PROMPT_MARKER } from './agy-runner';

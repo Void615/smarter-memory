@@ -297,6 +297,7 @@ export class DaemonServer {
         mode: this.cfg.llmMode,
         codex_home: this.cfg.codexHome,
         codex_bin: this.cfg.codexBin,
+        agy_bin: this.cfg.agyBin,
         provider: resolveCodexProvider(this.cfg.codexHome, process.env),
       },
       onboarding: this.handleOnboardingStatus({}),

@@ -1,6 +1,6 @@
 # Smarter Memory
 
-**给 Codex 的项目级结构化记忆层：配置驱动 · 页目录先看 · 页内检索 · 全溯源 · 防回滚。**
+**给 Codex / Antigravity 的项目级结构化记忆层：配置驱动 · 页目录先看 · 页内检索 · 全溯源 · 防回滚。**
 
 它把 Codex 会话里值得留下的项目事实，在**会话结束时**按项目内一份可配置的「页」结构（默认 9 页：导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）生成成**结构化条目**存进项目自己的 SQLite；之后的会话里，agent 通过 MCP 工具**先看页目录（有哪些页、每页做什么、有哪些字段、各多少条），再到具体页内检索**；所有写入都要过确定性守卫，agent 或人编辑过的内容**不会被自动沉淀回滚**。数据、配置、产物全部留在项目目录里。
 
@@ -30,7 +30,9 @@
 | **防回滚守卫** | agent 纠偏（`protection=1`）、人工修改（`2`）不被自动沉淀覆盖；已作废条目不复活；同名无保护 create 降级为 merge；守卫命中进 trace |
 | **全链路溯源** | 每次变更进 `revisions`（动作 / 来源 / 会话 / 前后快照）；`show` 可看条目字段定义与完整修订 |
 | **项目内稳定目录** | `<project>/.smemory/` 存 `config.json`、`memory.db`、`runtime/`、`spool/`；不管项目是不是 git 仓库，不修改 `.gitignore` |
-| **复用本地 Codex provider** | 生成不带独立 API key：通过 `codex exec` 复用 `~/.codex/config.toml`（含自定义网关）与 `auth.json`；`SMARTER_MEMORY_LLM=mock` 可离线跑通 |
+| **多宿主适配器（Codex + Antigravity）** | `src/adapters/` 抽象控制面差异：Codex 走 Stop Hook + `config.toml` + `~/.codex/AGENTS.md` 托管块 + 双 skill；Antigravity 走原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`，内含 `plugin.json` / `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / `skills/`）；同一项目共享 `.smemory/memory.db` |
+| **浅召回引导 + 运维闭环 SOP** | MCP `initialize.instructions`、`~/.codex/AGENTS.md` 托管块与 Antigravity `rules/AGENTS.md` 共享同一份精炼召回规则；`skills/smarter-memory-ops/SKILL.md` 提供从零到环境 Ready 的双路径 SOP（npm 包 + `git clone` 本地构建） |
+| **生成通道复用本地 CLI** | `SMARTER_MEMORY_LLM=codex\|agy\|mock\|auto`：复用本机 `codex exec`（`~/.codex/config.toml`）或 `agy -p --json-schema`，也可 `mock` 离线跑通 |
 | **配套 2 个 Codex Agent Skill** | `skills/smarter-memory/SKILL.md`（使用：`memory_pages → memory_search → memory_edit`）与 `skills/smarter-memory-ops/SKILL.md`（运维：CLI、调整 `.smemory/config.json`、排障），随 `install` 写到 `~/.agents/skills/<name>/SKILL.md`，卸载按 manifest 精确还原或清理 |
 | **TUI + 一次性引导冷启** | `smarter-memory tui`：四步首次引导；主界面为左导航树 + 右内容（记忆浏览与行内编辑、`/` 页内或跨页检索、生成记录 trace、状态自检、运维） |
 
@@ -159,7 +161,7 @@ CLI / TUI ───────────────────────�
 | **L1 → 整合文档形态 memory（dreaming）** | 🔜 后续 | 形态未定；一期不预设、不产出 Markdown 文档记忆 |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 就绪，等待发布凭证 |
 
-**已验证**：`npm test` 44/44 通过（29 单测 + 15 步 E2E）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35（34 pass + 1 skip 数据集未缓存）。
+**已验证**：`npm test` 51/51 通过（含 Antigravity 适配器 / `AgyRunner` / `AGENTS.md` 托管块 / MCP `instructions`）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35。
 
 ## FAQ
 

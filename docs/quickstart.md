@@ -61,6 +61,21 @@ smarter-memory pages && smarter-memory list
 
 ---
 
+## 路径 B2：接入 Antigravity（原生 Plugin）
+
+```bash
+smarter-memory install --target antigravity --dry-run   # 预览写入的 plugin 文件
+smarter-memory install --target antigravity             # 写入 ~/.gemini/config/plugins/smarter-memory/
+smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 状态
+# 同时接入 Codex + Antigravity：smarter-memory install --target all
+```
+
+- Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `Stop`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
+- 生成通道可选：`SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）或 `auto`（探测 `codex` → `agy`）；同一项目下 Codex 与 Antigravity 共享 `.smemory/memory.db`。
+- 安装后重载/新开 Antigravity 会话即可看到 MCP 工具与 plugin。
+
+---
+
 ## 路径 C：TUI 首次引导
 
 在项目目录运行 `smarter-memory tui`：首次进入四步引导（欢迎与产品概述 → 环境检查，按 `i` 安装 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开直接进主界面。详见 [tui.md](./tui.md)。

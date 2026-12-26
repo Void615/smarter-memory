@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { antigravityAdapter } from './adapters/antigravity';
+import { codexAdapter } from './adapters/codex';
 import type { AppConfig } from './config';
 import { PROJECT_DIR_NAME } from './memory-config';
 import { ResolvedProject, ResolvedSession } from './types';
@@ -107,48 +109,25 @@ export function readSessionMeta(file: string): SessionMeta | null {
   return null;
 }
 
-function listJsonlFiles(dir: string, depth = 0, out: string[] = []): string[] {
-  if (depth > 5) return out;
-  let entries: fs.Dirent[] = [];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const e of entries) {
-    const full = path.join(dir, e.name);
-    if (e.isDirectory()) listJsonlFiles(full, depth + 1, out);
-    else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(full);
-  }
-  return out;
-}
-
 /**
- * Recent Codex sessions belonging to the project: rollout files under <codexHome>/sessions
- * whose session_meta.cwd falls inside the project root. Sorted by file mtime desc.
+ * Recent sessions belonging to the project across Codex and Antigravity.
+ * Deduplicates by session_id keeping the newest recency timestamp.
  */
 export function listRecentSessions(project: ResolvedProject, k: number, cfg: AppConfig): ResolvedSession[] {
-  const sessionsDir = path.join(cfg.codexHome, 'sessions');
-  const files = listJsonlFiles(sessionsDir);
-  const root = project.roots[0];
-  const found: Array<{ file: string; mtime: number; meta: SessionMeta }> = [];
-  for (const file of files) {
-    const meta = readSessionMeta(file);
-    if (!meta) continue;
-    if (!meta.cwd || !root || !isPathWithin(meta.cwd, root)) continue;
-    let mtime = 0;
-    try {
-      mtime = fs.statSync(file).mtimeMs;
-    } catch {
-      /* ignore */
+  const limit = Math.max(0, k);
+  if (limit === 0) return [];
+  const combined = [
+    ...codexAdapter.listRecentSessions(project, limit, cfg),
+    ...antigravityAdapter.listRecentSessions(project, limit, cfg),
+  ];
+  const byId = new Map<string, ResolvedSession>();
+  for (const s of combined) {
+    const prev = byId.get(s.session_id);
+    if (!prev || (s.recency ?? 0) > (prev.recency ?? 0)) {
+      byId.set(s.session_id, s);
     }
-    found.push({ file, mtime, meta });
   }
-  found.sort((a, b) => b.mtime - a.mtime);
-  return found.slice(0, Math.max(0, k)).map((f) => ({
-    session_id: f.meta.session_id,
-    transcript_path: f.file,
-    cwd: f.meta.cwd,
-    recency: f.mtime,
-  }));
+  return [...byId.values()]
+    .sort((a, b) => (b.recency ?? 0) - (a.recency ?? 0))
+    .slice(0, limit);
 }

@@ -14,6 +14,7 @@ export interface AppConfig {
   /** <projectRoot>/.smemory/config.json */
   configPath: string;
   codexHome: string;
+  geminiHome: string;
   dbPath: string;
   runtimeDir: string;
   spoolDir: string;
@@ -27,9 +28,11 @@ export interface AppConfig {
   debounceMs: number;
   hookBudgetStopMs: number;
   daemonStartWaitMs: number;
-  llmMode: 'codex' | 'mock' | 'auto';
+  llmMode: 'codex' | 'agy' | 'mock' | 'auto';
   codexBin: string;
   codexTimeoutMs: number;
+  agyBin: string;
+  agyTimeoutMs: number;
   defaultK: number;
   searchDefaultLimit: number;
   debug: boolean;
@@ -57,6 +60,9 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
       process.env.CODEX_HOME ||
       path.join(os.homedir(), '.codex'),
   );
+  const geminiHome = path.resolve(
+    process.env.SMARTER_MEMORY_GEMINI_HOME || path.join(os.homedir(), '.gemini'),
+  );
   const startCwd = path.resolve(
     cwdOverride || process.env.SMARTER_MEMORY_PROJECT || process.cwd(),
   );
@@ -74,6 +80,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     projectDir,
     configPath: path.join(projectDir, 'config.json'),
     codexHome,
+    geminiHome,
     dbPath: path.join(projectDir, 'memory.db'),
     runtimeDir: path.join(projectDir, 'runtime'),
     spoolDir: path.join(projectDir, 'runtime', 'spool'),
@@ -87,9 +94,11 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     debounceMs: envInt('SMARTER_MEMORY_DEBOUNCE_MS', 1_500),
     hookBudgetStopMs: envInt('SMARTER_MEMORY_HOOK_BUDGET_STOP_MS', 200),
     daemonStartWaitMs: envInt('SMARTER_MEMORY_START_WAIT_MS', 2_500),
-    llmMode: llmRaw === 'mock' ? 'mock' : llmRaw === 'auto' ? 'auto' : 'codex',
+    llmMode: llmRaw === 'mock' ? 'mock' : llmRaw === 'agy' ? 'agy' : llmRaw === 'auto' ? 'auto' : 'codex',
     codexBin: process.env.SMARTER_MEMORY_CODEX_BIN || 'codex',
     codexTimeoutMs: envInt('SMARTER_MEMORY_CODEX_TIMEOUT_MS', 180_000),
+    agyBin: process.env.SMARTER_MEMORY_AGY_BIN || 'agy',
+    agyTimeoutMs: envInt('SMARTER_MEMORY_AGY_TIMEOUT_MS', 180_000),
     defaultK: envInt('SMARTER_MEMORY_K', 5),
     searchDefaultLimit: envInt('SMARTER_MEMORY_SEARCH_LIMIT', 5),
     debug: process.env.SMARTER_MEMORY_DEBUG === '1',
