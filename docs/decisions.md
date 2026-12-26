@@ -1,7 +1,7 @@
 # 设计决策记录（ADR）与已知限制
 
 > 每条记录：**背景 → 决策 → 理由 → 代价 → 替代方案**。新增架构决策请按 D13、D14… 追加，不要改写历史条目（要推翻就新增一条并标注 Supersedes）。
-> 实现细节见 [architecture.md](./architecture.md)，接口见 [contracts.md](./contracts.md)。
+> **v0.2 口径更新**：D1、D3、D4、D6、D8、D11 的部分结论已被 D16–D20 取代（保留原文，以新条目为准）。实现细节见 [architecture.md](./architecture.md)，接口见 [contracts.md](./contracts.md)。
 
 ---
 
@@ -119,7 +119,6 @@
 - **代价**：引导完成态是本机一次性标记而非按项目；换项目补冷启需走维护页重置或 CLI `bootstrap --cwd`；TUI 仅支持交互式终端且窗口需 ≥50×14。
 - **替代方案**：每次打开 TUI 都提示/执行冷启（打扰且与 Stop 增量重复）；把冷启做成独立常驻按钮（用户明确反对）；用 Web UI（超出 V1 终端与零依赖边界）。
 
-
 ## D15 · 配套 Codex Agent Skill，并作为 install 的可逆资产
 
 - **背景**：Hook 只在会话边界注入摘要/轻推，MCP 只暴露 `memory_search` / `memory_mutate`；Codex 默认不知道何时深查、何时纠偏、如何处理「记忆与当前代码冲突」，也不知道怎么引导用户开启 TUI/排查安装。
@@ -128,6 +127,46 @@
 - **代价**：skill 内容是静态文本，不随库内条目变化；Codex 对 skill 的隐式触发依赖 `description`，必要时需用 `$smarter-memory` 显式调用；覆盖前存在的同名用户 skill 会被暂存于 manifest，用户编辑已安装 skill 后 uninstall 不再自动清理。
 - **替代方案**：只写进 README 让用户手工复制（容易缺失/过期）；把使用规则塞进 `AGENTS.md`（会改用户仓库文件，违背可逆）；新增独立 MCP「help」工具（增加宿主协议面，对模型引导弱于 Skill）。
 
+## D16 · 项目级配置驱动的页结构 + 控制字段 / 业务字段（Supersedes D4）
+
+- **背景**：v0.1 固定四类记忆（nav/convention/pitfall/recent），每条是 `标题+正文+triggers`；实际使用中希望把「经验和实践」「偏好」「环境」「指针」「术语」也记下来，且不同类内容的正文结构差异大，正文+triggers 无法表达「内容本身的字段」。用户明确反对把置信度/生效条件等「功能预设」塞进条目。
+- **决策**：① 条目分**控制字段**（系统维护、引擎不变量：id/project_key/page/title/status/protection/version/use_count/时间戳）与**业务字段**（`fields`，描述内容本身，由页声明）；② 页定义（id/title/description/fields/include/exclude/signals/prompt）写在项目内 `.smarter-memory/config.json`，默认 9 页预设（nav/convention/pitfall/recent/experience/preference/environment/pointer/term）；③ 生成侧（prompt 模板、输出 schema、字段校验、信号门控、长度上限）全部从配置单一来源派生；④ 配置按请求加载，非法回退预设并标 `invalid_fallback`。
+- **理由**：用户要求「生成后的第一形态就是结构化条目」，后续整合都基于它；内容结构必须可配置而不是固化；控制字段保证引擎可验证性，业务字段保持内容自由。
+- **代价**：旧 v1 数据（四类 items）不迁移（改名 `legacy_v1_*` 保留）；页/字段/信号的质量直接影响生成，需要用户调 config。
+- **替代方案**：自由 JSON 正文（校验弱、召回不可控）；把字段 schema 写死在引擎（无法扩展新页）。
+
+## D17 · SQLite 是唯一记忆形态，Markdown 文档 memory 一期不做（Supersedes D1、D11）
+
+- **背景**：v0.1 中 SQLite 是「真源」，每类另渲染 Markdown 视图供手改回填；用户明确 SQLite 已经存了结构化条目，Markdown 不是条目的投影，而是「整合后的文档形态 memory」（类 AGENTS.md/CLAUDE.md），具体形态/用途还没想好。
+- **决策**：① v0.2 删除 Markdown 视图、手改回填、`sync`、`md_files` 表；② 一期不产出任何 Markdown/文档 memory，不预设其形态；③ 人的编辑入口是 CLI/TUI 的 `edit`（`memory_edit` 同实现，`actor=human`）；④ L1 条目保留原始粒度，后续 dreaming 可消费。
+- **理由**：避免为一个未定形态的产物维护解析/回填/锚点机制；先把 L1 数据模型做对。
+- **代价**：人不能直接用编辑器改记忆（需 CLI/TUI）；没有可读的聚合文档（但 `list/show` 可读）。
+- **替代方案**：继续维持 Markdown 投影（用户明确否定）。
+
+## D18 · 一期取消 hook 注入，召回改为「先页目录、再页内检索」（Supersedes D3、D6 的召回部分）
+
+- **背景**：v0.1 用 5 个 0-LLM Hook 做摘要/轻推 + `memory_search` 三段深查（路由→定位→Judge 精排）；用户认为上下文结构未稳定前不做强制注入，应先让 agent 知道「有哪些页、每页做什么」，再由 agent 选页检索；语义判断由 agent 自己选边界明确的结构，不做复杂语义路由。
+- **决策**：① 只保留 `Stop` 钩子（只入队生成，不输出）；SessionStart/UserPromptSubmit/PreToolUse/PostToolUse 全部下线；② 不写 AGENTS.md 等指令文件（必要时托管写入留待后续）；③ MCP 工具 3 个：`memory_pages`（无参，页目录：用途/字段/条数）、`memory_search{page, query, limit?}`（必填页、0-LLM 词法打分、active-only、命中计数）、`memory_edit{id, title?, fields?, reason?}`；④ 删除 consume/、pushes 表、session digest、轻推打分、judge rerank。
+- **理由**：零注入意味着不消耗 token、不影响 prompt cache、不干扰 agent 决策；页目录把「结构选择」交给具备语义能力的 agent，检索本身保持确定性。
+- **代价**：agent 不主动调工具时记忆等于不可见（由 Skill 引导）；跨页查询需要 agent 多调几次。
+- **替代方案**：保留轻推 + 页目录（复杂度翻倍，且用户明确不要注入）。
+
+## D19 · 反馈只编辑：`memory_edit` 取代 `memory_mutate`（Supersedes D6 的写入口部分）
+
+- **背景**：v0.1 的 `memory_mutate` 允许 update/invalidate/create；用户认为一期不需要新增，也不要直接删除，编辑足够。
+- **决策**：① 只暴露 `memory_edit`：修改已有 active 条目的 title 与/或 fields；字段名必须在页声明内；`protection=max(旧, actor==='human'?2:1)`；② 不提供 invalidate/delete/create 工具或命令；条目的 invalidate 只能来自生成侧 reconcile op，并受防回滚守卫保护；③ 守卫：protection>0 不可被自动 update/invalidate（`blocked_protected`）；invalidated 不可复活（`blocked_resurrect`）；无保护同名 create 降级 merge。
+- **理由**：编辑是 agent 纠偏最安全的最小动作；删除/作废交给生成侧与人工清空，避免误删。
+- **代价**：人不能直接作废单条（只能编辑或清空整个项目）；invalidated 条目在 UI 只读。
+- **替代方案**：保留 invalidate 工具加二次确认（本期不做）。
+
+## D20 · 数据与配置都放项目内 `.smarter-memory/`（Supersedes D2/D12 的存储位置部分）
+
+- **背景**：v0.1 数据库与 Markdown 放 `~/.smarter-memory/projects/<key>/`；用户要求一期就是「项目级」、使用项目内稳定目录 `.smarter-memory/`；默认不侵入用户项目，用户的 project 也不一定是 git，不写 `.gitignore`。
+- **决策**：① 项目根 = 向上查找到的含 `.smarter-memory/` 的目录，否则 cwd；项目键 `p_<sha1(root)[:10]>`；② `<root>/.smarter-memory/` 存 `config.json`、`memory.db`、`runtime/`、`spool/`；③ 全局 `~/.smarter-memory/` 只放 install manifest、disable 标志、skill 备份；④ 每个项目根一个 daemon，socket 派生自 projectDir 路径；`uninstall` 只还原 Codex 配置/skill，不动项目目录；⑤ 不修改 `.gitignore`、不创建 git 相关文件。
+- **理由**：记忆是项目的资产，随项目目录走（可备份/可删除）；不要求 git、不靠全局映射。
+- **代价**：同一仓库多 checkout 会各有一份记忆；全局清理需按项目删目录；daemon 实例数随并发项目数增加（懒启动 + 空闲退出缓解）。
+- **替代方案**：全局库按 project_key 分区（用户明确要项目级目录）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）
@@ -135,10 +174,12 @@
 | 限制 | 影响 | 备注 |
 | --- | --- | --- |
 | 仅 macOS / Linux（Unix Socket） | Windows 不可用 | 规划 |
-| 单 daemon 串行处理 | 写任务排队，不影响读 | 读路径受 LLM 调用阻塞吗？daemon 异步处理，单条长 LLM 不阻塞其他 RPC（Node 事件循环） |
-| `state_*.sqlite` schema 靠列名启发式 | Codex 升级改表名会回退 `p_default` | 有 JSONL 兜底 |
-| Judge 依赖 Codex 输出符合 JSON Schema | 不合规 → `judge_fallback`（词法序） | 不阻塞 |
-| 无「记忆整理器」 | 长期使用条目可能变多，靠摘要/推送截断控预算 | 规划 |
+| 单 daemon 串行处理 job | 生成排队，不影响召回（0-LLM 即时返回） | LLM 调用为异步子进程，不阻塞 Node 事件循环 |
+| 项目根按向上查找 `.smarter-memory/` 锚定 | 子目录项目不会再向上合并到父项目 | 首次 `init` 决定归属；删目录即脱离 |
+| v1 数据库不迁移 | 旧四类条目保留在 `legacy_v1_*` 表，不被新结构使用 | 需重新 bootstrap |
+| 无「记忆整理器 / 整合层」 | L1 条目长期会积累；dreaming/文档形态 memory 未做 | 规划 |
+| 无单条作废入口 | 人只能编辑或清空项目；作废来自生成侧 reconcile | 见 D19；后续可议 |
+| 页内检索为词法打分 | 同义改写召回弱，依赖标题/字段用词 | 由 agent 选页 + 可多次查询缓解 |
 | `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
 | `auto` 无探测 | 与 `codex` 同路径 | 文档已注明 |
 | M4 评测依赖外部条件 | 真实 LLM 实跑/官方 Docker 判分需用户本地 Codex 配置、Docker 与 swebench 包 | 见 eval/README.md；3×3 矩阵仍由多次 run + report 对比 |
