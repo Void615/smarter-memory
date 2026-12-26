@@ -102,7 +102,7 @@
 
 **在线消费与自愈（M3）**
 
-- 5 个 0-LLM Fail-open Hook（`SessionStart` 摘要 ≤40 字、`UserPromptSubmit` / `PreToolUse` 最多 2 条、`PostToolUse` 最多 1 条、`Stop` 仅入队），默认预算 25/20/15/10/10 ms；会话级去重（`pushes`）；Stop 去抖 1.5 s + `spool/` 兜底。
+- 5 个 0-LLM Fail-open Hook（`SessionStart` 摘要 ≤400 字、`UserPromptSubmit` / `PreToolUse` 最多 2 条、`PostToolUse` 最多 1 条、`Stop` 仅入队），默认预算 25/20/15/10/10 ms；会话级去重（`pushes`）；Stop 去抖 1.5 s + `spool/` 兜底。
 - MCP（stdio）：`memory_search` 三段深查（分类路由 → 词法打分 → 短路阀 / 仅歧义时 Judge 精排，阈值 0.35，失败 `judge_fallback`）；`memory_mutate`（agent 纠偏 → `protection=1`，带 reason 与 revision）。
 - 手改回填：Markdown `sm:item` 锚点 + `md_files.last_hash` 检测；手改 → `protection=2` 并留 revision。
 - 全链路计量：`llm_calls / tokens / hooks / searches / deposits / deposit_skipped / job_errors / markdown_human_edits / mutations / by_kind`。
