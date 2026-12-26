@@ -2,26 +2,15 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
-import { handlePostToolUse, handlePreToolUse, handleSessionStart, handleUserPromptSubmit } from '../consume/push';
-import { searchMemory } from '../consume/search';
 import { depositSessions } from '../deposit/engine';
-import { createRunner } from '../llm';
-import { LLMRunner } from '../llm/runner';
-import { syncAllMarkdown, writeAllMarkdown, projectMarkdownDir, markdownPath } from '../markdown';
+import { findPage, loadMemoryConfig } from '../memory-config';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
-import { Store, JobRecord } from '../store/store';
-import {
-  CATEGORIES,
-  Category,
-  HookEvent,
-  HookOutcome,
-  ResolvedProject,
-  ResolvedSession,
-  SearchResult,
-  Triggers,
-} from '../types';
-import { clip, ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
+import { editItem, listPageCatalog, searchPage } from '../recall';
+import { JobRecord, Store } from '../store/store';
+import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
+import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
+import { LLMRunner } from '../llm/runner';
 
 export class DaemonServer {
   private server: net.Server | null = null;
@@ -31,19 +20,27 @@ export class DaemonServer {
   private lastEnqueueAt = 0;
   private shuttingDown = false;
   private drainWaiters: Array<() => void> = [];
-  private knownProjects = new Set<string>();
+  private project: ResolvedProject;
   private lastHookServerMs: number[] = [];
 
   constructor(
     private cfg: AppConfig,
     private store: Store,
     private runner: LLMRunner,
-  ) {}
+  ) {
+    // One daemon per project directory: the daemon serves cfg.projectRoot.
+    this.project = resolveProject({ cwd: cfg.projectRoot });
+    this.store.upsertProject(this.project);
+  }
+
+  private config() {
+    return loadMemoryConfig(this.cfg.projectRoot);
+  }
 
   // -------------------------------------------------------------- logging
   log(message: string): void {
     try {
-      ensureDir(this.cfg.home);
+      ensureDir(this.cfg.runtimeDir);
       try {
         const st = fs.statSync(this.cfg.logPath);
         if (st.size > 512 * 1024) fs.truncateSync(this.cfg.logPath, 0);
@@ -58,7 +55,7 @@ export class DaemonServer {
 
   // ------------------------------------------------------------- lifecycle
   listen(): Promise<boolean> {
-    ensureDir(this.cfg.home);
+    ensureDir(this.cfg.runtimeDir);
     return new Promise((resolve) => {
       const server = net.createServer((sock) => this.handleConnection(sock));
       server.once('error', (err: NodeJS.ErrnoException) => {
@@ -72,7 +69,7 @@ export class DaemonServer {
           /* ignore */
         }
         this.server = server;
-        this.log(`daemon listening pid=${process.pid} socket=${this.cfg.socketPath}`);
+        this.log(`daemon listening pid=${process.pid} project=${this.cfg.projectRoot} socket=${this.cfg.socketPath}`);
         resolve(true);
       });
     });
@@ -191,18 +188,18 @@ export class DaemonServer {
         return this.handleOnboardingReset(params);
       case 'bootstrap':
         return this.handleBootstrap(params);
+      case 'pages':
+        return this.handlePages();
       case 'memory_search':
         return this.handleSearch(params);
-      case 'memory_mutate':
-        return this.handleMutate(params);
+      case 'memory_edit':
+        return this.handleEdit(params);
       case 'list_items':
         return this.handleListItems(params);
       case 'show_item':
         return this.handleShowItem(params);
       case 'clear_project':
         return this.handleClearProject(params);
-      case 'sync_markdown':
-        return this.handleSyncMarkdown(params);
       case 'metrics':
         return this.store.summaryMetrics();
       case 'drain':
@@ -217,58 +214,25 @@ export class DaemonServer {
   }
 
   // ----------------------------------------------------------- project ops
-  private ensureProject(project: ResolvedProject): ResolvedProject {
-    if (!this.knownProjects.has(project.project_key)) {
-      this.store.upsertProject(project);
-      this.knownProjects.add(project.project_key);
-    }
-    return project;
-  }
-
   private resolveProjectFromParams(params: Record<string, unknown>): ResolvedProject {
-    const projectKey = typeof params.project_key === 'string' ? params.project_key : undefined;
-    if (projectKey) {
-      const existing = this.store.getProject(projectKey);
-      if (existing) return existing;
-    }
-    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
-    const sessionId = typeof params.session_id === 'string' ? params.session_id : undefined;
-    const resolved = resolveProject({ cwd, sessionId }, this.cfg);
-    return this.ensureProject(resolved);
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : this.cfg.projectRoot;
+    const resolved = resolveProject({ cwd });
+    if (resolved.project_key === this.project.project_key) return this.project;
+    this.store.upsertProject(resolved);
+    return resolved;
   }
 
   // ------------------------------------------------------------------ hook
+  /** Stop-only: session end → enqueue a deposit job. Nothing is injected into the session. */
   private handleHook(params: Record<string, unknown>): unknown {
     const t0 = process.hrtime.bigint();
-    const event = String(params.event ?? '') as HookEvent;
+    const event = String(params.event ?? '');
     const sessionId = typeof params.session_id === 'string' ? params.session_id : undefined;
     const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
-    const project = this.resolveProjectFromParams({ cwd, session_id: sessionId });
-
+    const project = this.resolveProjectFromParams({ cwd: cwd ?? this.cfg.projectRoot });
     let outcome: HookOutcome = { hit: false };
-    if (event === 'SessionStart') {
-      outcome = handleSessionStart(this.store, this.cfg, project, sessionId);
-    } else if (event === 'UserPromptSubmit') {
-      outcome = handleUserPromptSubmit(this.store, this.cfg, project, sessionId, params.prompt as string | undefined);
-    } else if (event === 'PreToolUse') {
-      outcome = handlePreToolUse(
-        this.store,
-        this.cfg,
-        project,
-        sessionId,
-        params.tool_name as string | undefined,
-        params.tool_input,
-      );
-    } else if (event === 'PostToolUse') {
-      outcome = handlePostToolUse(
-        this.store,
-        this.cfg,
-        project,
-        sessionId,
-        params.tool_name as string | undefined,
-        params.tool_response,
-      );
-    } else if (event === 'Stop') {
+
+    if (event === 'Stop') {
       const transcriptPath = typeof params.transcript_path === 'string' ? params.transcript_path : undefined;
       const enqueued = this.store.enqueueJob('deposit', project.project_key, sessionId ?? null, {
         session_id: sessionId,
@@ -279,7 +243,7 @@ export class DaemonServer {
       this.kickWorker();
       outcome = { hit: false, note: enqueued ? 'enqueued' : 'deduped' };
     } else {
-      outcome = { hit: false, note: 'unknown_event' };
+      outcome = { hit: false, note: 'ignored' };
     }
 
     const serverMs = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -288,42 +252,30 @@ export class DaemonServer {
     this.store.addMetric('hook', {
       project_key: project.project_key,
       latency_ms: Math.round(serverMs * 1000) / 1000,
-      detail: {
-        event,
-        hit: outcome.hit,
-        items: outcome.items ?? [],
-        note: outcome.note ?? null,
-        session_id: sessionId ?? null,
-      },
+      detail: { event, hit: outcome.hit, note: outcome.note ?? null, session_id: sessionId ?? null },
     });
     return {
       event,
       project_key: project.project_key,
       hit: outcome.hit,
-      additionalContext: outcome.additionalContext,
-      items: outcome.items ?? [],
       note: outcome.note,
       server_ms: Math.round(serverMs * 1000) / 1000,
     };
   }
 
   // --------------------------------------------------------------- status
+  private projectView(p: ResolvedProject) {
+    const counts = this.store.pageCounts(p.project_key);
+    const active = Object.values(counts).reduce((a, c) => a + c.active, 0);
+    const invalidated = Object.values(counts).reduce((a, c) => a + c.invalidated, 0);
+    return { project_key: p.project_key, name: p.name, roots: p.roots, counts, active, invalidated };
+  }
+
   private handleStatus(): StatusResult {
-    const projects = this.store.listProjects().map((p) => {
-      try {
-        syncAllMarkdown(this.store, this.cfg, p.project_key);
-      } catch (e: any) {
-        this.log(`sync markdown failed for ${p.project_key}: ${e?.message ?? e}`);
-      }
-      const files = CATEGORIES.map((c) => markdownPath(this.cfg, p.project_key, c)).filter((f) => fs.existsSync(f));
-      return {
-        project_key: p.project_key,
-        name: p.name,
-        roots: p.roots,
-        counts: this.store.categoryCounts(p.project_key),
-        markdown_files: files,
-      };
-    });
+    const loaded = this.config();
+    const view = this.projectView(this.project);
+    const all = this.store.listProjects();
+    const projects = all.some((p) => p.project_key === view.project_key) ? all : [this.project, ...all];
     return {
       daemon: {
         pid: process.pid,
@@ -332,7 +284,10 @@ export class DaemonServer {
         queued_jobs: this.store.countQueuedJobs(),
         running: this.workerRunning,
       },
-      projects,
+      project: view,
+      projects: projects.map((p) => this.projectView(p)),
+      catalog: listPageCatalog(this.store, loaded.config, this.project.project_key),
+      config_source: loaded.source,
       totals: this.store.totals(),
       metrics: this.store.summaryMetrics(),
       llm: {
@@ -361,8 +316,8 @@ export class DaemonServer {
     };
     const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
     if (cwd) {
-      const project = resolveProject({ cwd }, this.cfg);
-      const counts = this.store.categoryCounts(project.project_key);
+      const project = resolveProject({ cwd });
+      const counts = this.store.pageCounts(project.project_key);
       const totalActive = Object.values(counts).reduce((a, c) => a + c.active, 0);
       const totalInvalidated = Object.values(counts).reduce((a, c) => a + c.invalidated, 0);
       status.current_project = {
@@ -381,7 +336,7 @@ export class DaemonServer {
     const kRaw = Number(params.k ?? this.cfg.defaultK);
     const k = Math.max(1, Math.min(50, Number.isFinite(kRaw) ? Math.floor(kRaw) : this.cfg.defaultK));
     const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
-    const project = resolveProject({ cwd }, this.cfg);
+    const project = this.resolveProjectFromParams({ cwd });
     const sessions = listRecentSessions(project, k, this.cfg).map((s) => ({
       session_id: s.session_id,
       cwd: s.cwd ?? null,
@@ -389,7 +344,7 @@ export class DaemonServer {
       recency: s.recency ?? null,
       already_deposited: Boolean(this.store.getSession(s.session_id)),
     }));
-    const counts = this.store.categoryCounts(project.project_key);
+    const counts = this.store.pageCounts(project.project_key);
     const existingActive = Object.values(counts).reduce((a, c) => a + c.active, 0);
     const existingInvalidated = Object.values(counts).reduce((a, c) => a + c.invalidated, 0);
     return {
@@ -408,7 +363,7 @@ export class DaemonServer {
     const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
     let projectKey: string | null = null;
     if (cwd) {
-      const project = resolveProject({ cwd }, this.cfg);
+      const project = resolveProject({ cwd });
       projectKey = project.project_key;
       this.store.setMeta('onboarding_project_key', projectKey);
     }
@@ -447,91 +402,75 @@ export class DaemonServer {
     return { ...summary, project: { project_key: project.project_key, name: project.name } };
   }
 
+  // ---------------------------------------------------------------- pages
+  private handlePages(): unknown {
+    const loaded = this.config();
+    return {
+      project_key: this.project.project_key,
+      config_source: loaded.source,
+      pages: listPageCatalog(this.store, loaded.config, this.project.project_key),
+    };
+  }
+
   // ---------------------------------------------------------------- search
-  private async handleSearch(params: Record<string, unknown>): Promise<SearchResult> {
+  private handleSearch(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
+    const page = typeof params.page === 'string' ? params.page.trim() : '';
+    if (!page) {
+      const loaded = this.config();
+      throw Object.assign(
+        new Error(`page is required，可用页面：${loaded.config.pages.map((p) => p.id).join(', ')}`),
+        { code: 'INVALID_ARGUMENT' },
+      );
+    }
     const query = typeof params.query === 'string' ? params.query : '';
     if (!query.trim()) throw Object.assign(new Error('query is required'), { code: 'INVALID_ARGUMENT' });
     const limit = params.limit !== undefined ? Number(params.limit) : undefined;
-    return searchMemory(this.store, this.runner, this.cfg, {
-      projectKey: project.project_key,
-      query,
-      limit: Number.isFinite(limit) ? limit : undefined,
-    });
+    const loaded = this.config();
+    return searchPage(this.store, loaded.config, project.project_key, page, query, Number.isFinite(limit) ? limit : undefined);
   }
 
-  // ---------------------------------------------------------------- mutate
-  private handleMutate(params: Record<string, unknown>): unknown {
-    const itemId = typeof params.item_id === 'string' ? params.item_id : '';
-    const action = String(params.action ?? '');
-    const reason = typeof params.reason === 'string' && params.reason.trim() ? params.reason.trim() : 'manual mutation';
-    if (!itemId) throw Object.assign(new Error('item_id is required'), { code: 'INVALID_ARGUMENT' });
-    if (action !== 'update' && action !== 'invalidate') {
-      throw Object.assign(new Error(`unsupported action: ${action}`), { code: 'INVALID_ARGUMENT' });
-    }
-    const item = this.store.getItem(itemId);
-    if (!item) throw Object.assign(new Error(`item not found: ${itemId}`), { code: 'NOT_FOUND' });
-
+  // ------------------------------------------------------------------ edit
+  private handleEdit(params: Record<string, unknown>): unknown {
+    const itemId = typeof params.id === 'string' ? params.id.trim() : '';
+    if (!itemId) throw Object.assign(new Error('id is required'), { code: 'INVALID_ARGUMENT' });
     const actor = params.actor === 'human' ? 'human' : 'agent';
-    const protection = actor === 'human' ? 2 : 1;
-    const source = actor === 'human' ? 'human_cli' : 'agent';
-    const sessionId = typeof params.session_id === 'string' ? params.session_id : null;
-
-    let updated;
-    if (action === 'update') {
-      const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
-      const content = typeof params.content === 'string' && params.content.trim() ? params.content.trim() : undefined;
-      const triggers = params.triggers && typeof params.triggers === 'object' ? (params.triggers as Triggers) : undefined;
-      if (!title && !content && !triggers) {
-        throw Object.assign(new Error('update requires at least one of title/content/triggers'), {
-          code: 'INVALID_ARGUMENT',
-        });
-      }
-      updated = this.store.updateItem(itemId, {
-        title,
-        content,
-        triggers,
-        protection,
-        source,
-        action: `${actor}_update`,
-        reason,
-        session_id: sessionId,
-      });
-    } else {
-      updated = this.store.updateItem(itemId, {
-        status: 'invalidated',
-        protection,
-        source,
-        action: `${actor}_invalidate`,
-        reason,
-        session_id: sessionId,
+    const loaded = this.config();
+    const item = this.store.getItem(itemId);
+    if (!item) throw Object.assign(new Error(`not found: ${itemId}`), { code: 'NOT_FOUND' });
+    if (!findPage(loaded.config, item.page)) {
+      throw Object.assign(new Error(`page "${item.page}" is not defined in current config`), {
+        code: 'UNKNOWN_PAGE',
       });
     }
-    if (!updated) throw Object.assign(new Error(`item not found: ${itemId}`), { code: 'NOT_FOUND' });
-
-    // Refresh Markdown views (pre-write human edit detection included).
-    syncAllMarkdown(this.store, this.cfg, item.project_key);
-    writeAllMarkdown(this.store, this.cfg, item.project_key);
-    this.store.addMetric('mutation', {
-      project_key: item.project_key,
-      detail: { item_id: itemId, action, actor, reason: clip(reason, 120) },
-    });
-    return {
-      item: updated,
-      protection: updated.protection,
-      markdown_dir: projectMarkdownDir(this.cfg, item.project_key),
-    };
+    const updated = editItem(
+      this.store,
+      loaded.config,
+      item.project_key,
+      itemId,
+      {
+        title: typeof params.title === 'string' ? params.title : undefined,
+        fields: params.fields && typeof params.fields === 'object' ? (params.fields as Record<string, string>) : undefined,
+        reason: typeof params.reason === 'string' ? params.reason : undefined,
+      },
+      actor,
+    );
+    return { item: updated, protection: updated.protection };
   }
 
   // ------------------------------------------------------------------ list
   private handleListItems(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
-    const category = typeof params.category === 'string' ? (params.category as Category) : undefined;
-    if (category && !CATEGORIES.includes(category)) {
-      throw Object.assign(new Error(`unknown category: ${category}`), { code: 'INVALID_ARGUMENT' });
+    const loaded = this.config();
+    const page = typeof params.page === 'string' && params.page ? params.page : undefined;
+    if (page && !findPage(loaded.config, page)) {
+      throw Object.assign(
+        new Error(`unknown page: ${page}，可用页面：${loaded.config.pages.map((p) => p.id).join(', ')}`),
+        { code: 'INVALID_ARGUMENT' },
+      );
     }
     const includeInvalidated = params.all === true || params.include_invalidated === true;
-    const items = this.store.listItems(project.project_key, { category, includeInvalidated });
+    const items = this.store.listItems(project.project_key, { page, includeInvalidated });
     return { project, count: items.length, items };
   }
 
@@ -539,35 +478,20 @@ export class DaemonServer {
     const itemId = typeof params.item_id === 'string' ? params.item_id : '';
     const item = this.store.getItem(itemId);
     if (!item) throw Object.assign(new Error(`item not found: ${itemId}`), { code: 'NOT_FOUND' });
-    return { item, revisions: this.store.listRevisions(itemId) };
+    const loaded = this.config();
+    return {
+      item,
+      page: findPage(loaded.config, item.page) ?? null,
+      latest_source: this.store.latestSource(itemId),
+      revisions: this.store.listRevisions(itemId),
+    };
   }
 
   private handleClearProject(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
     const counts = this.store.deleteProjectData(project.project_key);
-    let files = 0;
-    try {
-      const dir = projectMarkdownDir(this.cfg, project.project_key);
-      for (const f of fs.readdirSync(dir)) {
-        try {
-          fs.unlinkSync(`${dir}/${f}`);
-          files++;
-        } catch {
-          /* ignore */
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-    this.store.addMetric('clear_project', { project_key: project.project_key, detail: { ...counts, files } });
-    return { project_key: project.project_key, cleared_items: counts.items, cleared_files: files };
-  }
-
-  private handleSyncMarkdown(params: Record<string, unknown>): unknown {
-    const project = this.resolveProjectFromParams(params);
-    const sync = syncAllMarkdown(this.store, this.cfg, project.project_key);
-    const files = writeAllMarkdown(this.store, this.cfg, project.project_key);
-    return { project_key: project.project_key, sync, files };
+    this.store.addMetric('clear_project', { project_key: project.project_key, detail: { ...counts } });
+    return { project_key: project.project_key, cleared_items: counts.items };
   }
 
   // ---------------------------------------------------------------- worker
@@ -602,9 +526,7 @@ export class DaemonServer {
       const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
       const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : undefined;
       if (!sessionId || !transcriptPath) throw new Error('deposit job missing session_id or transcript_path');
-      const project = job.project_key
-        ? (this.store.getProject(job.project_key) ?? this.resolveProjectFromParams(payload))
-        : this.resolveProjectFromParams(payload);
+      const project = job.project_key ? this.resolveProjectFromParams({ cwd: this.cfg.projectRoot }) : this.project;
       const session: ResolvedSession = {
         session_id: sessionId,
         transcript_path: transcriptPath,
@@ -624,11 +546,11 @@ export class DaemonServer {
             sessions_processed: summary.sessions_processed,
             sessions_skipped: summary.sessions_skipped,
             totals: summary.totals,
-            categories: summary.categories.map((c) => ({
-              category: c.category,
-              signal: c.signal_active,
-              applied: c.applied,
-              guards: c.guards,
+            pages: summary.pages.map((p) => ({
+              page: p.page,
+              signal: p.signal_active,
+              applied: p.applied,
+              guards: p.guards,
             })),
           },
         }),
