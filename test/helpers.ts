@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -42,7 +41,8 @@ export function makeSandbox(name: string): Sandbox {
     SMARTER_MEMORY_IDLE_TIMEOUT_MS: '60000',
     SMARTER_MEMORY_START_WAIT_MS: '3000',
   };
-  const socketPath = path.join(os.tmpdir(), `sm-${sha1Hex(home).slice(0, 12)}.sock`);
+  // Socket is derived from <projectRoot>/.smarter-memory (one daemon per project directory).
+  const socketPath = path.join(os.tmpdir(), `sm-${sha1Hex(path.join(projectDir, '.smarter-memory')).slice(0, 12)}.sock`);
   return { root, home, codexHome, projectDir, env, socketPath };
 }
 
@@ -186,56 +186,6 @@ export function writeSession(sb: Sandbox, spec: SessionSpec, dir?: string): stri
   });
   writeJsonl(file, records);
   return file;
-}
-
-export function createFakeCodexState(
-  codexHome: string,
-  data: {
-    projects: Array<{ id: string; name: string; roots: string[] }>;
-    threads: Array<{
-      id: string;
-      project_id: string | null;
-      cwd: string;
-      rollout_path: string;
-      recency_at_ms: number;
-      archived?: number;
-    }>;
-  },
-  file = 'state_1.sqlite',
-): string {
-  const dbPath = path.join(codexHome, file);
-  try {
-    fs.unlinkSync(dbPath);
-  } catch {
-    /* ignore */
-  }
-  const db = new DatabaseSync(dbPath);
-  db.exec(`
-    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT);
-    CREATE TABLE project_roots (project_id TEXT, root_path TEXT);
-    CREATE TABLE threads (
-      id TEXT PRIMARY KEY,
-      project_id TEXT,
-      cwd TEXT,
-      rollout_path TEXT,
-      recency_at_ms INTEGER,
-      archived INTEGER DEFAULT 0
-    );
-  `);
-  const insP = db.prepare('INSERT INTO projects(id, name) VALUES (?, ?)');
-  const insR = db.prepare('INSERT INTO project_roots(project_id, root_path) VALUES (?, ?)');
-  for (const p of data.projects) {
-    insP.run(p.id, p.name);
-    for (const r of p.roots) insR.run(p.id, r);
-  }
-  const insT = db.prepare(
-    'INSERT INTO threads(id, project_id, cwd, rollout_path, recency_at_ms, archived) VALUES (?, ?, ?, ?, ?, ?)',
-  );
-  for (const t of data.threads) {
-    insT.run(t.id, t.project_id, t.cwd, t.rollout_path, t.recency_at_ms, t.archived ?? 0);
-  }
-  db.close();
-  return dbPath;
 }
 
 // ------------------------------------------------------------- daemon RPC
