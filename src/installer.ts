@@ -10,6 +10,39 @@ export const BLOCK_START = '# >>> smarter-memory (managed) >>>';
 export const BLOCK_END = '# <<< smarter-memory (managed) <<<';
 export const SKILL_MARKER = 'smarter-memory-managed-skill';
 
+/** Bundled Codex Agent Skills: `smarter-memory` (usage) + `smarter-memory-ops` (CLI / config / maintenance). */
+export const BUNDLED_SKILL_NAMES = ['smarter-memory', 'smarter-memory-ops'] as const;
+export const PRIMARY_SKILL_NAME = 'smarter-memory';
+
+export interface SkillManifestRecord {
+  name: string;
+  path: string;
+  existed: boolean;
+  beforeContent: string | null;
+  installedHash: string;
+}
+
+export interface InstallSkillResult {
+  name: string;
+  path: string;
+  installed: boolean;
+  existed: boolean;
+}
+
+export interface UninstallSkillResult {
+  name: string;
+  path: string;
+  removed: boolean;
+  restored: boolean;
+  preserved: boolean;
+}
+
+export interface SkillStatus {
+  name: string;
+  path: string;
+  installed: boolean;
+}
+
 export interface InstallManifest {
   version: string;
   codexHome: string;
@@ -22,6 +55,8 @@ export interface InstallManifest {
   configExisted: boolean;
   configBeforeHash: string | null;
   installedAt: number;
+  /** Per-skill records (v0.2.1+). Legacy single-skill fields below mirror the primary skill. */
+  skills?: SkillManifestRecord[];
   skillPath?: string | null;
   skillExisted?: boolean;
   skillBeforeContent?: string | null;
@@ -46,7 +81,14 @@ export interface InstallResult {
   skillPath: string | null;
   skillInstalled: boolean;
   skillExisted: boolean;
-  preview?: { hooksJson: unknown; configToml: string; skillPath?: string | null; skillContent?: string | null };
+  skills: InstallSkillResult[];
+  preview?: {
+    hooksJson: unknown;
+    configToml: string;
+    skillPath?: string | null;
+    skillContent?: string | null;
+    skills?: Array<{ name: string; path: string; content: string }>;
+  };
 }
 
 export interface UninstallResult {
@@ -58,6 +100,7 @@ export interface UninstallResult {
   skillPath: string | null;
   skillRemoved: boolean;
   skillRestored: boolean;
+  skills: UninstallSkillResult[];
   manifestRemoved: boolean;
 }
 
@@ -69,18 +112,18 @@ export function mcpBridgePath(): string {
   return path.join(__dirname, 'shell', 'mcp.js');
 }
 
-/** Bundled Codex Agent Skill (source file shipped in the npm package under skills/). */
-export function skillSourcePath(): string {
+/** Bundled Codex Agent Skill source file shipped in the npm package under skills/<name>/SKILL.md. */
+export function skillSourcePath(name: string = PRIMARY_SKILL_NAME): string {
   const candidates = [
-    path.resolve(__dirname, '..', 'skills', 'smarter-memory', 'SKILL.md'), // dist/installer.js
-    path.resolve(__dirname, '..', '..', 'skills', 'smarter-memory', 'SKILL.md'), // dist-test/src/installer.js
-    path.resolve(process.cwd(), 'skills', 'smarter-memory', 'SKILL.md'),
+    path.resolve(__dirname, '..', 'skills', name, 'SKILL.md'), // dist/installer.js
+    path.resolve(__dirname, '..', '..', 'skills', name, 'SKILL.md'), // dist-test/src/installer.js
+    path.resolve(process.cwd(), 'skills', name, 'SKILL.md'),
   ];
   return candidates.find((p) => fs.existsSync(p)) || candidates[0];
 }
 
-export function readSkillSource(): string | null {
-  const p = skillSourcePath();
+export function readSkillSource(name: string = PRIMARY_SKILL_NAME): string | null {
+  const p = skillSourcePath(name);
   try {
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
   } catch {
@@ -88,10 +131,39 @@ export function readSkillSource(): string | null {
   }
 }
 
-/** User-level Codex skill location: $HOME/.agents/skills/smarter-memory/SKILL.md (override with SMARTER_MEMORY_AGENTS_HOME). */
-export function skillTargetPath(cfg: AppConfig, opts: InstallOptions = {}): string {
+/** User-level Codex skill location: $HOME/.agents/skills/<name>/SKILL.md (override with SMARTER_MEMORY_AGENTS_HOME). */
+export function skillTargetPath(cfg: AppConfig, opts: InstallOptions = {}, name: string = PRIMARY_SKILL_NAME): string {
   void opts;
-  return path.join(cfg.skillsDir, 'smarter-memory', 'SKILL.md');
+  return path.join(cfg.skillsDir, name, 'SKILL.md');
+}
+
+/** Manifest skill records, falling back to the legacy single-skill fields written by v0.2.0. */
+function manifestSkillRecords(manifest: InstallManifest | null): SkillManifestRecord[] {
+  if (!manifest) return [];
+  if (Array.isArray(manifest.skills) && manifest.skills.length) return manifest.skills;
+  if (manifest.skillPath) {
+    return [
+      {
+        name: PRIMARY_SKILL_NAME,
+        path: manifest.skillPath,
+        existed: !!manifest.skillExisted,
+        beforeContent: manifest.skillBeforeContent ?? null,
+        installedHash: manifest.skillInstalledHash ?? '',
+      },
+    ];
+  }
+  return [];
+}
+
+function removeSkillDirIfEmpty(skillPath: string): void {
+  try {
+    const dir = path.dirname(skillPath);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+    const parent = path.dirname(dir);
+    if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+  } catch {
+    /* ignore non-empty / permission errors */
+  }
 }
 
 function buildHookEntry(nodeBin: string, hookJs: string, event: string): Record<string, unknown> {
@@ -221,18 +293,23 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
   const block = buildConfigBlock(nodeBin, mcpJs);
   const nextConfig = stripped.length > 0 ? `${stripped}\n\n${block}\n` : `${block}\n`;
 
-  const skillContent = readSkillSource();
-  const skillPath = skillContent ? skillTargetPath(cfg, opts) : null;
-  let skillExisted = false;
-  let skillBeforeContent: string | null = null;
-  if (skillPath) {
+  const prevSkillRecords = sameHome ? manifestSkillRecords(prevManifest) : [];
+  const skillRecords: SkillManifestRecord[] = [];
+  const skillResults: InstallSkillResult[] = [];
+  const skillWrites: Array<{ name: string; path: string; content: string }> = [];
+  for (const name of BUNDLED_SKILL_NAMES) {
+    const skillContent = readSkillSource(name);
+    if (!skillContent) continue;
+    const skillPath = skillTargetPath(cfg, opts, name);
     const existing = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
-    const prevSameSkill = sameHome && prevManifest?.skillPath === skillPath;
-    if (prevSameSkill && prevManifest) {
-      skillExisted = !!prevManifest.skillExisted;
-      skillBeforeContent = prevManifest.skillBeforeContent ?? null;
-      if (existing !== null && !existing.includes(SKILL_MARKER) && !prevManifest.skillExisted) {
-        // Old manifest had no skill record: treat a pre-existing non-managed file as the user's.
+    const prev = prevSkillRecords.find((r) => r.name === name && r.path === skillPath);
+    let skillExisted = false;
+    let skillBeforeContent: string | null = null;
+    if (prev) {
+      skillExisted = !!prev.existed;
+      skillBeforeContent = prev.beforeContent ?? null;
+      if (existing !== null && !existing.includes(SKILL_MARKER) && !prev.existed) {
+        // Old manifest had no record for this skill: treat a pre-existing non-managed file as the user's.
         skillExisted = true;
         skillBeforeContent = existing;
       }
@@ -246,7 +323,17 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
         skillBeforeContent = existing;
       }
     }
+    skillRecords.push({
+      name,
+      path: skillPath,
+      existed: skillExisted,
+      beforeContent: skillBeforeContent,
+      installedHash: sha256(skillContent),
+    });
+    skillResults.push({ name, path: skillPath, installed: true, existed: skillExisted });
+    skillWrites.push({ name, path: skillPath, content: skillContent });
   }
+  const primarySkill = skillRecords.find((r) => r.name === PRIMARY_SKILL_NAME) ?? skillRecords[0] ?? null;
 
   const result: InstallResult = {
     codexHome,
@@ -258,12 +345,19 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
     configBlockAdded: true,
     configExisted,
     dryRun: !!opts.dryRun,
-    skillPath,
-    skillInstalled: Boolean(skillPath),
-    skillExisted,
+    skillPath: primarySkill?.path ?? null,
+    skillInstalled: skillResults.length > 0,
+    skillExisted: primarySkill?.existed ?? false,
+    skills: skillResults,
   };
   if (opts.dryRun) {
-    result.preview = { hooksJson: hooksData, configToml: nextConfig, skillPath, skillContent };
+    result.preview = {
+      hooksJson: hooksData,
+      configToml: nextConfig,
+      skillPath: primarySkill?.path ?? null,
+      skillContent: skillWrites.find((s) => s.name === PRIMARY_SKILL_NAME)?.content ?? skillWrites[0]?.content ?? null,
+      skills: skillWrites,
+    };
     return result;
   }
 
@@ -271,9 +365,9 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
   ensureDir(cfg.home);
   atomicWriteFileSync(hooksPath, JSON.stringify(hooksData, null, 2) + '\n');
   atomicWriteFileSync(configPath, nextConfig);
-  if (skillContent && skillPath) {
-    ensureDir(path.dirname(skillPath));
-    atomicWriteFileSync(skillPath, skillContent);
+  for (const s of skillWrites) {
+    ensureDir(path.dirname(s.path));
+    atomicWriteFileSync(s.path, s.content);
   }
 
   const manifest: InstallManifest = {
@@ -288,10 +382,11 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
     configExisted: provConfigExisted,
     configBeforeHash: provConfigBeforeHash,
     installedAt: nowMs(),
-    skillPath,
-    skillExisted,
-    skillBeforeContent,
-    skillInstalledHash: skillContent && skillPath ? sha256(skillContent) : null,
+    skills: skillRecords,
+    skillPath: primarySkill?.path ?? null,
+    skillExisted: primarySkill?.existed ?? false,
+    skillBeforeContent: primarySkill?.beforeContent ?? null,
+    skillInstalledHash: primarySkill?.installedHash ?? null,
   };
   atomicWriteFileSync(cfg.manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   void hadBlock;
@@ -305,6 +400,16 @@ export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallR
   const hooksPath = path.join(codexHome, 'hooks.json');
   const configPath = path.join(codexHome, 'config.toml');
   const hookJs = manifest?.hookJs || hookBridgePath();
+  const skillRecords: Array<Pick<SkillManifestRecord, 'name' | 'path' | 'existed' | 'beforeContent' | 'installedHash'>> =
+    manifestSkillRecords(manifest).length
+      ? manifestSkillRecords(manifest)
+      : BUNDLED_SKILL_NAMES.map((name) => ({
+          name,
+          path: skillTargetPath(cfg, opts, name),
+          existed: false,
+          beforeContent: null,
+          installedHash: '',
+        }));
 
   const result: UninstallResult = {
     codexHome,
@@ -312,9 +417,10 @@ export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallR
     hooksFileDeleted: false,
     configBlockRemoved: false,
     configFileDeleted: false,
-    skillPath: manifest?.skillPath ?? skillTargetPath(cfg, opts),
+    skillPath: skillRecords[0]?.path ?? null,
     skillRemoved: false,
     skillRestored: false,
+    skills: [],
     manifestRemoved: false,
   };
 
@@ -368,31 +474,40 @@ export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallR
     }
   }
 
-  // Reversible skill rollback: remove our unmodified managed skill (or restore a pre-existing user file).
-  // If the user edited the installed skill, leave it untouched.
-  if (result.skillPath && fs.existsSync(result.skillPath)) {
-    const current = fs.readFileSync(result.skillPath, 'utf8');
-    const managed = current.includes(SKILL_MARKER);
-    const installedHash = manifest?.skillInstalledHash ?? null;
-    const unmodified = installedHash ? sha256(current) === installedHash : !installedHash;
-    if (managed && unmodified) {
-      if (manifest?.skillExisted && typeof manifest.skillBeforeContent === 'string') {
-        atomicWriteFileSync(result.skillPath, manifest.skillBeforeContent);
-        result.skillRestored = true;
-      } else {
-        fs.unlinkSync(result.skillPath);
-        result.skillRemoved = true;
-        try {
-          const dir = path.dirname(result.skillPath);
-          if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-          const parent = path.dirname(dir);
-          if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
-        } catch {
-          /* ignore non-empty / permission errors */
+  // Reversible skill rollback (per bundled skill): remove our unmodified managed skill or restore a
+  // pre-existing user file. If the user edited an installed skill, leave that file untouched.
+  for (const rec of skillRecords) {
+    const entry: UninstallSkillResult = {
+      name: rec.name,
+      path: rec.path,
+      removed: false,
+      restored: false,
+      preserved: false,
+    };
+    if (rec.path && fs.existsSync(rec.path)) {
+      const current = fs.readFileSync(rec.path, 'utf8');
+      const managed = current.includes(SKILL_MARKER);
+      const installedHash = rec.installedHash || null;
+      const unmodified = installedHash ? sha256(current) === installedHash : !installedHash;
+      if (managed && unmodified) {
+        if (rec.existed && typeof rec.beforeContent === 'string') {
+          atomicWriteFileSync(rec.path, rec.beforeContent);
+          entry.restored = true;
+        } else {
+          fs.unlinkSync(rec.path);
+          entry.removed = true;
+          removeSkillDirIfEmpty(rec.path);
         }
+      } else {
+        entry.preserved = true;
       }
     }
+    result.skills.push(entry);
   }
+  const primarySkill = result.skills.find((s) => s.name === PRIMARY_SKILL_NAME) ?? result.skills[0] ?? null;
+  result.skillPath = primarySkill?.path ?? null;
+  result.skillRemoved = primarySkill?.removed ?? false;
+  result.skillRestored = primarySkill?.restored ?? false;
 
   if (fs.existsSync(cfg.manifestPath)) {
     fs.unlinkSync(cfg.manifestPath);
@@ -409,6 +524,7 @@ export function installStatus(cfg: AppConfig, codexHome?: string): {
   manifestPresent: boolean;
   skillInstalled: boolean;
   skillPath: string;
+  skills: SkillStatus[];
 } {
   const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
   const home = path.resolve(codexHome || manifest?.codexHome || cfg.codexHome);
@@ -434,12 +550,21 @@ export function installStatus(cfg: AppConfig, codexHome?: string): {
     const text = fs.readFileSync(configPath, 'utf8');
     mcpConfigured = text.includes('mcp_servers.smarter-memory');
   }
-  const skillPath = path.resolve(manifest?.skillPath || skillTargetPath(cfg, { codexHome: home }));
-  let skillInstalled = false;
-  try {
-    skillInstalled = fs.existsSync(skillPath) && fs.readFileSync(skillPath, 'utf8').includes(SKILL_MARKER);
-  } catch {
-    /* ignore */
-  }
-  return { codexHome: home, hooksInstalled, mcpConfigured, hookEvents: events, manifestPresent: !!manifest, skillInstalled, skillPath };
+  const records = manifestSkillRecords(manifest);
+  const skillPaths: Array<{ name: string; path: string }> = BUNDLED_SKILL_NAMES.map((name) => ({
+    name,
+    path: path.resolve(records.find((r) => r.name === name)?.path || skillTargetPath(cfg, { codexHome: home }, name)),
+  }));
+  const skills: SkillStatus[] = skillPaths.map(({ name, path: skillPath }) => {
+    let installed = false;
+    try {
+      installed = fs.existsSync(skillPath) && fs.readFileSync(skillPath, 'utf8').includes(SKILL_MARKER);
+    } catch {
+      /* ignore */
+    }
+    return { name, path: skillPath, installed };
+  });
+  const skillInstalled = skills.every((s) => s.installed);
+  const skillPath = (skills.find((s) => s.name === PRIMARY_SKILL_NAME) ?? skills[0]).path;
+  return { codexHome: home, hooksInstalled, mcpConfigured, hookEvents: events, manifestPresent: !!manifest, skillInstalled, skillPath, skills };
 }
