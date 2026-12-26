@@ -22,7 +22,7 @@ bash scripts/demo.sh
 
 8 步与预期：
 
-1. **install**：`hooks.json` 只多 1 个 `Stop`（无其它事件）；`config.toml` 多一个 MCP 托管块；skill 写入临时 agents 目录。
+1. **install**：`hooks.json` 只多 1 个 `Stop`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
 2. **init + doctor**：`<project>/.smarter-memory/config.json` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
 3. **bootstrap --k 1**：按页生成 L1 条目（MockRunner），输出 9 页 trace（有信号的页 `signal_active=true`）。
 4. **pages + list**：先看到 9 页目录（用途、字段、条数），再看到条目与业务字段。
@@ -42,7 +42,7 @@ npm link                                  # 或 alias sm="node $(pwd)/dist/cli.j
 
 # 2. 安装到 Codex（幂等，可反复执行）
 smarter-memory install --dry-run          # 看会写什么
-smarter-memory install                    # ~/.codex/hooks.json（Stop）+ config.toml MCP 块 + ~/.agents/skills/smarter-memory/SKILL.md
+smarter-memory install                    # ~/.codex/hooks.json（Stop）+ config.toml MCP 块 + ~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md
 smarter-memory doctor                     # 体检（codex 登录、hooks、mcp、skill、项目配置等）
 
 # 3. 到你的项目目录
@@ -78,7 +78,7 @@ smarter-memory edit <item_id> --fields '{"rule":"新规则"}'    # 人工编辑 
 smarter-memory edit <item_id> --title "新标题" --reason "复核"
 smarter-memory status | disable | enable
 smarter-memory clear --yes                                 # 清当前项目数据
-smarter-memory uninstall                                   # 还原 Codex 配置与 skill，保留项目记忆
+smarter-memory uninstall                                   # 还原 Codex 配置与 2 个 skill，保留项目记忆
 ```
 
 **改结构**：直接编辑 `<project>/.smarter-memory/config.json`（加页、删页、改字段/说明/prompt/信号/limits）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置非法时回退内置 9 页预设，`doctor` 的 `memory_config` 报 FAIL。
@@ -98,10 +98,10 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 | `memory_edit` 报 `unknown_field` | 字段名不在该页 fields 里 | 看 `show <id>` 的 `Page fields` |
 | `memory_edit` 报 `invalidated` | 条目已作废 | 不可编辑/复活；重新生成新条目（或等生成侧） |
 | 生成一直用到 mock | `SMARTER_MEMORY_LLM=mock` 还在环境里 | `unset SMARTER_MEMORY_LLM` |
-| Codex 不调用记忆工具 | skill 未被发现或 MCP 未加载 | `doctor` 查 `mcp`/`skill`；显式 `$smarter-memory`；看 `/mcp` |
+| Codex 不调用记忆工具 | skill 未被发现或 MCP 未加载 | `doctor` 查 `mcp`/`skill`；显式 `$smarter-memory`（或问运维类问题触发 `$smarter-memory-ops`）；看 `/mcp` |
 
 ## 卸载清单
 
-1. `smarter-memory uninstall`：移除受管 Stop hook、MCP 块、skill，按 manifest 还原 `hooks.json` / `config.toml`。
+1. `smarter-memory uninstall`：移除受管 Stop hook、MCP 块与 2 个 skill，按 manifest 还原 `hooks.json` / `config.toml`。
 2. 删除各项目里的 `<project>/.smarter-memory/`（记忆 + 配置 + 运行时）。
 3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；`npm unlink -g smarter-memory`。

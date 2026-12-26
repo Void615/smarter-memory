@@ -29,7 +29,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），暴露 3 个工具；进程 cwd 即项目目录，`getConfig({cwd})` 解析项目根。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 安装器/doctor/init/tui。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
-- **installer**（`src/installer.ts`）：向 `~/.codex/hooks.json` 幂等追加/移除 1 个 Stop 条目；`config.toml` 托管块；`~/.agents/skills/smarter-memory/SKILL.md`；manifest 记录首次快照以精确还原。
+- **installer**（`src/installer.ts`）：向 `~/.codex/hooks.json` 幂等追加/移除 1 个 Stop 条目；`config.toml` 托管块；`~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（使用 + 运维两个 skill，逐 skill 快照）；manifest 记录首次快照以精确还原。
 
 ## 3. 进程与文件模型
 
