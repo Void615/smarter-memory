@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and run tests
+        run: npm test
+
+  smoke-and-pack:
+    name: Smoke & Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run offline demo script
+        run: bash scripts/demo.sh
+
+      - name: Run eval smoke checks
+        run: npm run eval:smoke
+
+      - name: Run eval tests
+        run: npm run eval:test
+
+      - name: Verify npm pack contents
+        run: npm pack --dry-run
+
+  version-guard:
+    name: Version Guard
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Enforce versioning policy
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HAS_RELEASE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'release') }}
+        run: |
+          node - <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          function readJsonAt(ref, filePath) {
+            const raw = ref
+              ? execFileSync('git', ['show', `${ref}:${filePath}`], { encoding: 'utf8' })
+              : fs.readFileSync(filePath, 'utf8');
+            return JSON.parse(raw);
+          }
+
+          const baseSha = process.env.BASE_SHA;
+          const hasReleaseLabel = process.env.HAS_RELEASE_LABEL === 'true';
+
+          const headPkg = readJsonAt(null, 'package.json');
+          const headLock = readJsonAt(null, 'package-lock.json');
+          const headPkgVer = headPkg.version;
+          const headLockVer = headLock.version;
+          const headLockRootVer = headLock.packages?.['']?.version;
+
+          if (headPkgVer !== headLockVer || headPkgVer !== headLockRootVer) {
+            console.error(
+              `Version mismatch between package.json (${headPkgVer}) and package-lock.json (version=${headLockVer}, packages[""].version=${headLockRootVer}).`
+            );
+            process.exit(1);
+          }
+
+          const basePkgVer = readJsonAt(baseSha, 'package.json').version;
+          const baseLock = readJsonAt(baseSha, 'package-lock.json');
+          const baseLockVer = baseLock.version;
+          const baseLockRootVer = baseLock.packages?.['']?.version;
+
+          const versionChanged =
+            headPkgVer !== basePkgVer ||
+            headLockVer !== baseLockVer ||
+            headLockRootVer !== baseLockRootVer;
+
+          if (!versionChanged) {
+            console.log(`OK: package version unchanged (${headPkgVer}).`);
+            process.exit(0);
+          }
+
+          if (hasReleaseLabel) {
+            console.log(`OK: version change allowed by 'release' label (${basePkgVer} -> ${headPkgVer}).`);
+            process.exit(0);
+          }
+
+          console.error(
+            `Blocked: version changed (${basePkgVer} -> ${headPkgVer}) without the 'release' PR label.\n` +
+            `Per AGENTS.md and docs/maintenance.md §5, normal PRs must not bump package.json/package-lock.json version.\n` +
+            `Revert the version change, or add the 'release' label if this PR is an intentional npm release.`
+          );
+          process.exit(1);
+          NODE
