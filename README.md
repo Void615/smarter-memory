@@ -6,7 +6,7 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · 单 npm 包 · 全本地
 
-> **状态**：v0.2.1（口径重构版 + 双 skill）：SQLite 结构化条目 + 项目级 `.smarter-memory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
+> **状态**：v0.2.2（口径重构版 + 双 skill + 新 TUI）：SQLite 结构化条目 + 项目级 `.smarter-memory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具；TUI 为左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维）。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
 > **npm 尚未发布**（发布暂缓）：请从源码构建，或 `npm pack` 本地安装。
 
 ---
@@ -32,7 +32,7 @@
 | **项目内稳定目录** | `<project>/.smarter-memory/` 存 `config.json`、`memory.db`、`runtime/`、`spool/`；不管项目是不是 git 仓库，不修改 `.gitignore` |
 | **复用本地 Codex provider** | 生成不带独立 API key：通过 `codex exec` 复用 `~/.codex/config.toml`（含自定义网关）与 `auth.json`；`SMARTER_MEMORY_LLM=mock` 可离线跑通 |
 | **配套 2 个 Codex Agent Skill** | `skills/smarter-memory/SKILL.md`（使用：`memory_pages → memory_search → memory_edit`）与 `skills/smarter-memory-ops/SKILL.md`（运维：CLI、调整 `.smarter-memory/config.json`、排障），随 `install` 写到 `~/.agents/skills/<name>/SKILL.md`，卸载按 manifest 精确还原或清理 |
-| **TUI + 一次性引导冷启** | `smarter-memory tui`：产品概述、四步首次引导、页目录 / 条目浏览、多字段编辑、选页检索、状态与维护 |
+| **TUI + 一次性引导冷启** | `smarter-memory tui`：四步首次引导；主界面为左导航树 + 右内容（记忆浏览与行内编辑、`/` 页内或跨页检索、生成记录 trace、状态自检、运维） |
 
 ## 它不是什么
 
@@ -78,7 +78,7 @@ smarter-memory list               # 看看它记住了什么
 
 ### 3）TUI 首次引导（冷启是一次的）
 
-在项目目录运行 `smarter-memory tui`：首次启动进入四步引导（欢迎与产品概述 → 环境检查，可按 `i` 修复 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开 `tui` 直接进主界面（`1` 概览 · `2` 记忆 · `3` 检索 · `4` 状态 · `5` 维护 · `?` 帮助）。详见 [docs/tui.md](docs/tui.md)。
+在项目目录运行 `smarter-memory tui`：首次启动进入四步引导（欢迎与产品概述 → 环境检查，可按 `i` 修复 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开 `tui` 直接进主界面：左侧导航树有四个入口（记忆 + 9 页目录、生成记录、状态、运维），右侧随选择切换；键位只有一套——`↑↓` 选择 · `Enter` 进入 · `Esc` 返回 · `Tab` 切焦点 · `/` 检索 · `e` 行内编辑 · `?` 帮助 · `q` 退出。详见 [docs/tui.md](docs/tui.md)。
 
 完成首次引导/冷启后，运行一次 `codex`，在 `/hooks` 里**信任一次** smarter-memory 的 Stop 钩子（Codex 的硬性要求）。
 
@@ -154,12 +154,12 @@ CLI / TUI ───────────────────────�
 | **M1 底座** | ✅ v0.1 | 数据模型、SQLite、daemon、Hook/MCP/CLI 外壳、安装器 |
 | **M2 冷启与沉淀 DAG** | ✅ v0.1 | `bootstrap`、Stage1 压缩、逐页 DAG、防回滚守卫、Codex/Mock 双 Runner |
 | **M4 评测基础设施** | ✅ | `eval/`：SWE-Bench-CL + 本地 Codex config / openai / anthropic / mock + 三条件 + grader + 指标 + 离线 smoke |
-| **M5 TUI 与一次性引导** | ✅ | 产品概述、四步首次引导、页目录/条目浏览、多字段编辑、选页检索、维护 |
+| **M5 TUI 与一次性引导** | ✅ v0.2.2 | 四步首次引导；左树 + 右内容四入口（记忆 / 生成记录 / 状态 / 运维）、行内编辑、页内与跨页检索 |
 | **v0.2 口径重构** | ✅ | 配置驱动 9 页预设；控制字段/业务字段；项目内 `.smarter-memory/`；仅 Stop 生成；页目录→页内检索；只编辑反馈；下线 Markdown 投影与注入 hook（详见 CHANGELOG） |
 | **L1 → 整合文档形态 memory（dreaming）** | 🔜 后续 | 形态未定；一期不预设、不产出 Markdown 文档记忆 |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 就绪，等待发布凭证 |
 
-**已验证**：`npm test` 42/42 通过（27 单测 + 15 步 E2E）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35（34 pass + 1 skip 数据集未缓存）。
+**已验证**：`npm test` 44/44 通过（29 单测 + 15 步 E2E）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35（34 pass + 1 skip 数据集未缓存）。
 
 ## FAQ
 
@@ -182,14 +182,14 @@ CLI / TUI ───────────────────────�
 一期先让「生成后的第一形态（结构化条目）」稳定：不固化通用字段（不要置信度 / 生效条件之类功能预设），不预设文档整合形态；等上下文结构稳定后再考虑强制注入与整合文档。
 
 **支持 Windows 吗？**
-v0.2.1 不支持（依赖 Unix Socket），面向 macOS / Linux。
+v0.2.2 不支持（依赖 Unix Socket），面向 macOS / Linux。
 
 ## 开发与测试
 
 ```bash
 npm install
 npm run build
-npm test            # 42 项：9 个单测文件（27 项）+ e2e.test.ts（15 步），约 30s
+npm test            # 44 项：9 个单测文件（29 项）+ e2e.test.ts（15 步），约 30s
 bash scripts/demo.sh
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

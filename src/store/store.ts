@@ -479,6 +479,14 @@ export class Store {
     return Number(info.changes ?? 0);
   }
 
+  /** Most recent jobs for a project (any status), newest first — used by the TUI 生成记录 view. */
+  listRecentJobs(projectKey: string, limit = 20): JobRecord[] {
+    const n = Math.max(1, Math.min(100, Math.floor(Number(limit) || 20)));
+    return this.db
+      .prepare('SELECT * FROM jobs WHERE project_key = ? ORDER BY id DESC LIMIT ?')
+      .all(projectKey, n) as unknown as JobRecord[];
+  }
+
   // ------------------------------------------------------------- metrics
   addMetric(
     kind: string,

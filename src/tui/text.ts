@@ -113,12 +113,21 @@ export function wrapText(text: string, width: number): string[] {
     }
     let cur = '';
     let curW = 0;
+    const isWord = (c: string | undefined) => !!c && /[A-Za-z0-9_\-.:/=@]/.test(c);
     for (const ch of rawLine) {
       const w = charWidth(ch);
       if (curW + w > max && cur.length > 0) {
-        lines.push(cur);
-        cur = '';
-        curW = 0;
+        // Prefer breaking ASCII runs at a space instead of mid-word (paths, provider ids, URLs).
+        let keep = cur.length;
+        if (isWord(ch) && isWord(cur[cur.length - 1])) {
+          const sp = cur.lastIndexOf(' ');
+          if (sp > 0 && sp >= cur.length * 0.4) keep = sp;
+        }
+        const head = cur.slice(0, keep).replace(/ +$/, '');
+        const tail = cur.slice(keep).replace(/^ +/, '');
+        lines.push(head);
+        cur = tail;
+        curW = displayWidth(tail);
       }
       cur += ch;
       curW += w;

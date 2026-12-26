@@ -32,12 +32,12 @@ smarter-memory doctor [--json]                          # 体检；有 FAIL 时�
 ## 2. 首次引导与冷启
 
 ```
-smarter-memory tui [--cwd DIR] [--reset-onboarding]     # 四步引导：欢迎 → 环境检查（i 修复）→ 选项目与最近 k 个会话 → 一次性冷启
+smarter-memory tui [--cwd DIR] [--reset-onboarding]     # 四步引导（欢迎 → 环境检查 i 修复 → 选项目与 k → 一次性冷启）；主界面左树四入口：记忆 / 生成记录 / 状态 / 运维
 smarter-memory bootstrap [--k N] [--cwd DIR]            # 非 TTY 的幂等冷启入口（默认 k=5，已沉淀会话跳过）
 ```
 
 - 冷启只属于首次引导：把最近 k 个历史会话批量沉淀一次；之后每次 Codex 会话结束由 Stop hook 入队增量沉淀。
-- `tui --reset-onboarding` 只重置引导标记，不清记忆；要在维护页/CLI 真正重跑冷启时用 `bootstrap` 或重新走引导。
+- `tui --reset-onboarding` 只重置引导标记，不清记忆；要在 TUI 运维页或 CLI 真正重跑冷启时用 `bootstrap` 或重新走引导。
 - 离线演练或无私网模型时可用 `SMARTER_MEMORY_LLM=mock`（确定性 mock runner，不调 Codex）。
 
 ## 3. 查询、人工编辑与清理 CLI

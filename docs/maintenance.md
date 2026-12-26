@@ -12,7 +12,7 @@
 | [docs/architecture.md](./architecture.md) | 技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、配置派生、成本杠杆、TUI、可观测 | 维护者、二次开发者 |
 | [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Stop Hook、MCP、Daemon RPC、config.json、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
 | [docs/quickstart.md](./quickstart.md) | 上手与排障 | 3 条路径、可复制命令、预期输出、排障表、卸载清单 | 首次使用者、遇到问题的人 |
-| [docs/tui.md](./tui.md) | TUI 与首次引导 | 四步首次引导、5 页面、键位、编辑向导、数据边界 | 使用者、维护者 |
+| [docs/tui.md](./tui.md) | TUI 与首次引导 | 四步首次引导、左树右内容四入口、统一键位、行内编辑、数据边界 | 使用者、维护者 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
 | [eval/README.md](../eval/README.md) | 评测运行手册（权威） | `eval/` CLI、配置字段、SWE-Bench-CL pin、三种条件、判分、指标、已验证/未验证 | 跑评测、接 provider、验收 M4 的人 |
 | [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D21，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
@@ -32,7 +32,7 @@
 | 改 Hook 事件 / 预算 / payload / 行为 | `contracts.md §5`、`architecture.md §2` | `product.md`（F2/边界）、`decisions.md`（若口径变化新增 ADR） |
 | 改 MCP 工具 / schema / 错误文本 | `contracts.md §6` | `product.md §5/§7`、`skills/smarter-memory/SKILL.md`（使用） |
 | 新增/改 Daemon RPC 或 `StatusResult` | `contracts.md §7` | `architecture.md §2/§6/§7`、`eval/lib/memory.mjs` |
-| 改 TUI 页面 / 键位 / 引导流程 | `docs/tui.md` | `test/unit-tui.test.ts`、`unit-onboarding.test.ts` |
+| 改 TUI 视图 / 键位 / 引导流程 | `docs/tui.md`、`docs/decisions.md`（D22） | `test/unit-tui.test.ts`、`unit-onboarding.test.ts` |
 | 改召回打分 / tokenize / limit | `architecture.md §6`、`contracts.md §6/§7` | `test/unit-recall.test.ts`、`product.md`（F3） |
 | 改编辑校验 / protection / revision action | `architecture.md §7`、`product.md §5/§6` | `test/unit-recall.test.ts`、e2e 06/10 |
 | 改守卫规则 / 状态机 | `product.md §5`、`architecture.md §5` | `decisions.md`（若改决策新增 ADR）、e2e 07/08 |
@@ -65,7 +65,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smarter-memory/` 的目录（向上查找），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.2.1 原型（配置驱动 9 页结构、Stop-only 生成、页目录→页内检索、只编辑反馈、双 skill）」。测试数字统一写「`npm test` 42 项、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.2.2 原型（配置驱动 9 页结构、Stop-only 生成、页目录→页内检索、只编辑反馈、双 skill、左树右内容 TUI）」。测试数字统一写「`npm test` 44 项（9 单测 29 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 
@@ -79,7 +79,7 @@
 
 ## 5. 发版检查单
 
-- [ ] `npm test` 全绿（42 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
+- [ ] `npm test` 全绿（44 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
 - [ ] `package.json` 版本号、`src/version.ts`、`CHANGELOG.md` 一致
 - [ ] `npm pack --dry-run` 包含 `dist/`、`docs/`、`scripts/`、`skills/`、`README.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] README 状态行、quickstart 的安装方式与事实一致
@@ -101,4 +101,5 @@
 | --- | --- |
 | 2026-12-26 | **v0.2 口径重构体检**：全量重写 README / product / architecture / contracts / quickstart / tui / decisions（新增 D16–D20 并标注 Supersedes D1/D3/D4/D6/D11）/ maintenance / demo.sh；CHANGELOG 记 0.2.0；eval hooks 断言与 README 同步。测试：`npm test` 41 项（9 单测 26 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2.1 双 skill**：拆出 `smarter-memory`（使用）与 `smarter-memory-ops`（运维）；安装器多 skill 清单（`skills[]`，兼容旧 manifest）；doctor `skill` 要求两个都在；README/docs/decisions 追加 D21、CHANGELOG 记 0.2.1、版本号 0.2.1。测试：`npm test` 42 项（9 单测 27 项 + E2E 15 步）。 |
+| 2026-12-26 | **v0.2.2 TUI 重做**：左导航树 + 右内容四入口（记忆 / 生成记录 / 状态 / 运维），统一键位、行内编辑、`/` 页内与跨页检索，`recent_jobs` RPC；`docs/tui.md` 重写，README / architecture / contracts / decisions D22 / product 同步。测试：`npm test` 44 项（9 单测 29 项 + E2E 15 步）。 |
 | 2026-12-25 | 首次体检、M4 评测、本地 Codex provider、TUI/Skill 四轮记录（见 CHANGELOG 0.1 阶段）。 |

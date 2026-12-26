@@ -124,6 +124,10 @@ test('E2E 01 install: registers only the Stop hook + MCP server incrementally an
   assert.deepEqual(res.hooksAdded, ['Stop']);
   assert.equal(res.skillInstalled, true);
   assert.match(fs.readFileSync(res.skillPath, 'utf8'), /name: smarter-memory/);
+  // Two skills are installed: usage (smarter-memory) + ops (smarter-memory-ops).
+  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory', 'smarter-memory-ops']);
+  assert.ok(res.skills.every((x: any) => x.installed));
+  assert.match(fs.readFileSync(res.skills[1].path, 'utf8'), /name: smarter-memory-ops/);
   const hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(hooksAfterFirst.customKey, 42);
   assert.deepEqual(hooksAfterFirst.hooks.PreToolUse, ORIGINAL_HOOKS.hooks.PreToolUse, 'user hooks untouched');
@@ -254,6 +258,15 @@ test('E2E 05 legacy injection hooks are silent no-ops; Stop enqueues → async d
   assert.equal(after.metrics.deposits > before.metrics.deposits, true);
   assert.ok(after.metrics.llm_tokens_in > tokensBefore, 'async deposit should consume LLM tokens');
   assert.equal(after.metrics.job_errors, 0);
+
+  // TUI 「生成记录」 RPC: recent jobs come back newest first with parsed result totals/pages.
+  const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 5 });
+  assert.ok(recent.jobs.length >= 1);
+  assert.equal(recent.jobs[0].kind, 'deposit');
+  assert.equal(recent.jobs[0].status, 'done');
+  assert.ok(recent.jobs[0].result?.totals, 'done job carries parsed totals');
+  assert.ok(Array.isArray(recent.jobs[0].result?.pages));
+  assert.ok(recent.jobs[0].result.pages.some((p: any) => p.signal === true));
 
   const active = runCliJson(sb, ['list']).items as any[];
   assert.ok(active.some((i) => i.page === 'convention' && /租户 ID/.test(i.fields.rule ?? '')));
@@ -597,6 +610,11 @@ test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and
   assert.deepEqual(JSON.parse(fs.readFileSync(hooksPath, 'utf8')), ORIGINAL_HOOKS);
   assert.equal(fs.readFileSync(configPath, 'utf8').trimEnd(), ORIGINAL_CONFIG.trimEnd());
   assert.equal(fs.existsSync(path.join(sb.home, 'install-manifest.json')), false);
+  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory', 'smarter-memory-ops']);
+  assert.ok(res.skills.every((x: any) => x.removed));
+  for (const dir of ['smarter-memory', 'smarter-memory-ops']) {
+    assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', dir, 'SKILL.md')), false);
+  }
 
   for (let i = 0; i < 40; i++) {
     try {

@@ -198,6 +198,8 @@ export class DaemonServer {
         return this.handleListItems(params);
       case 'show_item':
         return this.handleShowItem(params);
+      case 'recent_jobs':
+        return this.handleRecentJobs(params);
       case 'clear_project':
         return this.handleClearProject(params);
       case 'metrics':
@@ -485,6 +487,28 @@ export class DaemonServer {
       latest_source: this.store.latestSource(itemId),
       revisions: this.store.listRevisions(itemId),
     };
+  }
+
+  /** Recent deposit jobs with their parsed result summary — TUI 「生成记录」. */
+  private handleRecentJobs(params: Record<string, unknown>): unknown {
+    const project = this.resolveProjectFromParams(params);
+    const limit = typeof params.limit === 'number' ? params.limit : 20;
+    const rows = this.store.listRecentJobs(project.project_key, limit);
+    const jobs = rows.map((r) => {
+      const payload = safeJsonParse<Record<string, unknown>>(r.payload) ?? {};
+      const result = (payload.result ?? null) as Record<string, unknown> | null;
+      return {
+        id: r.id,
+        kind: r.kind,
+        session_id: r.session_id,
+        status: r.status,
+        created_at: r.created_at,
+        finished_at: r.finished_at,
+        error: r.error,
+        result,
+      };
+    });
+    return { project, jobs };
   }
 
   private handleClearProject(params: Record<string, unknown>): unknown {

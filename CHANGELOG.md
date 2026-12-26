@@ -2,6 +2,19 @@
 
 本文件记录 Smarter Memory 所有值得注意的变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.2.2] - 2026-12-26
+
+### Changed
+- **TUI 重做（左导航树 + 右内容，单一键位模型）**：去掉 5 个平级 tab 与满屏字符画边框，改为「左树 + 右内容」双栏（`src/tui/{types,selectors,render,app,index}.ts` 重写）。
+  - 四个入口：**记忆**（页头 = 全部跨页总览，下挂 9 页目录与 active 计数，`←→` 折叠）、**生成记录**（最近 job 列表 + 逐页 trace / 守卫命中）、**状态**（daemon / 本地 Codex provider / doctor 自检 / 计量）、**运维**（保留 `init_config / install / reonboard / clear(输入 yes) / toggle_disable`）。
+  - 统一键位：`↑↓` 移动、`Enter` 进入/执行、`Esc` 逐层返回、`Tab` 切焦点、`?` 帮助、`r` 刷新、`q` 退出；列表 `a` 含已作废；详情 `e` 行内编辑（`↑↓` 选行 / `Enter` 改本行 / `Ctrl+S` 保存 / `Esc` 取消）；`/` 检索（具体页 = 页内 `memory_search`，全部 = 逐页 `memory_search` 合并按 score 排序标「跨页汇总」）。
+  - 视觉：反色选中 + 语义色 + `▸/·` 焦点标记，`--no-color`/`NO_COLOR` 纯文本降级；中文对齐走 `text.ts`，`wrapText` 对 ASCII 片段（路径 / URL / provider 字段）优先在空格折行。
+  - 引导四步保留、改一屏一步 + 步骤条（`●` 当前），`project` 步改目录复用单行输入，安装 toast 显示 `skill 2/2`。
+  - `selectors` 新增 `buildNavRows` / `navIndexFor`（导航选中由 `(section, pageFilter)` 派生，不另存状态）。
+- **daemon RPC 新增 `recent_jobs {limit?}` → `{project, jobs:[{id,kind,session_id,status,created_at,finished_at,error,result}]}`**（`Store.listRecentJobs`，`result` 为 `jobs.payload.result` 解析，未完成 / 失败为 null），供 TUI「生成记录」。
+- **文档**：`docs/tui.md` 重写；README / architecture §10 / contracts（`recent_jobs` + tui 命令）/ decisions 追加 D22 / product / maintenance 同步到 v0.2.2。
+- **测试**：`test/unit-tui.test.ts` 重写为 5 项（文本、选择器与导航树、引导渲染、主界面全部视图渲染含行内编辑与跨页检索、键位状态机）；`test/e2e.test.ts` 01/14 恢复双 skill 断言、05 新增 `recent_jobs` 断言；`npm test` 44/44（9 单测 29 项 + E2E 15 步）。
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

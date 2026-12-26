@@ -126,7 +126,7 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 10. TUI
 
-`src/tui/*`：纯函数渲染（`render.ts`）+ 选择器（`selectors.ts`）+ 状态机（`app.ts`）。所有数据走 daemon RPC：页目录概览、按页筛选的条目列表、`show` 详情（条目 + 页字段定义 + revisions）、多字段编辑向导（title → 逐字段 → reason，`actor=human`）、选页后检索、状态（daemon / 本地 Codex provider / doctor / 计量）、维护（写 config / install / 重置引导 / clear / disable）。非 TTY 直接退出 1。详见 [tui.md](./tui.md)。
+`src/tui/*`：纯函数渲染（`render.ts`，`renderScreen(state, cols, rows)`）+ 选择器（`selectors.ts`：`buildNavRows` / `navIndexFor` / `visibleItems` / `pageCounts`）+ 状态机（`app.ts`）+ 类型（`types.ts`）。主界面为左导航树 + 右内容双栏，四个入口：记忆（页头 = 全部跨页总览 + 9 页目录）、生成记录（`recent_jobs` RPC 的 job 列表与逐页 trace）、状态（daemon / 本地 Codex provider / doctor / 计量）、运维（`init_config / install / reonboard / clear / toggle_disable`）。所有数据走 daemon RPC；详情内联编辑（`memory_edit`，`actor=human` → protection 2）、`/` 检索（页内 `memory_search`；「全部」下逐页检索合并按 score 排序标「跨页汇总」）、`a` 含作废。单一键位模型：`↑↓` / `Enter` / `Esc` / `Tab` / `?` / `r` / `q`，编辑态另用 `Ctrl+S`。视觉为反色 + 语义色 + 文本标记，`NO_COLOR` 降级。非 TTY 直接退出 1。详见 [tui.md](./tui.md)。
 
 ## 11. 评测与可观测
 

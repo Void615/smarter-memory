@@ -77,7 +77,7 @@ Memory
   clear [--cwd DIR] --yes                     Clear all memory for the current project
 
 Interactive
-  tui [--cwd DIR] [--reset-onboarding]        TUI: overview, onboarding cold start, pages/items, search, edit, status
+  tui [--cwd DIR] [--reset-onboarding]        TUI: onboarding cold start, tree nav (pages/items + inline edit, deposits, status, ops)
 
 Control
   disable | enable                            Temporarily disable / re-enable the plugin

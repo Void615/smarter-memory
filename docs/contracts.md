@@ -1,7 +1,7 @@
 # 接口契约（CLI / Hook / MCP / Daemon RPC / 配置 / 存储 / 环境变量）
 
 > 面向：调用方与维护者。字段名与默认值以 `src/` 为准；改实现必须同步改本文（见 [maintenance.md](./maintenance.md)）。
-> 版本：v0.2.1。
+> 版本：v0.2.2。
 
 ## 1. 文件布局
 
@@ -89,7 +89,7 @@
 | `uninstall` | 移除受管 Stop hook / MCP 块 / 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`=1，`skills[]`） |
 | `doctor` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`daemon`、`llm_mode` 等） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
-| `tui [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1） | — |
+| `tui [--cwd DIR] [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1）：四步引导 + 左树右内容（记忆 / 生成记录 / 状态 / 运维） | — |
 | `version` / `help` | 版本 / 帮助 | — |
 
 `edit --fields` 必须是 JSON 对象且 key 属于该页字段，否则退出码非 0；`edit` 失败信息来自 daemon 错误（`not_found / invalidated / unknown_field / empty_edit`）。
@@ -129,6 +129,7 @@
 | `memory_edit` | `{id, title?, fields?, reason?, actor?}`（`actor='human'` 为 CLI；否则 agent） | `{item, protection}` |
 | `list_items` | `{page?, all?}` | `{project, count, items}` |
 | `show_item` | `{item_id}` | `{item, page: PageDef\|null, latest_source, revisions}` |
+| `recent_jobs` | `{limit?}`（默认 20，上限 100） | `{project, jobs:[{id,kind,session_id,status,created_at,finished_at,error,result}]}`；按 id 倒序；`result` 为 `jobs.payload.result`（完成时才有，否则 null） |
 | `clear_project` | — | `{project_key, cleared_items}` |
 | `bootstrap` | `{k?, cwd?}` | `BootstrapResult`（`DepositSummary` + `project:{project_key,name}`）：`{project_key, kind, sessions_selected, sessions_processed, sessions_skipped:[{session_id,reason}], stage1:[{session_id,original_chars,kept_chars,reduction_ratio}], pages:[PageTrace], totals:{created,updated,invalidated,skipped,guards,llm_calls,tokens_in,tokens_out}, note?}` |
 | `metrics` | — | `MetricsSummary` |
@@ -140,7 +141,7 @@
 
 `MetricsSummary`：`{llm_calls, llm_tokens_in, llm_tokens_out, hooks, hook_hits, searches, deposits, deposit_skipped, job_errors, markdown_human_edits(恒 0), mutations, by_kind}`。
 
-`jobs.payload.result`（job 完成时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards}]}`。
+`jobs.payload.result`（job 完成时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards}]}`；`recent_jobs` 会把其中 `result` 解析后随 job 一起返回（TUI「生成记录」用它展示逐页 trace）。
 
 ## 8. SQLite schema v2
 

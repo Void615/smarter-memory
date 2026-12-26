@@ -7,11 +7,11 @@ import { callDaemon } from '../daemon/client';
 import { install } from '../installer';
 import { ensureProjectConfig } from '../memory-config';
 import type { BootstrapResult, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
-import type { ItemRecord, RevisionRecord, SearchResult } from '../types';
+import type { ItemRecord, RevisionRecord, SearchHit, SearchResult } from '../types';
 import { atomicWriteFileSync, iso } from '../util';
 import { renderScreen } from './render';
-import { clampIndex, moveIndex, visibleMemoryItems } from './selectors';
-import { DetailState, emptyForm, initialState, MAINTENANCE_ACTIONS, Tab, UiState } from './types';
+import { buildNavRows, clampIndex, moveIndex, navIndexFor, visibleItems, type NavRow } from './selectors';
+import { initialState, OPS_ACTIONS, type RecentJob, type UiState } from './types';
 
 interface KeyInfo {
   name?: string;
@@ -42,6 +42,7 @@ export class TuiApp {
   private spinnerTimer: NodeJS.Timeout | null = null;
   private toastTimer: NodeJS.Timeout | null = null;
   private drawQueued = false;
+  private pendingReset = false;
   private keyListener = (str: string | undefined, key: KeyInfo) => this.onKeypress(str, key);
   private resizeListener = () => this.draw();
   private exitListener = () => this.restoreTerminal();
@@ -54,11 +55,8 @@ export class TuiApp {
       color: opts.color ?? !process.env.NO_COLOR,
     });
     this.state.onboarding.cwdInput = this.state.cwd;
-    this.state.onboarding.cwdCursor = this.state.cwd.length;
     if (opts.resetOnboarding) this.pendingReset = true;
   }
-
-  private pendingReset = false;
 
   // ------------------------------------------------------------ terminal
   private async enterTerminal(): Promise<void> {
@@ -131,8 +129,8 @@ export class TuiApp {
   // --------------------------------------------------------------- drawing
   private draw(): void {
     if (this.closed || !this.started) return;
-    const cols = Math.max(40, (process.stdout.columns || 100) - 1);
-    const rows = Math.max(12, process.stdout.rows || 30);
+    const cols = Math.max(20, (process.stdout.columns || 100) - 1);
+    const rows = Math.max(6, process.stdout.rows || 30);
     const lines = renderScreen(this.state, cols, rows);
     try {
       process.stdout.write('\x1b[H' + lines.join('\r\n') + '\x1b[0J');
@@ -155,8 +153,8 @@ export class TuiApp {
     if (this.toastTimer) clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.state.toast = null;
-      this.draw();
-    }, 5000);
+      this.scheduleDraw();
+    }, 6000);
     this.toastTimer.unref?.();
   }
 
@@ -186,13 +184,8 @@ export class TuiApp {
       this.state.status = await this.rpc<StatusResult>('status', {}, 15_000);
       this.state.statusError = null;
       this.state.catalog = this.state.status.catalog || [];
-      const has = this.state.catalog.some((c) => c.page === this.state.search.page);
-      if (!has) {
-        const pick =
-          (this.state.pageFilter !== 'all' && this.state.catalog.find((c) => c.page === this.state.pageFilter)?.page) ||
-          this.state.catalog[0]?.page ||
-          '';
-        this.state.search.page = pick;
+      if (this.state.pageFilter !== 'all' && !this.state.catalog.some((c) => c.page === this.state.pageFilter)) {
+        this.state.pageFilter = 'all';
       }
     } catch (e: any) {
       this.state.statusError = String(e?.message ?? e);
@@ -200,15 +193,26 @@ export class TuiApp {
   }
 
   private async refreshItems(): Promise<void> {
-    this.state.memoryLoading = true;
     try {
       const res = await this.rpc<{ items: ItemRecord[] }>('list_items', { cwd: this.state.cwd, all: true }, 15_000);
       this.state.items = res.items || [];
-      this.state.memoryError = null;
+      this.state.itemsError = null;
     } catch (e: any) {
-      this.state.memoryError = String(e?.message ?? e);
+      this.state.itemsError = String(e?.message ?? e);
     } finally {
-      this.state.memoryLoading = false;
+      this.state.itemsLoaded = true;
+    }
+  }
+
+  private async refreshJobs(): Promise<void> {
+    try {
+      const res = await this.rpc<{ jobs: RecentJob[] }>('recent_jobs', { cwd: this.state.cwd, limit: 30 }, 15_000);
+      this.state.jobs = res.jobs || [];
+      this.state.jobsError = null;
+    } catch (e: any) {
+      this.state.jobsError = String(e?.message ?? e);
+    } finally {
+      this.state.jobsLoaded = true;
     }
   }
 
@@ -223,7 +227,21 @@ export class TuiApp {
   }
 
   private async refreshAll(): Promise<void> {
-    await Promise.all([this.refreshStatus(), this.refreshItems()]);
+    await Promise.all([this.refreshStatus(), this.refreshItems(), this.refreshJobs()]);
+    this.scheduleDraw();
+  }
+
+  private async refreshCurrent(): Promise<void> {
+    const st = this.state;
+    if (st.section === 'status') {
+      st.checksLoaded = false;
+      this.draw();
+      await Promise.all([this.refreshStatus(), this.refreshChecks()]);
+    } else {
+      await this.refreshAll();
+    }
+    if (st.detail) await this.loadDetail(st.detail.item.id);
+    if (st.filter) void this.runSearch();
     this.scheduleDraw();
   }
 
@@ -246,7 +264,8 @@ export class TuiApp {
         revisions: RevisionRecord[];
       }>('show_item', { item_id: itemId }, 10_000);
       this.state.detail = { item: res.item, page: res.page ?? null, revisions: res.revisions || [] };
-      this.state.form = emptyForm();
+      this.state.detailScroll = 0;
+      this.state.edit = null;
       return true;
     } catch (e: any) {
       this.setToast(`加载详情失败：${String(e?.message ?? e)}`, 'error');
@@ -265,7 +284,9 @@ export class TuiApp {
       this.state.onboarding.status = ob;
       if (ob.completed) {
         this.state.screen = 'main';
-        this.state.tab = 'overview';
+        this.state.section = 'memory';
+        this.state.pageFilter = 'all';
+        this.state.focus = 'nav';
         await this.refreshAll();
       } else {
         this.state.screen = 'onboarding';
@@ -287,12 +308,8 @@ export class TuiApp {
       return;
     }
     try {
-      if (this.state.showHelp && this.state.screen === 'main') {
-        this.state.showHelp = false;
-        this.scheduleDraw();
-        return;
-      }
-      if (this.state.screen === 'onboarding') this.onOnboardingKey(str, key);
+      if (this.state.input) this.onInputKey(str, key);
+      else if (this.state.screen === 'onboarding') this.onOnboardingKey(str, key);
       else this.onMainKey(str, key);
     } catch (e: any) {
       this.setToast(`内部错误：${String(e?.message ?? e)}`, 'error');
@@ -300,23 +317,15 @@ export class TuiApp {
     this.scheduleDraw();
   }
 
-  private editBuffer(target: 'value' | 'title' | 'cwd', str: string | undefined, key: KeyInfo): boolean {
+  /** Shared single-line buffer editor. Returns submit/cancel/changed/ignore. */
+  private editBuffer(
+    buf: { value: string; cursor: number },
+    str: string | undefined,
+    key: KeyInfo,
+  ): 'changed' | 'submit' | 'cancel' | 'ignore' {
     const name = key.name;
-    const ob = this.state.onboarding;
-    const form = this.state.form;
-    let value: string;
-    let cursor: number;
-    if (target === 'value') {
-      value = form.value;
-      cursor = form.cursor;
-    } else if (target === 'title') {
-      value = form.title;
-      cursor = form.cursor;
-    } else {
-      value = ob.cwdInput;
-      cursor = ob.cwdCursor;
-    }
-    cursor = Math.max(0, Math.min(value.length, cursor));
+    let value = buf.value;
+    let cursor = Math.max(0, Math.min(value.length, buf.cursor));
     if (name === 'left') cursor = Math.max(0, cursor - 1);
     else if (name === 'right') cursor = Math.min(value.length, cursor + 1);
     else if (name === 'home' || (key.ctrl && name === 'a')) cursor = 0;
@@ -329,59 +338,141 @@ export class TuiApp {
     } else if (name === 'delete') {
       if (cursor < value.length) value = value.slice(0, cursor) + value.slice(cursor + 1);
     } else if (name === 'return' || name === 'enter') {
-      return false;
-    } else if (name === 'tab' || name === 'escape' || key.ctrl || key.meta) {
-      return false;
+      return 'submit';
+    } else if (name === 'escape') {
+      return 'cancel';
+    } else if (name === 'tab' || key.ctrl || key.meta) {
+      return 'ignore';
     } else {
       const text = typeof str === 'string' && str.length > 0 && !str.startsWith('\x1b') ? str : '';
-      if (!text) return false;
+      if (!text) return 'ignore';
       value = value.slice(0, cursor) + text + value.slice(cursor);
       cursor += text.length;
     }
-    if (target === 'value') {
-      form.value = value;
-      form.cursor = cursor;
-    } else if (target === 'title') {
-      form.title = value;
-      form.cursor = cursor;
-    } else {
-      ob.cwdInput = value;
-      ob.cwdCursor = cursor;
+    buf.value = value;
+    buf.cursor = cursor;
+    return 'changed';
+  }
+
+  // ----------------------------------------------------------------- input
+  private onInputKey(str: string | undefined, key: KeyInfo): void {
+    const st = this.state;
+    const input = st.input;
+    if (!input) return;
+    const name = key.name;
+    if (name === 'escape') {
+      if (input.mode === 'cwd') st.onboarding.cwdInput = st.cwd;
+      st.input = null;
+      return;
     }
-    return true;
+    const result = this.editBuffer(input, str, key);
+    if (input.mode === 'cwd') {
+      if (result === 'submit') {
+        const p = path.resolve((input.value || '').trim() || st.cwd);
+        st.cwd = p;
+        st.onboarding.cwdInput = p;
+        st.input = null;
+        st.onboarding.plan = null;
+        st.onboarding.error = null;
+        void this.loadOnboardingPlan().then(() => this.draw());
+      }
+      return;
+    }
+    if (input.mode === 'confirm') {
+      if (result === 'submit') {
+        const expected = input.action === 'clear' ? 'yes' : '确认';
+        if (input.value.trim() !== expected) {
+          this.setToast(`请输入 ${expected} 确认`, 'warn');
+          return;
+        }
+        const action = input.action || 'clear';
+        st.input = null;
+        void this.executeOp(action, true);
+      }
+      return;
+    }
+    // filter
+    if (result === 'submit') {
+      const q = input.value.trim();
+      st.input = null;
+      st.filter = q;
+      st.listIndex = 0;
+      st.detail = null;
+      if (!q) {
+        st.searchResult = null;
+        st.searchError = null;
+        return;
+      }
+      void this.runSearch();
+    }
+  }
+
+  private async runSearch(): Promise<void> {
+    const st = this.state;
+    const q = st.filter.trim();
+    if (!q) {
+      st.searchResult = null;
+      return;
+    }
+    st.searchLoading = true;
+    st.searchError = null;
+    this.draw();
+    try {
+      if (st.pageFilter === 'all') {
+        const pages = st.catalog.length ? st.catalog.map((c) => c.page) : [...new Set(st.items.map((i) => i.page))];
+        const results = await Promise.all(
+          pages.map((p) =>
+            this.rpc<SearchResult>('memory_search', { page: p, query: q, limit: 5, cwd: st.cwd }, 120_000).catch(() => null),
+          ),
+        );
+        let candidates = 0;
+        let total = 0;
+        let latency = 0;
+        const merged: SearchHit[] = [];
+        for (const r of results) {
+          if (!r) continue;
+          candidates += r.candidate_count;
+          total += r.result_count;
+          latency = Math.max(latency, r.latency_ms);
+          merged.push(...r.items);
+        }
+        merged.sort((a, b) => b.score - a.score);
+        st.searchResult = {
+          project_key: st.status?.project.project_key ?? '',
+          page: 'all',
+          query: q,
+          candidate_count: candidates,
+          result_count: total,
+          latency_ms: latency,
+          items: merged.slice(0, 20),
+        };
+      } else {
+        st.searchResult = await this.rpc<SearchResult>(
+          'memory_search',
+          { page: st.pageFilter, query: q, limit: 20, cwd: st.cwd },
+          120_000,
+        );
+      }
+      st.listIndex = 0;
+    } catch (e: any) {
+      st.searchError = String(e?.message ?? e);
+      st.searchResult = null;
+    } finally {
+      st.searchLoading = false;
+      this.scheduleDraw();
+    }
   }
 
   // ------------------------------------------------------------ onboarding
   private onOnboardingKey(str: string | undefined, key: KeyInfo): void {
     const ob = this.state.onboarding;
-    if (ob.editingCwd) {
-      if (key.name === 'escape') {
-        ob.editingCwd = false;
-        ob.cwdInput = this.state.cwd;
-        ob.cwdCursor = ob.cwdInput.length;
-        return;
-      }
-      if (key.name === 'return' || key.name === 'enter') {
-        const p = path.resolve((ob.cwdInput || '').trim() || this.state.cwd);
-        this.state.cwd = p;
-        ob.cwdInput = p;
-        ob.cwdCursor = p.length;
-        ob.editingCwd = false;
-        ob.plan = null;
-        ob.error = null;
-        void this.loadOnboardingPlan().then(() => this.draw());
-        return;
-      }
-      this.editBuffer('cwd', str, key);
-      this.draw();
-      return;
-    }
-    if (key.name === 'escape' || (key.name === 'q' && !key.ctrl)) {
+    const name = key.name;
+    if (name === 'escape' || (name === 'q' && !key.ctrl)) {
       this.quit(0);
       return;
     }
     if (ob.step === 'welcome') {
-      if (key.name === 'return' || key.name === 'enter' || key.name === 'space') {
+      if (name === 'return' || name === 'enter' || name === 'space') {
         ob.step = 'checks';
         this.state.checksLoaded = false;
         this.draw();
@@ -391,7 +482,7 @@ export class TuiApp {
     }
     if (ob.step === 'checks') {
       if (ob.installing) return;
-      if (key.name === 'return' || key.name === 'enter') {
+      if (name === 'return' || name === 'enter') {
         ob.step = 'project';
         ob.plan = null;
         ob.error = null;
@@ -399,12 +490,16 @@ export class TuiApp {
         void this.loadOnboardingPlan().then(() => this.draw());
         return;
       }
-      if (key.name === 'i') {
+      if (name === 'i') {
         ob.installing = true;
         this.draw();
         try {
           const res = install(this.cfg, {});
-          this.setToast(`已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
+          const okSkills = res.skills.filter((s) => s.installed).length;
+          this.setToast(
+            `已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${okSkills}/${res.skills.length} 已写入`,
+            'ok',
+          );
         } catch (e: any) {
           this.setToast(`安装失败：${String(e?.message ?? e)}`, 'error');
         }
@@ -412,7 +507,7 @@ export class TuiApp {
         void this.refreshChecks().then(() => this.draw());
         return;
       }
-      if (key.name === 'r') {
+      if (name === 'r') {
         this.state.checksLoaded = false;
         this.draw();
         void this.refreshChecks().then(() => this.draw());
@@ -420,22 +515,21 @@ export class TuiApp {
       return;
     }
     if (ob.step === 'project') {
-      if (key.name === 'return' || key.name === 'enter') {
+      if (ob.running) return;
+      if (name === 'return' || name === 'enter') {
         void this.startBootstrap();
         return;
       }
-      if (key.name === 's') {
+      if (name === 's') {
         void this.skipOnboarding();
         return;
       }
-      if (key.name === 'e') {
-        ob.editingCwd = true;
-        ob.cwdInput = this.state.cwd;
-        ob.cwdCursor = ob.cwdInput.length;
+      if (name === 'e') {
+        this.state.input = { mode: 'cwd', label: '项目目录', value: this.state.cwd, cursor: this.state.cwd.length };
         return;
       }
-      if (key.name === 'left' || key.name === 'right') {
-        const delta = key.name === 'left' ? -1 : 1;
+      if (name === 'left' || name === 'right') {
+        const delta = name === 'left' ? -1 : 1;
         const next = Math.max(1, Math.min(20, ob.k + delta));
         if (next !== ob.k) {
           ob.k = next;
@@ -443,24 +537,24 @@ export class TuiApp {
         }
         return;
       }
-      if (key.name === 'r') {
+      if (name === 'r') {
         ob.plan = null;
         void this.loadOnboardingPlan().then(() => this.draw());
       }
       return;
     }
     if (ob.step === 'result') {
-      if (key.name === 'return' || key.name === 'enter') {
-        void this.enterMainAfterOnboarding('引导完成，欢迎使用 Smarter Memory', 'ok');
+      if (name === 'return' || name === 'enter') {
+        void this.enterMainAfterOnboarding('引导完成：先看刚沉淀下来的记忆', 'ok');
       }
       return;
     }
     if (ob.step === 'error') {
-      if (key.name === 'r') {
+      if (name === 'r') {
         void this.startBootstrap();
         return;
       }
-      if (key.name === 's') {
+      if (name === 's') {
         void this.skipOnboarding();
       }
     }
@@ -523,403 +617,346 @@ export class TuiApp {
     }
   }
 
-  private async enterMainAfterOnboarding(message: string, level: 'info' | 'ok'): Promise<void> {
-    this.state.screen = 'main';
-    this.state.tab = 'overview';
-    this.state.detail = null;
-    this.state.form = emptyForm();
+  private async enterMainAfterOnboarding(message: string, level: 'info' | 'ok' | 'warn'): Promise<void> {
+    const st = this.state;
+    st.screen = 'main';
+    st.section = 'memory';
+    st.pageFilter = 'all';
+    st.focus = 'nav';
+    st.memoryExpanded = true;
+    st.detail = null;
+    st.edit = null;
+    st.input = null;
+    st.listIndex = 0;
+    st.filter = '';
+    st.searchResult = null;
+    st.showHelp = false;
     this.setToast(message, level);
     await this.refreshAll();
     this.draw();
   }
 
-  // ----------------------------------------------------------------- main
+  // ------------------------------------------------------------------ main
   private onMainKey(str: string | undefined, key: KeyInfo): void {
+    const st = this.state;
     const name = key.name;
-    const form = this.state.form;
-    if (!form || form.mode === 'none') {
-      if (name === 'q' || name === 'escape') {
-        if (name === 'escape' && this.state.detail) {
-          this.state.detail = null;
-          this.state.form = emptyForm();
-          return;
-        }
-        if (name === 'escape' && this.state.tab === 'memory' && this.state.filter) {
-          this.state.filter = '';
-          this.state.listIndex = 0;
-          return;
-        }
-        if (name === 'escape' && this.state.tab !== 'overview') {
-          this.switchTab('overview');
-          return;
-        }
-        if (name === 'q') {
-          this.quit(0);
-          return;
-        }
-        if (name === 'escape') return;
+    if (key.ctrl && name === 's') {
+      if (st.edit) {
+        st.edit.editing = false;
+        void this.submitEdit();
       }
-      if (str === '?' || name === '?') {
-        this.state.showHelp = true;
+      return;
+    }
+    if (st.edit) {
+      this.onEditKey(str, key);
+      return;
+    }
+    if (st.showHelp) {
+      st.showHelp = false;
+      return;
+    }
+    if (str === '?' || name === '?') {
+      st.showHelp = true;
+      return;
+    }
+    if (name === 'tab') {
+      st.focus = st.focus === 'nav' ? 'main' : 'nav';
+      return;
+    }
+    if (name === 'r') {
+      void this.refreshCurrent();
+      return;
+    }
+    if (name === 'q') {
+      this.quit(0);
+      return;
+    }
+    if (st.focus === 'nav') this.onNavKey(str, key);
+    else this.onMainPaneKey(str, key);
+  }
+
+  // ------------------------------------------------------------ left nav
+  private onNavKey(str: string | undefined, key: KeyInfo): void {
+    const st = this.state;
+    const name = key.name;
+    const rows = buildNavRows(st);
+    const idx = navIndexFor(st);
+    const cur = rows[clampIndex(idx, rows.length)];
+    void str;
+    if (name === 'up' || name === 'down') {
+      const next = rows[moveIndex(idx, name === 'up' ? -1 : 1, rows.length)];
+      if (next) this.applyNavRow(next, false);
+      return;
+    }
+    if (st.section === 'memory') {
+      if (name === 'left') {
+        st.memoryExpanded = false;
         return;
       }
-      if (['1', '2', '3', '4', '5'].includes(String(str))) {
-        const tab = (['overview', 'memory', 'search', 'status', 'maintenance'] as Tab[])[Number(str) - 1];
-        this.switchTab(tab);
+      if (name === 'right') {
+        if (!st.memoryExpanded) {
+          st.memoryExpanded = true;
+          return;
+        }
+        st.focus = 'main';
         return;
       }
-      if (name === 'r') {
-        void this.refreshCurrent().then(() => this.draw());
+      if (name === 'space' && cur?.header) {
+        st.memoryExpanded = !st.memoryExpanded;
         return;
       }
     }
-    if (this.state.tab === 'memory') this.onMemoryKey(str, key);
-    else if (this.state.tab === 'search') this.onSearchKey(str, key);
-    else if (this.state.tab === 'maintenance') this.onMaintenanceKey(str, key);
-  }
-
-  private switchTab(tab: Tab): void {
-    this.state.tab = tab;
-    this.state.detail = null;
-    this.state.showHelp = false;
-    this.state.form = emptyForm();
-    if (tab === 'memory') {
-      void this.refreshItems().then(() => this.draw());
-    } else if (tab === 'status') {
-      this.state.checksLoaded = false;
-      this.state.checks = [];
-      this.draw();
-      void Promise.all([this.refreshStatus(), this.refreshChecks()]).then(() => this.draw());
-    } else if (tab === 'overview') {
-      void this.refreshAll();
-    } else if (tab === 'search') {
-      void this.refreshStatus().then(() => this.draw());
+    if (name === 'return' || name === 'enter') {
+      st.focus = 'main';
     }
-    this.draw();
   }
 
-  private async refreshCurrent(): Promise<void> {
-    if (this.state.tab === 'status') {
-      this.state.checksLoaded = false;
-      this.draw();
-      await Promise.all([this.refreshStatus(), this.refreshChecks()]);
-    } else {
-      await this.refreshAll();
+  private applyNavRow(row: NavRow, keepFocus: boolean): void {
+    const st = this.state;
+    const prevSection = st.section;
+    st.section = row.section;
+    if (row.section === 'memory') st.pageFilter = row.page ?? 'all';
+    if (!keepFocus) {
+      /* focus follows the navigation tree only when the user moves inside it */
     }
-    if (this.state.detail) await this.loadDetail(this.state.detail.item.id);
+    st.listIndex = 0;
+    st.detail = null;
+    st.detailScroll = 0;
+    st.edit = null;
+    st.jobDetail = null;
+    st.filter = '';
+    st.searchResult = null;
+    st.searchError = null;
+    st.input = null;
+    if (row.section === 'status' && prevSection !== 'status') {
+      st.checksLoaded = false;
+      st.checks = [];
+      void Promise.all([this.refreshStatus(), this.refreshChecks()]).then(() => this.scheduleDraw());
+    }
+    if (row.section === 'deposits' && prevSection !== 'deposits') {
+      void this.refreshJobs().then(() => this.scheduleDraw());
+    }
+    if (row.section === 'memory' && prevSection !== 'memory') {
+      void this.refreshItems().then(() => this.scheduleDraw());
+    }
   }
 
-  // --------------------------------------------------------------- memory
+  // ----------------------------------------------------------- main pane
+  private currentMemoryRows(): Array<{ id: string }> {
+    const st = this.state;
+    if (st.filter && st.searchResult) return st.searchResult.items;
+    return visibleItems(st);
+  }
+
+  private onMainPaneKey(str: string | undefined, key: KeyInfo): void {
+    const st = this.state;
+    const name = key.name;
+    if (st.section === 'memory') {
+      if (st.detail) {
+        if (name === 'escape' || name === 'b') {
+          st.detail = null;
+          st.detailScroll = 0;
+          st.edit = null;
+          return;
+        }
+        if (name === 'e') {
+          this.startEdit();
+          return;
+        }
+        if (name === 'up') st.detailScroll = Math.max(0, st.detailScroll - 1);
+        else if (name === 'down') st.detailScroll = st.detailScroll + 1;
+        else if (name === 'pageup') st.detailScroll = Math.max(0, st.detailScroll - 8);
+        else if (name === 'pagedown') st.detailScroll = st.detailScroll + 8;
+        return;
+      }
+      const list = this.currentMemoryRows();
+      if (name === 'up' || name === 'down') {
+        st.listIndex = moveIndex(st.listIndex, name === 'up' ? -1 : 1, list.length);
+        return;
+      }
+      if (name === 'return' || name === 'enter') {
+        const sel = list[clampIndex(st.listIndex, list.length)];
+        if (sel) void this.loadDetail(sel.id).then(() => this.draw());
+        return;
+      }
+      if (str === '/' || name === '/') {
+        st.input = { mode: 'filter', label: '检索', value: st.filter, cursor: st.filter.length };
+        return;
+      }
+      if (name === 'a') {
+        st.showInvalidated = !st.showInvalidated;
+        st.listIndex = 0;
+        if (st.filter) void this.runSearch();
+        return;
+      }
+      if (name === 'escape') {
+        if (st.filter) {
+          st.filter = '';
+          st.searchResult = null;
+          st.searchError = null;
+          st.listIndex = 0;
+        } else {
+          st.focus = 'nav';
+        }
+        return;
+      }
+      return;
+    }
+    if (st.section === 'deposits') {
+      if (st.jobDetail) {
+        if (name === 'escape' || name === 'b') st.jobDetail = null;
+        return;
+      }
+      if (name === 'up' || name === 'down') {
+        st.listIndex = moveIndex(st.listIndex, name === 'up' ? -1 : 1, st.jobs.length);
+        return;
+      }
+      if (name === 'return' || name === 'enter') {
+        const job = st.jobs[clampIndex(st.listIndex, st.jobs.length)];
+        if (job) st.jobDetail = job;
+        return;
+      }
+      if (name === 'escape') st.focus = 'nav';
+      return;
+    }
+    if (st.section === 'status') {
+      if (name === 'escape') st.focus = 'nav';
+      return;
+    }
+    // ops
+    if (name === 'up' || name === 'down') {
+      st.opsIndex = moveIndex(st.opsIndex, name === 'up' ? -1 : 1, OPS_ACTIONS.length);
+      return;
+    }
+    if (name === 'return' || name === 'enter') {
+      const action = OPS_ACTIONS[clampIndex(st.opsIndex, OPS_ACTIONS.length)];
+      if (action) void this.executeOp(action.id, false);
+      return;
+    }
+    if (name === 'escape') st.focus = 'nav';
+  }
+
+  // ---------------------------------------------------------------- edit
   private startEdit(): void {
-    const detail = this.state.detail;
+    const st = this.state;
+    const detail = st.detail;
     if (!detail) return;
     if (detail.item.status === 'invalidated') {
       this.setToast('该条目已作废，不能编辑', 'warn');
       return;
     }
-    const form = this.state.form;
-    form.mode = 'edit_title';
-    form.title = detail.item.title;
-    form.value = '';
-    form.reason = '';
-    form.cursor = form.title.length;
     const pageFields = detail.page?.fields.map((f) => f.name) ?? [];
-    form.editFields = pageFields.length ? pageFields : Object.keys(detail.item.fields);
-    form.editIndex = 0;
-    form.fieldValues = { ...detail.item.fields };
+    const fields = pageFields.length ? pageFields : Object.keys(detail.item.fields);
+    const values: Record<string, string> = { title: detail.item.title };
+    for (const f of fields) values[f] = detail.item.fields[f] ?? '';
+    st.edit = {
+      itemId: detail.item.id,
+      fields,
+      values,
+      original: { ...values },
+      reason: '',
+      row: 0,
+      editing: false,
+      buffer: '',
+      cursor: 0,
+    };
   }
 
-  private async submitEdit(reason: string): Promise<void> {
-    const detail = this.state.detail;
-    if (!detail) return;
-    const form = this.state.form;
-    const itemId = detail.item.id;
-    const payload: Record<string, unknown> = { id: itemId, title: form.title.trim(), reason: reason || 'manual edit', actor: 'human', cwd: this.state.cwd };
-    // Only send fields that actually changed (keys must be declared on the page).
+  private onEditKey(str: string | undefined, key: KeyInfo): void {
+    const st = this.state;
+    const edit = st.edit;
+    if (!edit) return;
+    const name = key.name;
+    const keys = ['title', ...edit.fields, 'reason'];
+    const keyName = keys[clampIndex(edit.row, keys.length)];
+    if (edit.editing) {
+      const buf = { value: edit.buffer, cursor: edit.cursor };
+      const r = this.editBuffer(buf, str, key);
+      edit.buffer = buf.value;
+      edit.cursor = buf.cursor;
+      if (r === 'submit') {
+        if (keyName === 'reason') edit.reason = edit.buffer;
+        else edit.values[keyName] = edit.buffer;
+        edit.editing = false;
+        if (edit.row < keys.length - 1) edit.row++;
+      } else if (r === 'cancel') {
+        edit.editing = false;
+      }
+      return;
+    }
+    if (name === 'up' || name === 'down') {
+      edit.row = moveIndex(edit.row, name === 'up' ? -1 : 1, keys.length);
+      return;
+    }
+    if (name === 'return' || name === 'enter') {
+      const cur = keyName === 'reason' ? edit.reason : edit.values[keyName] ?? '';
+      edit.editing = true;
+      edit.buffer = cur;
+      edit.cursor = cur.length;
+      return;
+    }
+    if (name === 'escape') {
+      st.edit = null;
+    }
+  }
+
+  private async submitEdit(): Promise<void> {
+    const st = this.state;
+    const edit = st.edit;
+    const detail = st.detail;
+    if (!edit || !detail) {
+      st.edit = null;
+      return;
+    }
+    const title = (edit.values.title ?? '').trim();
+    if (!title) {
+      this.setToast('标题不能为空', 'warn');
+      st.edit!.editing = false;
+      return;
+    }
+    const payload: Record<string, unknown> = {
+      id: edit.itemId,
+      title,
+      reason: edit.reason.trim() || 'manual edit',
+      actor: 'human',
+      cwd: st.cwd,
+    };
     const changed: Record<string, string> = {};
-    for (const f of form.editFields) {
-      const next = form.fieldValues[f] ?? '';
+    for (const f of edit.fields) {
+      const next = edit.values[f] ?? '';
       const prev = detail.item.fields[f] ?? '';
       if (next !== prev) changed[f] = next;
     }
     if (Object.keys(changed).length) payload.fields = changed;
-    try {
-      const res = await this.rpc<{ protection: number }>('memory_edit', payload, 20_000);
-      this.state.form = emptyForm();
-      await this.refreshItems();
-      await this.loadDetail(itemId);
-      await this.refreshStatus();
-      this.setToast(`已更新并锁定 protection=${res.protection ?? 2}（人工）`, 'ok');
-    } catch (e: any) {
-      this.setToast(`操作失败：${String(e?.message ?? e)}`, 'error');
-    }
-  }
-
-  private onMemoryKey(str: string | undefined, key: KeyInfo): void {
-    const name = key.name;
-    const form = this.state.form;
-    const detail = this.state.detail;
-
-    if (form.mode === 'filter') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        this.state.filter = form.value.trim();
-        this.state.listIndex = 0;
-        this.state.form = emptyForm();
-        return;
-      }
-      this.editBuffer('value', str, key);
+    const titleChanged = title !== detail.item.title;
+    if (!titleChanged && !Object.keys(changed).length) {
+      this.setToast('没有改动；可以继续改，或按 Esc 取消编辑', 'info');
+      edit.editing = false;
       return;
     }
-
-    if (form.mode === 'edit_title') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        if (!form.title.trim()) {
-          this.setToast('标题不能为空', 'warn');
-          return;
-        }
-        if (form.editFields.length) {
-          form.mode = 'edit_field';
-          form.editIndex = 0;
-          form.value = form.fieldValues[form.editFields[0]] ?? '';
-          form.cursor = form.value.length;
-        } else {
-          form.mode = 'edit_reason';
-          form.value = '';
-          form.cursor = 0;
-        }
-        return;
-      }
-      this.editBuffer('title', str, key);
-      return;
-    }
-
-    if (form.mode === 'edit_field') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        const fname = form.editFields[form.editIndex];
-        if (fname !== undefined) form.fieldValues[fname] = form.value;
-        if (form.editIndex + 1 < form.editFields.length) {
-          form.editIndex++;
-          const next = form.editFields[form.editIndex];
-          form.value = form.fieldValues[next] ?? '';
-          form.cursor = form.value.length;
-        } else {
-          form.mode = 'edit_reason';
-          form.value = '';
-          form.cursor = 0;
-        }
-        return;
-      }
-      this.editBuffer('value', str, key);
-      return;
-    }
-
-    if (form.mode === 'edit_reason') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        void this.submitEdit(form.value.trim()).then(() => this.draw());
-        return;
-      }
-      this.editBuffer('value', str, key);
-      return;
-    }
-
-    // no active form
-    if (detail) {
-      if (name === 'escape' || name === 'b') {
-        this.state.detail = null;
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'e') {
-        this.startEdit();
-        return;
-      }
-      return;
-    }
-
-    if (name === 'up' || name === 'down') {
-      const list = visibleMemoryItems(this.state);
-      this.state.listIndex = moveIndex(this.state.listIndex, name === 'up' ? -1 : 1, list.length);
-      return;
-    }
-    if (name === 'tab') {
-      const order = ['all', ...this.state.catalog.map((c) => c.page)];
-      const i = order.indexOf(this.state.pageFilter);
-      this.state.pageFilter = order[(i + 1) % order.length] ?? 'all';
-      this.state.listIndex = 0;
-      return;
-    }
-    if (name === 'a') {
-      this.state.showInvalidated = !this.state.showInvalidated;
-      this.state.listIndex = 0;
-      return;
-    }
-    if (name === 'return' || name === 'enter') {
-      const list = visibleMemoryItems(this.state);
-      const sel = list[clampIndex(this.state.listIndex, list.length)];
-      if (sel) {
-        void this.loadDetail(sel.id).then(() => this.draw());
-      }
-      return;
-    }
-    if (str === '/' || name === '/') {
-      this.state.form = { ...emptyForm(), mode: 'filter', value: this.state.filter, cursor: this.state.filter.length };
-      return;
-    }
-  }
-
-  // --------------------------------------------------------------- search
-  private openSearchInput(prefill = ''): void {
-    this.state.form = { ...emptyForm(), mode: 'search_input', value: prefill, cursor: prefill.length };
-  }
-
-  private async runSearch(page: string, query: string): Promise<void> {
-    const q = query.trim();
-    if (!page) {
-      this.setToast('请先选择要检索的页（←/→ 或 Tab 切换）', 'warn');
-      return;
-    }
-    if (!q) return;
-    const s = this.state.search;
-    s.page = page;
-    s.query = q;
-    s.loading = true;
-    s.error = null;
-    s.result = null;
-    s.selectedIndex = 0;
-    this.state.form = emptyForm();
+    st.busy = true;
     this.draw();
     try {
-      const res = await this.rpc<SearchResult>('memory_search', { page, query: q, limit: 5, cwd: this.state.cwd }, 120_000);
-      s.result = res;
-      s.selectedIndex = 0;
+      const res = await this.rpc<{ protection: number }>('memory_edit', payload, 20_000);
+      st.edit = null;
+      await Promise.all([this.refreshItems(), this.loadDetail(edit.itemId), this.refreshStatus()]);
+      this.setToast(`已保存并锁定 protection=${res.protection ?? 2}（人工）`, 'ok');
     } catch (e: any) {
-      s.error = String(e?.message ?? e);
+      this.setToast(`保存失败：${String(e?.message ?? e)}`, 'error');
     } finally {
-      s.loading = false;
-      this.state.busy = false;
+      st.busy = false;
       this.scheduleDraw();
     }
   }
 
-  private cycleSearchPage(delta: number): void {
-    const pages = this.state.catalog;
-    if (!pages.length) return;
-    const idx = Math.max(0, pages.findIndex((c) => c.page === this.state.search.page));
-    const next = pages[(idx + delta + pages.length) % pages.length];
-    this.state.search.page = next.page;
-    this.state.search.result = null;
-    this.state.search.query = '';
-  }
-
-  private onSearchKey(str: string | undefined, key: KeyInfo): void {
-    const name = key.name;
-    const form = this.state.form;
-    const s = this.state.search;
-    if (form.mode === 'search_input') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        const q = form.value.trim();
-        if (!q) {
-          this.state.form = emptyForm();
-          return;
-        }
-        void this.runSearch(s.page, q);
-        return;
-      }
-      this.editBuffer('value', str, key);
-      return;
-    }
-    if (name === 'left' || name === 'right' || name === 'tab') {
-      this.cycleSearchPage(name === 'left' ? -1 : 1);
-      return;
-    }
-    if (name === 'return' || name === 'enter') {
-      if (!s.result) {
-        if (!s.page) {
-          this.setToast('请先选择要检索的页', 'warn');
-          return;
-        }
-        this.openSearchInput(s.query);
-        return;
-      }
-      if (s.result.items.length) {
-        const it = s.result.items[clampIndex(s.selectedIndex, s.result.items.length)];
-        this.state.tab = 'memory';
-        void this.loadDetail(it.id).then(() => this.draw());
-      }
-      return;
-    }
-    if (name === 'up' || name === 'down') {
-      if (s.result?.items.length) {
-        s.selectedIndex = moveIndex(s.selectedIndex, name === 'up' ? -1 : 1, s.result.items.length);
-      }
-      return;
-    }
-    if (str === '/' || name === '/') {
-      this.openSearchInput(s.query);
-    }
-  }
-
-  // ----------------------------------------------------------- maintenance
-  private onMaintenanceKey(str: string | undefined, key: KeyInfo): void {
-    const name = key.name;
-    const form = this.state.form;
-    if (form.mode === 'maintenance_confirm') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (name === 'return' || name === 'enter') {
-        const expected = form.action === 'clear' ? 'yes' : '确认';
-        if (form.value.trim() !== expected) {
-          this.setToast(`请输入 ${expected} 确认`, 'warn');
-          return;
-        }
-        void this.executeMaintenance(form.action, true);
-        return;
-      }
-      this.editBuffer('value', str, key);
-      return;
-    }
-    if (name === 'up' || name === 'down') {
-      this.state.maintenanceIndex = moveIndex(
-        this.state.maintenanceIndex,
-        name === 'up' ? -1 : 1,
-        MAINTENANCE_ACTIONS.length,
-      );
-      return;
-    }
-    if (name === 'return' || name === 'enter') {
-      const action = MAINTENANCE_ACTIONS[clampIndex(this.state.maintenanceIndex, MAINTENANCE_ACTIONS.length)]?.id;
-      if (action) void this.executeMaintenance(action, false);
-    }
-  }
-
-  private async executeMaintenance(action: string, confirmed: boolean): Promise<void> {
+  // ----------------------------------------------------------------- ops
+  private async executeOp(action: string, confirmed: boolean): Promise<void> {
+    const st = this.state;
     if (action === 'clear' && !confirmed) {
-      this.state.form = { ...emptyForm(), mode: 'maintenance_confirm', action: 'clear', reason: '清空当前项目记忆', value: '', cursor: 0 };
+      st.input = { mode: 'confirm', label: '清空当前项目记忆（不可恢复）', value: '', cursor: 0, action: 'clear' };
       return;
     }
-    this.state.form = emptyForm();
+    st.input = null;
     try {
       if (action === 'init_config') {
         const created = ensureProjectConfig(this.cfg.projectRoot);
@@ -927,23 +964,33 @@ export class TuiApp {
         await this.refreshAll();
       } else if (action === 'install') {
         const res = install(this.cfg, {});
-        this.setToast(`已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
+        const okSkills = res.skills.filter((s) => s.installed).length;
+        this.setToast(
+          `已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${okSkills}/${res.skills.length} 已写入`,
+          'ok',
+        );
         await this.refreshChecks();
       } else if (action === 'reonboard') {
-        const st = await this.rpc<OnboardingStatus>('onboarding_reset', { cwd: this.state.cwd }, 10_000);
-        this.state.onboarding.status = st;
-        this.state.onboarding.step = 'welcome';
-        this.state.onboarding.plan = null;
-        this.state.onboarding.result = null;
-        this.state.onboarding.error = null;
-        this.state.checksLoaded = false;
-        this.state.screen = 'onboarding';
-        this.state.detail = null;
+        const status = await this.rpc<OnboardingStatus>('onboarding_reset', { cwd: st.cwd }, 10_000);
+        st.onboarding.status = status;
+        st.onboarding.step = 'welcome';
+        st.onboarding.plan = null;
+        st.onboarding.result = null;
+        st.onboarding.error = null;
+        st.onboarding.k = 5;
+        st.checksLoaded = false;
+        st.screen = 'onboarding';
+        st.detail = null;
+        st.edit = null;
+        st.focus = 'nav';
         this.setToast('已重置引导标记（未清空记忆）；可重新对当前项目执行一次冷启', 'info');
       } else if (action === 'clear') {
-        const res = await this.rpc<{ cleared_items: number }>('clear_project', { cwd: this.state.cwd }, 15_000);
+        const res = await this.rpc<{ cleared_items: number }>('clear_project', { cwd: st.cwd }, 15_000);
         this.setToast(`已清空当前项目记忆：items=${res.cleared_items}`, 'ok');
-        this.state.detail = null;
+        st.detail = null;
+        st.edit = null;
+        st.filter = '';
+        st.searchResult = null;
         await this.refreshAll();
       } else if (action === 'toggle_disable') {
         if (fs.existsSync(this.cfg.disableFlagPath)) {
@@ -960,14 +1007,14 @@ export class TuiApp {
           } catch {
             /* ignore */
           }
-          this.state.status = null;
+          st.status = null;
           this.setToast('已停用插件：Hook 将静默、MCP 将报错；可在这里再次启用', 'warn');
         }
       }
     } catch (e: any) {
       this.setToast(`操作失败：${String(e?.message ?? e)}`, 'error');
     }
-    this.draw();
+    this.scheduleDraw();
   }
 }
 

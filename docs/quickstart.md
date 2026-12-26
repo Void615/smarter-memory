@@ -83,7 +83,7 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 **改结构**：直接编辑 `<project>/.smarter-memory/config.json`（加页、删页、改字段/说明/prompt/信号/limits）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置非法时回退内置 9 页预设，`doctor` 的 `memory_config` 报 FAIL。
 
-**改条目**：TUI 记忆页按 `e`（human 编辑，protection=2）；让 Codex 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
+**改条目**：TUI 里选中条目 → `Enter` 看详情 → `e` 行内编辑（`Ctrl+S` 保存，human 编辑，protection=2）；让 Codex 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
 
 ---
 

@@ -1,6 +1,6 @@
 # 产品口径（v0.2）
 
-> 适用版本：**v0.2.1 原型**。本文件是产品口径的唯一来源；README 是入口摘要，其余文档是技术展开，不得与本文冲突。
+> 适用版本：**v0.2.2 原型**。本文件是产品口径的唯一来源；README 是入口摘要，其余文档是技术展开，不得与本文冲突。
 > 接口细节见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
 
 ## 1. 一句话定位
