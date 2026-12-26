@@ -1,7 +1,7 @@
 {
   "name": "smarter-memory",
-  "version": "0.1.0",
-  "description": "Smarter Memory — a local business memory layer for Codex: 0-LLM light push, three-stage deep pull, full provenance, anti-rollback guards. All data stays on your machine.",
+  "version": "0.2.0",
+  "description": "Smarter Memory — project-local, config-driven structured memory for Codex: 9-page page preset with per-page fields, Stop-hook generation into SQLite, page-catalog-first recall (memory_pages / memory_search / memory_edit), provenance and anti-rollback guards. All data stays in your project.",
   "license": "MIT",
   "author": "Yuxuan Yang (Void615) <2604978804@qq.com>",
   "homepage": "https://github.com/Void615/smarter-memory#readme",
@@ -41,7 +41,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"require('fs').chmodSync('dist/cli.js','755')\"",
-    "build:test": "tsc -p tsconfig.test.json",
+    "build:test": "node -e \"require('fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
     "test": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js dist-test/test/e2e.test.js",
     "test:unit": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js",
     "test:e2e": "npm run build && npm run build:test && node --test dist-test/test/e2e.test.js",

@@ -1,12 +1,21 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { PROJECT_DIR_NAME } from './memory-config';
+import { findProjectRoot } from './project-resolver';
 import { sha1 } from './util';
 
 export interface AppConfig {
+  /** Global home: manifest, disable flag (~/.smarter-memory). Project data lives in <projectRoot>/.smarter-memory. */
   home: string;
+  /** Resolved project root (the directory that owns .smarter-memory/). */
+  projectRoot: string;
+  /** <projectRoot>/.smarter-memory */
+  projectDir: string;
+  /** <projectRoot>/.smarter-memory/config.json */
+  configPath: string;
   codexHome: string;
   dbPath: string;
-  projectsDir: string;
+  runtimeDir: string;
   spoolDir: string;
   socketPath: string;
   pidPath: string;
@@ -16,16 +25,13 @@ export interface AppConfig {
   skillsDir: string;
   idleTimeoutMs: number;
   debounceMs: number;
-  hookBudgetsMs: Record<string, number>;
+  hookBudgetStopMs: number;
   daemonStartWaitMs: number;
   llmMode: 'codex' | 'mock' | 'auto';
   codexBin: string;
   codexTimeoutMs: number;
   defaultK: number;
   searchDefaultLimit: number;
-  rerankMinRelevance: number;
-  pushMaxItems: number;
-  digestMaxChars: number;
   debug: boolean;
 }
 
@@ -38,9 +44,11 @@ function envInt(name: string, fallback: number): number {
 
 /**
  * Resolve runtime configuration from environment variables.
- * Everything is derived per-call so tests can isolate state via SMARTER_MEMORY_HOME / CODEX_HOME.
+ * Project scope is derived from cwd: walk up looking for `.smarter-memory/`, otherwise the cwd itself.
+ * Tests isolate state by pointing cwd at a sandbox project dir (and SMARTER_MEMORY_HOME at a temp home).
  */
-export function getConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {}): AppConfig {
+  const { cwd: cwdOverride, ...rest } = overrides;
   const home = path.resolve(
     process.env.SMARTER_MEMORY_HOME || path.join(os.homedir(), '.smarter-memory'),
   );
@@ -49,43 +57,42 @@ export function getConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       process.env.CODEX_HOME ||
       path.join(os.homedir(), '.codex'),
   );
-  // Keep the Unix socket path short (< 108 bytes on Linux) and unique per data home.
+  const startCwd = path.resolve(
+    cwdOverride || process.env.SMARTER_MEMORY_PROJECT || process.cwd(),
+  );
+  const projectRoot = findProjectRoot(startCwd);
+  const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
+  // Keep the Unix socket path short (< 108 bytes on Linux) and unique per project directory.
   const socketPath =
     process.env.SMARTER_MEMORY_SOCKET ||
-    path.join(os.tmpdir(), `sm-${sha1(home).slice(0, 12)}.sock`);
+    path.join(os.tmpdir(), `sm-${sha1(projectDir).slice(0, 12)}.sock`);
   const llmRaw = (process.env.SMARTER_MEMORY_LLM || 'codex').toLowerCase();
 
   const cfg: AppConfig = {
     home,
+    projectRoot,
+    projectDir,
+    configPath: path.join(projectDir, 'config.json'),
     codexHome,
-    dbPath: path.join(home, 'memory.db'),
-    projectsDir: path.join(home, 'projects'),
-    spoolDir: path.join(home, 'spool'),
+    dbPath: path.join(projectDir, 'memory.db'),
+    runtimeDir: path.join(projectDir, 'runtime'),
+    spoolDir: path.join(projectDir, 'runtime', 'spool'),
     socketPath,
-    pidPath: path.join(home, 'daemon.pid'),
-    logPath: path.join(home, 'daemon.log'),
+    pidPath: path.join(projectDir, 'runtime', 'daemon.pid'),
+    logPath: path.join(projectDir, 'runtime', 'daemon.log'),
     disableFlagPath: path.join(home, 'disabled'),
     manifestPath: path.join(home, 'install-manifest.json'),
     skillsDir: path.join(path.resolve(process.env.SMARTER_MEMORY_AGENTS_HOME || path.join(os.homedir(), '.agents')), 'skills'),
     idleTimeoutMs: envInt('SMARTER_MEMORY_IDLE_TIMEOUT_MS', 60_000),
     debounceMs: envInt('SMARTER_MEMORY_DEBOUNCE_MS', 1_500),
-    hookBudgetsMs: {
-      SessionStart: envInt('SMARTER_MEMORY_HOOK_BUDGET_SESSION_START_MS', 25),
-      UserPromptSubmit: envInt('SMARTER_MEMORY_HOOK_BUDGET_USER_PROMPT_MS', 20),
-      PreToolUse: envInt('SMARTER_MEMORY_HOOK_BUDGET_PRE_TOOL_MS', 15),
-      PostToolUse: envInt('SMARTER_MEMORY_HOOK_BUDGET_POST_TOOL_MS', 10),
-      Stop: envInt('SMARTER_MEMORY_HOOK_BUDGET_STOP_MS', 10),
-    },
+    hookBudgetStopMs: envInt('SMARTER_MEMORY_HOOK_BUDGET_STOP_MS', 200),
     daemonStartWaitMs: envInt('SMARTER_MEMORY_START_WAIT_MS', 2_500),
     llmMode: llmRaw === 'mock' ? 'mock' : llmRaw === 'auto' ? 'auto' : 'codex',
     codexBin: process.env.SMARTER_MEMORY_CODEX_BIN || 'codex',
     codexTimeoutMs: envInt('SMARTER_MEMORY_CODEX_TIMEOUT_MS', 180_000),
     defaultK: envInt('SMARTER_MEMORY_K', 5),
     searchDefaultLimit: envInt('SMARTER_MEMORY_SEARCH_LIMIT', 5),
-    rerankMinRelevance: Number(process.env.SMARTER_MEMORY_RERANK_MIN ?? 0.35),
-    pushMaxItems: envInt('SMARTER_MEMORY_PUSH_MAX_ITEMS', 2),
-    digestMaxChars: envInt('SMARTER_MEMORY_DIGEST_MAX_CHARS', 400),
     debug: process.env.SMARTER_MEMORY_DEBUG === '1',
   };
-  return { ...cfg, ...overrides };
+  return { ...cfg, ...rest };
 }

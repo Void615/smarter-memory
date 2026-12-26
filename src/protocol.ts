@@ -1,5 +1,5 @@
 import type { CodexProviderInfo } from './codex-config';
-import type { DepositSummary, MetricsSummary, SearchResult } from './types';
+import type { DepositSummary, MetricsSummary, PageCatalogEntry, SearchResult } from './types';
 
 export interface DaemonRequest {
   id: number;
@@ -31,13 +31,25 @@ export type StatusResult = {
     queued_jobs: number;
     running: boolean;
   };
+  /** The project this daemon serves (one daemon per project directory). */
+  project: {
+    project_key: string;
+    name: string;
+    roots: string[];
+    counts: Record<string, { active: number; invalidated: number }>;
+    active: number;
+    invalidated: number;
+  };
   projects: Array<{
     project_key: string;
     name: string;
     roots: string[];
     counts: Record<string, { active: number; invalidated: number }>;
-    markdown_files: string[];
+    active: number;
+    invalidated: number;
   }>;
+  catalog: PageCatalogEntry[];
+  config_source: 'project' | 'default' | 'invalid_fallback';
   totals: { active: number; invalidated: number; revisions: number };
   metrics: MetricsSummary;
   llm: {
