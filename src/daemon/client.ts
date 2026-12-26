@@ -75,8 +75,8 @@ export function spawnDaemon(cfg: AppConfig): void {
     const child = spawn(process.execPath, [daemonEntryPath()], {
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env },
-      cwd: cfg.home,
+      env: { ...process.env, SMARTER_MEMORY_PROJECT: cfg.projectRoot },
+      cwd: cfg.projectRoot,
     });
     child.unref();
   } catch {

@@ -9,12 +9,13 @@ async function main(): Promise<void> {
   const cfg = getConfig();
   if (fs.existsSync(cfg.disableFlagPath)) process.exit(0);
   try {
-    fs.mkdirSync(cfg.home, { recursive: true });
+    fs.mkdirSync(cfg.runtimeDir, { recursive: true });
+    fs.mkdirSync(cfg.spoolDir, { recursive: true });
   } catch {
     process.exit(0);
   }
 
-  // Single-instance guard: if another daemon answers on the socket, exit quietly.
+  // Single-instance guard (one daemon per project directory): if another daemon answers, exit quietly.
   try {
     await rawRequest(cfg.socketPath, 'ping', {}, 300);
     process.exit(0);
@@ -55,7 +56,7 @@ async function main(): Promise<void> {
 main().catch((e) => {
   try {
     const cfg = getConfig();
-    fs.mkdirSync(cfg.home, { recursive: true });
+    fs.mkdirSync(cfg.runtimeDir, { recursive: true });
     fs.appendFileSync(cfg.logPath, `${new Date().toISOString()} daemon fatal: ${e?.stack ?? e}\n`);
   } catch {
     /* ignore */

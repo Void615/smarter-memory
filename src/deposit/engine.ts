@@ -1,30 +1,25 @@
 import * as fs from 'node:fs';
 import { AppConfig } from '../config';
+import { ensureProjectConfig, loadMemoryConfig } from '../memory-config';
 import { LLMRunner } from '../llm/runner';
-import { writeAllMarkdown, syncAllMarkdown } from '../markdown';
 import { readTranscript } from '../session-reader';
-import { detectSignals, finalizeSignals, CategorySignal } from '../signals';
+import { detectPageSignals } from '../signals';
 import { Store } from '../store/store';
-import {
-  CATEGORIES,
-  Category,
-  CategoryTrace,
-  DepositSummary,
-  ResolvedSession,
-} from '../types';
+import { DepositSummary, MemoryConfig, PageTrace, ResolvedSession } from '../types';
 import { sha256 } from '../util';
 import { buildFactPack, FactPack } from './stage1';
-import { DepositCtx, runCategoryDag } from './stage2';
+import { DepositCtx, runPageDag } from './stage2';
 
 export interface DepositOptions {
   projectKey: string;
   sessions: ResolvedSession[];
   kind: 'bootstrap' | 'deposit';
+  config?: MemoryConfig;
 }
 
-function emptyTrace(category: Category, evidenceCount: number): CategoryTrace {
+function emptyTrace(page: string, evidenceCount: number): PageTrace {
   return {
-    category,
+    page,
     signal_active: false,
     evidence_count: evidenceCount,
     nodes: [{ name: 'extract', skipped: true, skip_reason: 'no_signal' }],
@@ -36,10 +31,11 @@ function emptyTrace(category: Category, evidenceCount: number): CategoryTrace {
 }
 
 /**
- * Cold start / post-task incremental deposit pipeline.
+ * 生成链路（L1）：session → 结构化条目（SQLite）。
  *  Stage 1 (0-LLM): deterministic transcript cleaning → fact packs
- *  Stage 2 (LLM, partial DAG): only categories with deterministic signals invoke the model
- *  Apply (0-LLM): anti-rollback guarded merge into SQLite, then refresh Markdown views
+ *  Stage 2 (LLM, per-page DAG): only pages whose configured signals fire invoke the model
+ *  Apply (0-LLM): anti-rollback guarded merge into SQLite
+ * 结构 / 字段 / 规则 / prompt 全部来自 `.smarter-memory/config.json`（默认 9 页预设）。
  */
 export async function depositSessions(
   store: Store,
@@ -54,7 +50,7 @@ export async function depositSessions(
     sessions_processed: 0,
     sessions_skipped: [],
     stage1: [],
-    categories: [],
+    pages: [],
     totals: {
       created: 0,
       updated: 0,
@@ -71,6 +67,10 @@ export async function depositSessions(
     summary.note = 'no_history';
     return summary;
   }
+
+  // Materialize the project-level config with the default 9-page preset on first generation.
+  ensureProjectConfig(cfg.projectRoot);
+  const config = opts.config ?? loadMemoryConfig(cfg.projectRoot).config;
 
   const packs: FactPack[] = [];
   const processed: Array<{ session: ResolvedSession; hash: string }> = [];
@@ -129,14 +129,8 @@ export async function depositSessions(
     return summary;
   }
 
-  // Pre-write guard: back-fill human edits in Markdown before we touch anything.
-  syncAllMarkdown(store, cfg, opts.projectKey);
-
-  // Aggregate deterministic signals across all fact packs.
-  const perPackSignals: Array<Record<Category, CategorySignal>> = packs.map((p) =>
-    finalizeSignals(detectSignals(p.text)),
-  );
   const combinedFactPack = packs.map((p) => p.text).join('\n\n---\n\n');
+  const signals = detectPageSignals(config.pages, combinedFactPack);
   const ctx: DepositCtx = {
     store,
     cfg,
@@ -145,23 +139,23 @@ export async function depositSessions(
     source: opts.kind,
     sessionIds: processed.map((p) => p.session.session_id),
     llmLog: [],
+    config,
   };
 
-  for (const category of CATEGORIES) {
-    const active = perPackSignals.some((s) => s[category].active);
-    const evidenceCount = perPackSignals.reduce((n, s) => n + s[category].evidence.length, 0);
-    if (!active) {
-      summary.categories.push(emptyTrace(category, evidenceCount));
+  for (const page of config.pages) {
+    const sig = signals[page.id] ?? { active: false, evidence: [] };
+    if (!sig.active) {
+      summary.pages.push(emptyTrace(page.id, sig.evidence.length));
       continue;
     }
-    let trace: CategoryTrace;
+    let trace: PageTrace;
     try {
-      trace = await runCategoryDag(ctx, category, combinedFactPack, evidenceCount);
+      trace = await runPageDag(ctx, page, combinedFactPack, sig.evidence.length);
     } catch (err: any) {
       trace = {
-        category,
+        page: page.id,
         signal_active: true,
-        evidence_count: evidenceCount,
+        evidence_count: sig.evidence.length,
         nodes: [{ name: 'extract', skipped: true, skip_reason: `error: ${String(err?.message ?? err).slice(0, 200)}` }],
         applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
         guards: [],
@@ -169,7 +163,7 @@ export async function depositSessions(
         tokens_out: 0,
       };
     }
-    summary.categories.push(trace);
+    summary.pages.push(trace);
     summary.totals.created += trace.applied.created;
     summary.totals.updated += trace.applied.updated;
     summary.totals.invalidated += trace.applied.invalidated;
@@ -179,9 +173,6 @@ export async function depositSessions(
     summary.totals.tokens_out += trace.tokens_out;
   }
   summary.totals.llm_calls = ctx.llmLog.length;
-
-  // Refresh canonical Markdown views from SQLite (source of truth).
-  writeAllMarkdown(store, cfg, opts.projectKey);
 
   // Mark processed sessions so re-runs are idempotent.
   for (const p of processed) {
@@ -205,13 +196,14 @@ export async function depositSessions(
       updated: summary.totals.updated,
       invalidated: summary.totals.invalidated,
       guards: summary.totals.guards,
-      categories: summary.categories.map((c) => ({
-        category: c.category,
-        signal: c.signal_active,
-        nodes: c.nodes.map((n) => (n.skipped ? `${n.name}:skipped` : n.name)),
-        tokens_in: c.tokens_in,
-        tokens_out: c.tokens_out,
-      })),
+      pages: summary.pages
+        .filter((p) => p.signal_active)
+        .map((p) => ({
+          page: p.page,
+          nodes: p.nodes.map((n) => (n.skipped ? `${n.name}:skipped` : n.name)),
+          tokens_in: p.tokens_in,
+          tokens_out: p.tokens_out,
+        })),
     },
   });
 
