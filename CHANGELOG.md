@@ -2,6 +2,22 @@
 
 本文件记录 Smarter Memory 所有值得注意的变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.1.0-alpha.2] - 2026-12-26
+
+### Added
+- **多宿主适配器层（`src/adapters/`）与 Antigravity 支持**：引入 `HarnessAdapter` 抽象（`codex` / `antigravity`），Antigravity 以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`，内含 `plugin.json`、扁平 `Stop` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 skill）安装；支持解析 Antigravity `transcript.jsonl`、只读查询 `conversation_summaries.db` 发现历史会话、以及 `AgyRunner`（`SMARTER_MEMORY_LLM=agy|auto`）。
+- **同源浅召回引导（`src/recall-instructions.ts`）**：注入 MCP `initialize.instructions`、Codex `~/.codex/AGENTS.md` 可逆托管块（支持 `--no-agents-md`）与 Antigravity `rules/AGENTS.md`。
+- **CLI 多宿主选项**：`install` / `uninstall` / `doctor` 支持 `--target codex|antigravity|all|auto`、`--gemini-home DIR`、`--no-agents-md`。
+
+### Changed
+- **项目数据目录改名为 `<project>/.smemory/`**：避免与全局 `~/.smarter-memory/` 同名撞车；`findProjectRoot` 同时跳过全局 `SMARTER_MEMORY_HOME`。
+- **`smarter-memory-ops` 技能升级**：新增从零到环境 Ready 的闭环 SOP（支持 npm 包安装与 `git clone` 本地构建双路径，涵盖 Codex 与 Antigravity）。
+
+### Fixed
+- `readSessionMeta` 改为 16KB 分块流式读取前 8 行（上限 4MB），修复真实 Codex `session_meta` >16KB 被截断导致冷启扫出 0 会话的问题。
+- 修复 `bootstrap --session` 参数未在 daemon `handleBootstrap` 生效的问题。
+- 修复 `codex-config.ts` 未识别 `experimental_bearer_token`（现脱敏显示为 `auth=bearer-token`）与 `doctor.ts` `probeDaemon === false` 死分支。
+
 ## [0.2.2] - 2026-12-26
 
 ### Changed
