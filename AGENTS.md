@@ -1,0 +1,15 @@
+# Repository Guidelines
+
+## Versioning & Release Policy (Hard Rule)
+
+- **Version = npm package version**: `package.json` `version` is the single source of truth (`src/version.ts` reads it dynamically) and strictly tracks the published npm package version (currently `0.1.0-alpha.1`).
+- **Do NOT bump version during normal iteration**: Regular feature PRs, bug fixes, refactors, and doc updates must **NOT** change `package.json` / `package-lock.json` `version` and must **NOT** publish to npm.
+- **Bump version only on explicit release**: Only increment version when a maintainer explicitly initiates an npm release, following `docs/maintenance.md §5`:
+  - Alpha prerelease progression: `0.1.0-alpha.1 -> 0.1.0-alpha.2 -> ...` (`npm version prerelease --preid=alpha`, publish with `--tag alpha`)
+  - Graduation to stable: `0.1.0-alpha.N -> 0.1.0`
+  - Post-stable SemVer: `patch` (fixes), `minor` (backward-compatible features), `major` (breaking changes)
+
+## Development & Verification
+
+- Keep changes minimal and run `npm test` before committing.
+- Check `docs/maintenance.md` for doc-sync mappings when changing external contracts or CLI/MCP/Hook behavior.
