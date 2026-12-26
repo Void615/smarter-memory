@@ -1,6 +1,6 @@
 {
   "name": "smarter-memory",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Smarter Memory — project-local, config-driven structured memory for Codex: 9-page page preset with per-page fields, Stop-hook generation into SQLite, page-catalog-first recall (memory_pages / memory_search / memory_edit), provenance and anti-rollback guards. All data stays in your project.",
   "license": "MIT",
   "author": "Yuxuan Yang (Void615) <2604978804@qq.com>",

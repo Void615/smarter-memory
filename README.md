@@ -6,8 +6,8 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · 单 npm 包 · 全本地
 
-> **状态**：v0.2.2（口径重构版 + 双 skill + 新 TUI）：SQLite 结构化条目 + 项目级 `.smemory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具；TUI 为左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维）。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
-> **npm 尚未发布**（发布暂缓）：请从源码构建，或 `npm pack` 本地安装。
+> **状态**：`0.1.0-alpha.2`（alpha 预发版）：SQLite 结构化条目 + 项目级 `.smemory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具 + Codex / Antigravity 双宿主适配器；TUI 为左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维）。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
+> **安装**：`npm install -g smarter-memory@alpha`（或从源码 `npm install && npm run build && npm link`）。
 
 ---
 
