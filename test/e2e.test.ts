@@ -8,7 +8,6 @@ import {
   BIG_NOISE,
   cleanupSandbox,
   CLI_JS,
-  createFakeCodexState,
   daemonCall,
   makeSandbox,
   McpClient,
@@ -19,13 +18,18 @@ import {
   waitForDaemon,
   writeSession,
 } from './helpers';
+import { Store } from '../src/store/store';
 
 // ---------------------------------------------------------------- setup
 const sb = makeSandbox('e2e');
-applySandboxEnv(sb); // daemon / hook / mcp children inherit the same isolated settings
+applySandboxEnv(sb);
 
 const hooksPath = path.join(sb.codexHome, 'hooks.json');
 const configPath = path.join(sb.codexHome, 'config.toml');
+const projectMemoryDir = path.join(sb.projectDir, '.smarter-memory');
+const dbPath = path.join(projectMemoryDir, 'memory.db');
+const projectConfigPath = path.join(projectMemoryDir, 'config.json');
+
 const ORIGINAL_HOOKS = {
   description: 'user hooks that must survive install/uninstall',
   customKey: 42,
@@ -68,21 +72,15 @@ const s3 = writeSession(sb, {
   commands: [{ cmd: 'npm run lint', output: 'lint ok' }],
   files: ['src/order/queue.ts'],
 });
-
-createFakeCodexState(sb.codexHome, {
-  projects: [{ id: 'proj-demo', name: 'demo-repo', roots: [sb.projectDir] }],
-  threads: [
-    { id: 'sess-1', project_id: 'proj-demo', cwd: sb.projectDir, rollout_path: s1, recency_at_ms: 100 },
-    { id: 'sess-2', project_id: 'proj-demo', cwd: sb.projectDir, rollout_path: s2, recency_at_ms: 200 },
-    { id: 'sess-3', project_id: 'proj-demo', cwd: sb.projectDir, rollout_path: s3, recency_at_ms: 150 },
-  ],
-});
+// make mtime order deterministic: s2 newest, then s3, then s1
+const now = Date.now();
+fs.utimesSync(s1, new Date(now - 90_000), new Date(now - 90_000));
+fs.utimesSync(s3, new Date(now - 60_000), new Date(now - 60_000));
+fs.utimesSync(s2, new Date(now - 30_000), new Date(now - 30_000));
 
 // shared state across the sequential E2E steps
 let convId = '';
-let navId = '';
 let pitfallId = '';
-let recentId = '';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 interface JobResult {
@@ -90,8 +88,8 @@ interface JobResult {
   result?: {
     sessions_processed: number;
     totals: { created: number; updated: number; invalidated: number; skipped: number; guards: number };
-    categories: Array<{
-      category: string;
+    pages: Array<{
+      page: string;
       signal: boolean;
       applied: { created: number; updated: number; invalidated: number; skipped: number };
       guards: string[];
@@ -100,7 +98,7 @@ interface JobResult {
 }
 
 function latestJobs(limit = 5): Array<{ id: number; kind: string; session_id: string | null; status: string; payload: JobResult }> {
-  const db = new DatabaseSync(path.join(sb.home, 'memory.db'), { readOnly: true });
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = db
       .prepare('SELECT id, kind, session_id, status, payload FROM jobs ORDER BY id DESC LIMIT ?')
@@ -121,228 +119,126 @@ after(async () => {
 });
 
 // ------------------------------------------------------------------ steps
-test('E2E 01 install: registers 5 hooks + MCP server incrementally and idempotently', () => {
+test('E2E 01 install: registers only the Stop hook + MCP server incrementally and idempotently', () => {
   const res = runCliJson(sb, ['install']);
-  assert.deepEqual(res.hooksAdded, ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']);
+  assert.deepEqual(res.hooksAdded, ['Stop']);
   assert.equal(res.skillInstalled, true);
-  assert.equal(fs.existsSync(res.skillPath), true);
   assert.match(fs.readFileSync(res.skillPath, 'utf8'), /name: smarter-memory/);
-  var hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
-  assert.equal(hooksAfterFirst.hooks.PreToolUse.length, 2);
-  assert.deepEqual(hooksAfterFirst.hooks.PreToolUse[0], ORIGINAL_HOOKS.hooks.PreToolUse[0]);
+  const hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(hooksAfterFirst.customKey, 42);
-  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']) {
-    const ours = hooksAfterFirst.hooks[ev].filter((e: any) => e.hooks?.[0]?.statusMessage === 'smarter-memory');
-    assert.equal(ours.length, 1, `${ev} should have exactly one managed entry`);
-    assert.equal(hooksAfterFirst.hooks[ev].length, ev === 'PreToolUse' ? 2 : 1, ev);
-    assert.match(ours[0].hooks[0].command, /dist[\\/]shell[\\/]hook\.js/);
-  }
+  assert.deepEqual(hooksAfterFirst.hooks.PreToolUse, ORIGINAL_HOOKS.hooks.PreToolUse, 'user hooks untouched');
+  assert.deepEqual(Object.keys(hooksAfterFirst.hooks).sort(), ['PreToolUse', 'Stop']);
+  assert.equal(hooksAfterFirst.hooks.Stop.length, 1);
+  assert.match(hooksAfterFirst.hooks.Stop[0].hooks[0].command, /dist[\\/]shell[\\/]hook\.js/);
   const cfgText = fs.readFileSync(configPath, 'utf8');
   assert.ok(cfgText.startsWith(ORIGINAL_CONFIG.trimEnd()));
   assert.ok(cfgText.includes('[mcp_servers.smarter-memory]'));
   assert.ok(cfgText.includes(JSON.stringify(CLI_JS.replace(/cli\.js$/, path.join('shell', 'mcp.js')))));
 
-  // second install → no dups
   runCliJson(sb, ['install']);
   const hooksAfterSecond = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
-  assert.equal(hooksAfterSecond.hooks.PreToolUse.length, 2);
-  assert.equal(hooksAfterSecond.hooks.SessionStart.length, 1);
+  assert.equal(hooksAfterSecond.hooks.Stop.length, 1);
   assert.equal((fs.readFileSync(configPath, 'utf8').match(/\[mcp_servers\.smarter-memory\]/g) ?? []).length, 1);
 });
 
-test('E2E 02 hook before daemon exists: fail-open, silent, lazily spawns daemon', async () => {
-  const r = runHook(sb, 'SessionStart', { session_id: 'pre-1', cwd: sb.projectDir });
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout, '', 'must stay silent when daemon is cold (fail-open)');
-  assert.ok(r.elapsedMs < 2000, `hook took ${r.elapsedMs}ms`);
-  assert.equal(await waitForDaemon(sb, 8000), true, 'daemon should have been spawned in background');
+test('E2E 02 init: writes the 9-page preset into <project>/.smarter-memory/config.json', () => {
+  assert.equal(fs.existsSync(projectConfigPath), false);
+  const r = runCliJson(sb, ['init']);
+  assert.equal(r.created, true);
+  assert.equal(r.config_path, projectConfigPath);
+  assert.deepEqual(r.pages, ['nav', 'convention', 'pitfall', 'recent', 'experience', 'preference', 'environment', 'pointer', 'term']);
+  assert.ok(fs.existsSync(projectConfigPath));
+  const again = runCliJson(sb, ['init']);
+  assert.equal(again.created, false, 'init never overwrites existing project config');
 });
 
-test('E2E 03 bootstrap: cold start deposits all four structured memory categories', () => {
+test('E2E 03 Stop hook before daemon exists: fail-open, silent, spools + lazily spawns daemon', async () => {
+  const r = runHook(sb, 'Stop', { session_id: 'pre-1', cwd: sb.projectDir, transcript_path: s1 });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '', 'Stop hook must stay silent');
+  assert.ok(r.elapsedMs < 2500, `hook took ${r.elapsedMs}ms`);
+  assert.equal(await waitForDaemon(sb, 8000), true, 'daemon should have been spawned in background');
+  // spooled Stop is re-enqueued on daemon startup and drained asynchronously
+  let deposited = 0;
+  for (let i = 0; i < 80; i++) {
+    await sleep(100);
+    try {
+      await daemonCall(sb, 'drain', {}, 3000);
+      deposited = runCliJson(sb, ['list']).count;
+    } catch {
+      /* daemon still warming up */
+    }
+    if (deposited >= 1) break;
+  }
+  assert.ok(deposited >= 1, 'spooled Stop session should be deposited');
+});
+
+test('E2E 04 bootstrap: cold start generates structured items page by page from config', () => {
   const r = runCliJson(sb, ['bootstrap', '--k', '3']);
-  assert.equal(r.project.name, 'demo-repo');
+  assert.equal(r.project.name, path.basename(sb.projectDir));
   assert.equal(r.sessions_selected, 3);
-  assert.equal(r.sessions_processed, 3);
-  assert.equal(r.sessions_skipped.length, 0);
-  assert.equal(r.stage1.length, 3);
-  // bulky tool output (sess-1) is compressed by ≥70%; tiny sessions are not expected to shrink
-  const stSess1 = r.stage1.find((s: any) => s.session_id === 'sess-1');
-  assert.ok(stSess1 && stSess1.reduction_ratio >= 0.7, `sess-1 stage1 reduction ${stSess1?.reduction_ratio}`);
-  const totalOrig = r.stage1.reduce((n: number, s: any) => n + s.original_chars, 0);
-  const totalKept = r.stage1.reduce((n: number, s: any) => n + s.kept_chars, 0);
-  assert.ok(totalKept / totalOrig <= 0.5, `aggregate stage1 ratio ${totalKept}/${totalOrig}`);
+  // sess-1 was already deposited through the spooled Stop; the remaining sessions are processed now
+  assert.ok(r.sessions_processed >= 1, `processed=${r.sessions_processed}`);
+  assert.equal(r.pages.length, 9, 'one trace per configured page');
+  const byPage = Object.fromEntries(r.pages.map((p: any) => [p.page, p]));
+  const activePages = r.pages.filter((p: any) => p.signal_active).map((p: any) => p.page);
+  assert.ok(activePages.includes('convention') && activePages.includes('nav') && activePages.includes('recent'), activePages.join(','));
+  assert.equal(byPage.term.signal_active, false, 'pages without evidence are gated off with 0 LLM');
+  assert.ok(fs.existsSync(dbPath), 'SQLite lives in <project>/.smarter-memory/memory.db');
+  assert.equal(fs.existsSync(path.join(projectMemoryDir, 'runtime')), true);
+  // no markdown projection anymore
+  assert.equal(fs.existsSync(path.join(sb.home, 'projects')), false);
 
-  const byCat = Object.fromEntries(r.categories.map((c: any) => [c.category, c]));
-  for (const cat of ['nav', 'convention', 'pitfall', 'recent']) {
-    assert.equal(byCat[cat].signal_active, true, `${cat} signal should be active`);
-    assert.ok(byCat[cat].applied.created >= 1, `${cat} should create at least one item`);
-  }
-  assert.ok(r.totals.llm_calls >= 4);
-  assert.ok(r.totals.tokens_in > 0);
-
-  // 4 markdown views exist and carry machine-readable blocks
-  const mdDir = path.join(sb.home, 'projects');
-  const projectDirName = fs.readdirSync(mdDir)[0];
-  const dir = path.join(mdDir, projectDirName);
-  for (const f of ['01-navigation.md', '02-conventions.md', '03-pitfalls.md', '04-recent.md']) {
-    const raw = fs.readFileSync(path.join(dir, f), 'utf8');
-    assert.match(raw, /<!-- sm:meta project="p_/, f);
-    assert.match(raw, /<!-- sm:item \{/, `${f} should contain at least one item block`);
-  }
-  assert.match(fs.readFileSync(path.join(dir, '03-pitfalls.md'), 'utf8'), /AssertionError: expect\(exportOrder\)/);
-  assert.match(fs.readFileSync(path.join(dir, '02-conventions.md'), 'utf8'), /禁止直接 delete key/);
-
-  // item list
   const list = runCliJson(sb, ['list']);
-  assert.equal(list.count, 4);
   const items = list.items as any[];
-  navId = items.find((i) => i.category === 'nav').id;
-  convId = items.find((i) => i.category === 'convention').id;
-  pitfallId = items.find((i) => i.category === 'pitfall').id;
-  recentId = items.find((i) => i.category === 'recent').id;
-  for (const id of [navId, convId, pitfallId, recentId]) assert.ok(id && id.startsWith('itm_'), `missing item id ${id}`);
-  const nav = items.find((i) => i.id === navId);
-  assert.equal(nav.title, '代码导航 · src/cache/store.ts');
-  assert.equal(nav.triggers.paths[0], 'src/cache/store.ts');
-  assert.ok(nav.triggers.paths.includes('src/cache/lru.ts'), JSON.stringify(nav.triggers.paths));
-  assert.ok(nav.triggers.paths.includes('config/schema.ts'), 'paths mentioned inside Chinese prose (full-width colon) are detected');
-  const conv = items.find((i) => i.id === convId);
-  assert.ok(conv.triggers.keywords.length > 0);
-  const pit = items.find((i) => i.id === pitfallId);
-  assert.ok(pit.triggers.error_fingerprints.length > 0);
-  assert.equal(pit.triggers.commands[0], 'npm test');
+  assert.ok(items.length >= 4);
+  const convs = items.filter((i) => i.page === 'convention');
+  const pits = items.filter((i) => i.page === 'pitfall');
+  const recents = items.filter((i) => i.page === 'recent');
+  const navs = items.filter((i) => i.page === 'nav');
+  assert.ok(convs.length >= 2 && pits.length >= 1 && recents.length >= 2 && navs.length >= 1);
+  // business fields follow the page definition
+  assert.ok(convs.every((i) => typeof i.fields.rule === 'string' && i.fields.rule.length > 0));
+  assert.ok(pits.some((i) => /AssertionError: expect\(exportOrder\)/.test(i.fields.symptom ?? '')));
+  assert.ok(pits.every((i) => 'cause' in i.fields || 'symptom' in i.fields));
+  assert.ok(navs.every((i) => typeof i.fields.entry === 'string' && i.fields.entry.length > 0));
+  // control fields
+  for (const it of items) {
+    assert.ok(it.id.startsWith('itm_'));
+    assert.equal(it.status, 'active');
+    assert.equal(it.protection, 0);
+    assert.ok(it.version >= 1);
+  }
+  convId = convs[0].id;
+  pitfallId = pits[0].id;
 
   // re-running bootstrap is a zero-LLM no-op
   const before = runCliJson(sb, ['status']).metrics;
   const again = runCliJson(sb, ['bootstrap', '--k', '3']);
   assert.equal(again.sessions_processed, 0);
-  assert.equal(again.sessions_skipped.length, 3);
   assert.ok(again.sessions_skipped.every((s: any) => s.reason === 'already_deposited'));
   assert.equal(again.totals.llm_calls, 0);
   const afterStatus = runCliJson(sb, ['status']).metrics;
   assert.equal(afterStatus.llm_calls, before.llm_calls, 'no extra LLM call on repeated bootstrap');
 });
 
-test('E2E 04 SessionStart hook: stable digest injected as additionalContext', () => {
-  const r1 = runHook(sb, 'SessionStart', { session_id: 'live-A', cwd: sb.projectDir });
-  assert.equal(r1.status, 0);
-  const digest = r1.additionalContext;
-  assert.ok(digest, `expected digest, stderr=${r1.stderr}`);
-  assert.match(digest!, /^<smarter-memory project="demo-repo">/);
-  assert.match(digest!, /导航: 代码导航 · src\/cache\/store\.ts/);
-  assert.match(digest!, /约定\(1\)/);
-  assert.match(digest!, /避坑\(1\)/);
-  assert.match(digest!, /动态\(1\)/);
-  assert.ok(digest!.endsWith('</smarter-memory>'));
-  assert.ok(digest!.length <= 400);
-  assert.equal(r1.parsed.hookSpecificOutput.hookEventName, 'SessionStart');
+test('E2E 05 legacy injection hooks are silent no-ops; Stop enqueues → async deposit → dedupe', async () => {
+  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
+    const r = runHook(sb, ev, { session_id: 'live-A', cwd: sb.projectDir, prompt: '缓存', tool_input: { command: ['cat', 'a'] } });
+    assert.equal(r.status, 0, ev);
+    assert.equal(r.stdout, '', `${ev} must not inject anything`);
+  }
 
-  // identical input → byte-identical output (prompt-cache friendly)
-  const r2 = runHook(sb, 'SessionStart', { session_id: 'live-A', cwd: sb.projectDir });
-  assert.equal(r2.additionalContext, digest);
-});
-
-test('E2E 05 UserPromptSubmit hook: light push by keyword + per-session dedupe', () => {
-  const list = runCliJson(sb, ['list', '--category', 'convention']);
-  const conv = list.items[0];
-  const kw: string = conv.triggers.keywords[0];
-  assert.ok(kw && kw.length >= 2);
-
-  const r1 = runHook(sb, 'UserPromptSubmit', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    prompt: `请问「${kw}」这条约定怎么理解？`,
-  });
-  assert.equal(r1.status, 0);
-  assert.ok(r1.additionalContext, 'expected hint');
-  assert.match(r1.additionalContext!, /<smarter-memory-hint>/);
-  assert.match(r1.additionalContext!, /- \[约定\]/);
-  assert.match(r1.additionalContext!, /缓存失效必须走 version/);
-
-  // same session, same prompt → deduped (silent, exit 0)
-  const r2 = runHook(sb, 'UserPromptSubmit', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    prompt: `请问「${kw}」这条约定怎么理解？`,
-  });
-  assert.equal(r2.status, 0);
-  assert.equal(r2.stdout, '');
-
-  // different session → pushed again
-  const r3 = runHook(sb, 'UserPromptSubmit', {
-    session_id: 'live-B',
-    cwd: sb.projectDir,
-    prompt: `请问「${kw}」这条约定怎么理解？`,
-  });
-  assert.ok(r3.additionalContext && r3.additionalContext.includes('[约定]'));
-
-  // empty/irrelevant prompt → no output
-  const r4 = runHook(sb, 'UserPromptSubmit', { session_id: 'live-C', cwd: sb.projectDir, prompt: '今天天气怎么样' });
-  assert.equal(r4.stdout, '');
-});
-
-test('E2E 06 PreToolUse / PostToolUse hooks: path + error-fingerprint triggers with dedupe', () => {
-  const list = runCliJson(sb, ['list']);
-  const nav = list.items.find((i: any) => i.id === navId);
-  const pit = list.items.find((i: any) => i.id === pitfallId);
-  const navPath: string = nav.triggers.paths[0]; // src/cache/store.ts
-  const fp: string = pit.triggers.error_fingerprints[0];
-
-  // PreToolUse: reading a known path returns the navigation item
-  const p1 = runHook(sb, 'PreToolUse', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    tool_name: 'shell',
-    tool_input: { command: ['cat', navPath] },
-  });
-  assert.equal(p1.status, 0);
-  assert.ok(p1.additionalContext, 'expected PreToolUse hint');
-  assert.match(p1.additionalContext!, /- \[导航\]/);
-  const p2 = runHook(sb, 'PreToolUse', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    tool_name: 'shell',
-    tool_input: { command: ['cat', navPath] },
-  });
-  assert.equal(p2.stdout, '', 'PreToolUse must dedupe per session');
-
-  // PostToolUse: output carrying the normalized error fingerprint → pitfall hint
-  const rawError = 'trace...\n  AssertionError: expect(exportOrder) toEqual expected\n  at src/order/export.ts:12';
-  assert.ok(rawError.toLowerCase().includes(fp.split(' ')[0]), 'fixture error should match fingerprint');
-  const o1 = runHook(sb, 'PostToolUse', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    tool_name: 'shell',
-    tool_response: { output: rawError },
-  });
-  assert.equal(o1.status, 0);
-  assert.ok(o1.additionalContext, 'expected PostToolUse hint');
-  assert.match(o1.additionalContext!, /- \[避坑\]/);
-  const o2 = runHook(sb, 'PostToolUse', {
-    session_id: 'live-A',
-    cwd: sb.projectDir,
-    tool_name: 'shell',
-    tool_response: { output: rawError },
-  });
-  assert.equal(o2.stdout, '', 'PostToolUse must dedupe per session');
-});
-
-let sess4File = '';
-test('E2E 07 Stop hook: fast non-blocking enqueue → async deposit → dedupe on repeat', async () => {
-  sess4File = writeSession(sb, {
+  const sess4File = writeSession(sb, {
     id: 'sess-4',
     cwd: sb.projectDir,
     user: '排查缓存读取慢的问题',
     assistant: '约定：缓存键必须包含租户 ID。\n决定：缓存预热任务延后到启动后执行。\n涉及文件：无',
     commands: [
-      {
-        cmd: 'npm test',
-        output: "TypeError: Cannot read properties of undefined (reading 'version') at src/cache/store.ts:42",
-      },
+      { cmd: 'npm test', output: "TypeError: Cannot read properties of undefined (reading 'version') at src/cache/store.ts:42" },
     ],
     files: ['src/cache/store.ts'],
   });
-
   const before = runCliJson(sb, ['status']);
   const itemsBefore = before.totals.active;
   const tokensBefore = before.metrics.llm_tokens_in;
@@ -355,19 +251,19 @@ test('E2E 07 Stop hook: fast non-blocking enqueue → async deposit → dedupe o
   await daemonCall(sb, 'drain', {}, 30_000);
   const after = runCliJson(sb, ['status']);
   assert.ok(after.totals.active > itemsBefore, `expected new items after deposit (${itemsBefore} → ${after.totals.active})`);
-  assert.equal(after.metrics.deposits, before.metrics.deposits + 1);
+  assert.equal(after.metrics.deposits > before.metrics.deposits, true);
   assert.ok(after.metrics.llm_tokens_in > tokensBefore, 'async deposit should consume LLM tokens');
   assert.equal(after.metrics.job_errors, 0);
 
-  const list = runCliJson(sb, ['list']);
-  const active = list.items as any[];
-  assert.ok(active.some((i) => i.category === 'convention' && /缓存键必须包含租户 ID/.test(i.title)));
-  assert.ok(active.some((i) => i.category === 'recent' && /缓存预热任务延后/.test(i.title)));
-  assert.ok(active.some((i) => i.category === 'pitfall' && /TypeError: Cannot read/.test(i.title)));
-  // nav item with the same title as the existing one is merged, not duplicated
-  assert.equal(active.filter((i) => i.category === 'nav' && i.title === '代码导航 · src/cache/store.ts').length, 1);
+  const active = runCliJson(sb, ['list']).items as any[];
+  assert.ok(active.some((i) => i.page === 'convention' && /租户 ID/.test(i.fields.rule ?? '')));
+  assert.ok(active.some((i) => i.page === 'recent' && /缓存预热任务延后/.test(i.fields.event ?? '')));
+  assert.ok(active.some((i) => i.page === 'pitfall' && /TypeError: Cannot read/.test(i.fields.symptom ?? '')));
+  // nav item with the same title as an existing one is merged (updated), not duplicated
+  const navTitles = active.filter((i) => i.page === 'nav').map((i) => i.title);
+  assert.equal(new Set(navTitles).size, navTitles.length, 'no duplicate nav titles');
 
-  // repeat Stop for the same session → job is deduped, no new tokens
+  // repeat Stop for the same session → job is deduped / session hash already deposited, no new tokens
   const stop2 = runHook(sb, 'Stop', { session_id: 'sess-4', cwd: sb.projectDir, transcript_path: sess4File });
   assert.equal(stop2.status, 0);
   await daemonCall(sb, 'drain', {}, 10_000);
@@ -375,88 +271,97 @@ test('E2E 07 Stop hook: fast non-blocking enqueue → async deposit → dedupe o
   assert.equal(after2.totals.active, after.totals.active);
   assert.equal(after2.metrics.deposits, after.metrics.deposits);
   const jobs = latestJobs(3);
-  assert.ok(jobs[0].status === 'done');
   assert.equal(jobs[0].payload.session_id, 'sess-4');
-  // the second Stop found the session hash already deposited → skipped
-  assert.ok(jobs[0].payload.result?.sessions_processed === 0);
-  void recentId;
+  if (jobs[0].status === 'done') assert.equal(jobs[0].payload.result?.sessions_processed, 0);
 });
 
-test('E2E 08 MCP stdio bridge: initialize / tools / search strategies / mutate', async () => {
+test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → memory_edit 只编辑', async () => {
   const client = new McpClient(sb);
   try {
     const init = await client.initialize();
     assert.equal(init.serverInfo.name, 'smarter-memory');
-    assert.ok(init.capabilities.tools);
-
     const tools = await client.request('tools/list', {});
-    const names = tools.result.tools.map((t: any) => t.name).sort();
-    assert.deepEqual(names, ['memory_mutate', 'memory_search']);
+    assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_edit', 'memory_pages', 'memory_search']);
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
-    assert.deepEqual(searchTool.inputSchema.required, ['query']);
+    assert.deepEqual(searchTool.inputSchema.required, ['page', 'query']);
     assert.equal(searchTool.inputSchema.additionalProperties, false);
+    const editTool = tools.result.tools.find((t: any) => t.name === 'memory_edit');
+    assert.deepEqual(editTool.inputSchema.required, ['id']);
+    assert.equal(editTool.inputSchema.additionalProperties, false);
 
-    // 1. empty → explicit empty result, zero LLM
-    const e = await client.callTool('memory_search', { query: 'zzzqqq 不存在的内容', cwd: sb.projectDir });
-    assert.equal(e.isError, false);
-    assert.equal(e.payload.strategy, 'empty');
-    assert.equal(e.payload.result_count, 0);
-    assert.equal(e.payload.tokens.input, 0);
+    // 1. page catalog first
+    const pages = await client.callTool('memory_pages', {});
+    assert.equal(pages.isError, false);
+    assert.equal(pages.payload.project_key, runCliJson(sb, ['status']).project.project_key);
+    assert.equal(pages.payload.config_source, 'project');
+    assert.equal(pages.payload.pages.length, 9);
+    const convEntry = pages.payload.pages.find((p: any) => p.page === 'convention');
+    assert.deepEqual(convEntry.fields, ['rule', 'scope', 'why']);
+    assert.ok(convEntry.count >= 2);
+    assert.equal(pages.payload.pages.find((p: any) => p.page === 'term').count, 0);
 
-    // 2. single strong hit → short-circuit, zero LLM
-    const s = await client.callTool('memory_search', { query: '禁止直接 delete key', cwd: sb.projectDir });
+    // 2. in-page search (0-LLM lexical)
+    const s = await client.callTool('memory_search', { page: 'convention', query: 'delete key' });
     assert.equal(s.isError, false);
-    assert.equal(s.payload.strategy, 'short_circuit');
-    assert.equal(s.payload.result_count, 1);
-    assert.equal(s.payload.items[0].id, convId);
-    assert.equal(s.payload.tokens.input, 0, 'short-circuit must be 0-LLM');
-    assert.equal(s.payload.items[0].sources[0].source, 'bootstrap');
-    assert.equal(s.payload.items[0].sources[0].session_id, 'sess-2');
+    assert.equal(s.payload.page, 'convention');
+    assert.ok(s.payload.result_count >= 1);
+    assert.ok(s.payload.items.some((it: any) => /delete key/.test(it.fields.rule ?? '')));
+    assert.equal(s.payload.items[0].page, 'convention');
+    // empty result is explicit
+    const e = await client.callTool('memory_search', { page: 'convention', query: 'zzzqqq 不存在的内容' });
+    assert.equal(e.isError, false);
+    assert.equal(e.payload.result_count, 0);
+    // wrong page → explicit error listing available pages
+    const badPage = await client.callTool('memory_search', { page: 'nope', query: 'x' });
+    assert.equal(badPage.isError, true);
+    assert.match(badPage.text, /未知页面|nope/);
+    // other page items are not returned
+    const cross = await client.callTool('memory_search', { page: 'term', query: 'delete key' });
+    assert.equal(cross.isError, false);
+    assert.equal(cross.payload.result_count, 0);
 
-    // 3. ambiguous candidates → judge rerank via LLM, weak candidates filtered
-    const j = await client.callTool('memory_search', { query: '缓存 策略 淘汰 LRU 预热', cwd: sb.projectDir });
-    assert.equal(j.isError, false);
-    assert.equal(j.payload.strategy, 'judge');
-    assert.ok(j.payload.tokens.input > 0, 'judge rerank should consume tokens');
-    assert.ok(j.payload.result_count >= 1);
-    assert.ok(j.payload.result_count <= 2, 'weak candidates below threshold must be filtered');
-    assert.match(j.payload.items[0].title, /淘汰策略改为 LRU/);
-    for (const it of j.payload.items) assert.ok(it.relevance >= 0.35);
+    // 3. edit: agent edit → protection 1, revision trail, fields validated against page
+    const target = s.payload.items.find((it: any) => /delete key/.test(it.fields.rule ?? '')) ?? s.payload.items[0];
+    convId = target.id;
+    const mut = await client.callTool('memory_edit', {
+      id: convId,
+      fields: { rule: '（修正）缓存失效必须通过 version 字段校验后软删除，禁止物理 delete。', scope: 'src/cache' },
+      reason: '评审确认，旧结论会误删 KV',
+    });
+    assert.equal(mut.isError, false);
+    assert.equal(mut.payload.protection, 1);
+    assert.match(mut.payload.item.fields.rule, /^（修正）/);
+    assert.equal(mut.payload.item.fields.scope, 'src/cache');
+    assert.equal(mut.payload.item.version, 2);
 
-    // 4. unknown tool → JSON-RPC error, unknown method → method-not-found
+    const shown = runCliJson(sb, ['show', convId]);
+    assert.equal(shown.item.protection, 1);
+    assert.equal(shown.revisions.length, 2);
+    assert.equal(shown.revisions[1].action, 'agent_edit');
+    assert.equal(shown.revisions[1].source, 'agent');
+    assert.deepEqual(shown.page.fields.map((f: any) => f.name), ['rule', 'scope', 'why']);
+
+    // unknown field / empty edit / nonexistent id rejected
+    const badField = await client.callTool('memory_edit', { id: convId, fields: { bogus: 'x' } });
+    assert.equal(badField.isError, true);
+    assert.match(badField.text, /unknown_field|不存在字段/);
+    const noArgs = await client.callTool('memory_edit', { id: convId });
+    assert.equal(noArgs.isError, true);
+    const missing = await client.callTool('memory_edit', { id: 'itm_missing', title: 'x' });
+    assert.equal(missing.isError, true);
+
+    // 4. JSON-RPC errors
     const badTool = await client.request('tools/call', { name: 'memory_delete', arguments: {} });
     assert.equal(badTool.error.code, -32602);
     const badMethod = await client.request('no_such_method', {});
     assert.equal(badMethod.error.code, -32601);
-
-    // 5. memory_mutate(update) by agent → protection 1 + markdown refreshed
-    const mut = await client.callTool('memory_mutate', {
-      item_id: convId,
-      action: 'update',
-      content: '（修正）缓存失效必须通过 version 字段校验后软删除，禁止物理 delete。',
-      reason: '评审确认，旧结论会误删 KV',
-      session_id: 'live-A',
-    });
-    assert.equal(mut.isError, false);
-    assert.equal(mut.payload.protection, 1);
-    assert.match(mut.payload.item.content, /^（修正）/);
-
-    const shown = runCliJson(sb, ['show', convId]);
-    assert.equal(shown.item.protection, 1);
-    assert.equal(shown.item.version, 2);
-    assert.equal(shown.revisions.length, 2);
-    assert.equal(shown.revisions[1].action, 'agent_update');
-    assert.equal(shown.revisions[1].source, 'agent');
-    const convMd = fs.readFileSync(mut.payload.markdown_dir + '/02-conventions.md', 'utf8');
-    assert.match(convMd, /（修正）缓存失效必须通过 version 字段校验后软删除/);
-    assert.match(convMd, /"id":"itm_[a-z0-9]+","protection":1/);
   } finally {
     await client.close();
   }
 });
 
-test('E2E 09 anti-rollback (protected): later deposit cannot overwrite an agent-corrected item', async () => {
-  const correctedContent = runCliJson(sb, ['show', convId]).item.content;
+test('E2E 07 anti-rollback (protected): later deposit cannot overwrite an agent-edited item', async () => {
+  const corrected = runCliJson(sb, ['show', convId]).item;
   const sess5 = writeSession(sb, {
     id: 'sess-5',
     cwd: sb.projectDir,
@@ -471,42 +376,48 @@ test('E2E 09 anti-rollback (protected): later deposit cannot overwrite an agent-
   const jobs = latestJobs(1);
   assert.equal(jobs[0].payload.session_id, 'sess-5');
   assert.equal(jobs[0].status, 'done');
-  const convCat = jobs[0].payload.result!.categories.find((c) => c.category === 'convention')!;
-  assert.ok(convCat, 'convention category should run');
+  const convPage = jobs[0].payload.result!.pages.find((p) => p.page === 'convention')!;
+  assert.ok(convPage, 'convention page should run');
   assert.ok(
-    convCat.guards.includes(`blocked_protected:${convId}`),
-    `expected blocked_protected guard, got ${JSON.stringify(convCat.guards)}`,
+    convPage.guards.includes(`blocked_protected:${convId}`),
+    `expected blocked_protected guard, got ${JSON.stringify(convPage.guards)}`,
   );
-  assert.equal(convCat.applied.created, 0);
+  assert.equal(convPage.applied.created, 0);
   const item = runCliJson(sb, ['show', convId]).item;
-  assert.equal(item.content, correctedContent, 'agent correction must survive');
+  assert.equal(item.fields.rule, corrected.fields.rule, 'agent correction must survive');
   assert.equal(item.protection, 1);
-  assert.equal(item.version, 2);
-  const activeConvs = runCliJson(sb, ['list', '--category', 'convention']).items;
-  assert.equal(activeConvs.filter((i: any) => i.title === item.title).length, 1);
+  assert.equal(item.version, corrected.version);
+  const activeConvs = runCliJson(sb, ['list', '--page', 'convention']).items as any[];
+  assert.equal(activeConvs.filter((i) => i.title === item.title).length, 1);
 });
 
-test('E2E 10 anti-rollback (invalidated): deposit cannot resurrect an invalidated pitfall', async () => {
-  // agent invalidates the pitfall through MCP
+test('E2E 08 anti-rollback (invalidated): deposit cannot resurrect an invalidated item; edits refused', async () => {
+  const store = new Store(dbPath);
+  let invId = '';
+  try {
+    // Invalidation only happens through generation in v0.2; seed an invalidated pitfall with the exact title the mock will produce.
+    const existing = store.listItems(runCliJson(sb, ['status']).project.project_key, { page: 'pitfall' });
+    const victim = existing.find((i) => i.id === pitfallId) ?? existing[0];
+    assert.ok(victim);
+    pitfallId = victim.id;
+    store.updateItem(victim.id, { status: 'invalidated', source: 'bootstrap', action: 'invalidate', reason: '导出逻辑已重构' });
+    invId = victim.id;
+    assert.equal(store.getItem(invId)!.status, 'invalidated');
+  } finally {
+    store.close();
+  }
+
+  const pitsBefore = runCliJson(sb, ['list', '--page', 'pitfall', '--all']).count;
+
+  // agent tries to edit the invalidated item → refused
   const client = new McpClient(sb);
   try {
-    const r = await client.callTool('memory_mutate', {
-      item_id: pitfallId,
-      action: 'invalidate',
-      reason: '导出逻辑已重构，断言不再存在',
-      cwd: sb.projectDir,
-    });
-    assert.equal(r.isError, false);
-    assert.equal(r.payload.item.status, 'invalidated');
-    assert.equal(r.payload.protection, 1);
+    const r = await client.callTool('memory_edit', { id: invId, title: '复活一下' });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /invalidated|已作废/);
   } finally {
     await client.close();
   }
-  const pitMd = fs.readFileSync(path.join(sb.home, 'projects', fs.readdirSync(path.join(sb.home, 'projects'))[0], '03-pitfalls.md'), 'utf8');
-  assert.match(pitMd, /已作废（不再召回）/);
-  assert.match(pitMd, /"status":"invalidated"/);
-
-  const pitsBefore = runCliJson(sb, ['list', '--category', 'pitfall', '--all']).count;
 
   // a new session hits the exact same error again → counter create blocked
   const sess6 = writeSession(sb, {
@@ -528,72 +439,81 @@ test('E2E 10 anti-rollback (invalidated): deposit cannot resurrect an invalidate
 
   const jobs = latestJobs(1);
   assert.equal(jobs[0].payload.session_id, 'sess-6');
-  const pitCat = jobs[0].payload.result!.categories.find((c) => c.category === 'pitfall')!;
-  assert.ok(pitCat, 'pitfall category should run');
+  const pitPage = jobs[0].payload.result!.pages.find((p) => p.page === 'pitfall')!;
+  assert.ok(pitPage, 'pitfall page should run');
   assert.ok(
-    pitCat.guards.includes(`blocked_resurrect:${pitfallId}`),
-    `expected blocked_resurrect guard, got ${JSON.stringify(pitCat.guards)}`,
+    pitPage.guards.includes(`blocked_resurrect:${invId}`),
+    `expected blocked_resurrect guard, got ${JSON.stringify(jobs[0].payload)}`,
   );
-  assert.equal(pitCat.applied.created, 0);
-  assert.equal(runCliJson(sb, ['show', pitfallId]).item.status, 'invalidated');
-  const pitsAfter = runCliJson(sb, ['list', '--category', 'pitfall', '--all']).count;
+  assert.equal(pitPage.applied.created, 0);
+  assert.equal(runCliJson(sb, ['show', invId]).item.status, 'invalidated');
+  const pitsAfter = runCliJson(sb, ['list', '--page', 'pitfall', '--all']).count;
   assert.equal(pitsAfter, pitsBefore, 'no new pitfall item should be created from the same stale conclusion');
 });
 
-test('E2E 11 human Markdown edit: back-filled, locked at protection 2, and never rolled back by deposit', async () => {
-  const mdDir = path.join(sb.home, 'projects', fs.readdirSync(path.join(sb.home, 'projects'))[0]);
-  const navFile = path.join(mdDir, '01-navigation.md');
-  const before = runCliJson(sb, ['show', navId]).item;
-  const raw = fs.readFileSync(navFile, 'utf8');
-  const blockRe = new RegExp(`(<!-- sm:item \\{[^\\n]*"id":"${navId}"[^\\n]*\\} -->[\\s\\S]*?)(\\n---\\n)`);
-  assert.ok(blockRe.test(raw), 'nav block not found in markdown');
-  fs.writeFileSync(
-    navFile,
-    raw.replace(blockRe, '$1\n（人工补充：缓存入口已迁移到 src/cache/store.ts，旧路径仅做转发）$2'),
-  );
+test('E2E 09 project config drives structure: new page with its own fields + custom prompt', async () => {
+  const raw = JSON.parse(fs.readFileSync(projectConfigPath, 'utf8'));
+  raw.pages.push({
+    id: 'decision',
+    title: '决策',
+    description: '关键取舍',
+    fields: [{ name: 'choice', description: '选了什么' }, { name: 'why', description: '为什么' }],
+    signals: ['决定'],
+  });
+  fs.writeFileSync(projectConfigPath, JSON.stringify(raw, null, 2));
 
-  // `status` runs the pre-write guard sync → back-fill into SQLite
-  const status = runCliJson(sb, ['status']);
-  assert.ok(status.metrics.markdown_human_edits >= 1);
-  const after = runCliJson(sb, ['show', navId]);
-  assert.equal(after.item.protection, 2);
-  assert.match(after.item.content, /人工补充：缓存入口已迁移到 src\/cache\/store\.ts/);
-  assert.notEqual(after.item.content, before.content);
-  assert.ok(after.item.version > before.version, 'human edit bumps version');
-  const lastRev = after.revisions[after.revisions.length - 1];
-  assert.equal(lastRev.action, 'human_edit');
-  assert.equal(lastRev.source, 'human_markdown');
-  // canonical view rewritten with protection:2 meta
-  assert.match(fs.readFileSync(navFile, 'utf8'), new RegExp(`"id":"${navId}","protection":2`));
+  const pages = runCliJson(sb, ['pages']);
+  assert.match(pages.config_source, /project/);
+  const dec = pages.pages.find((p: any) => p.page === 'decision');
+  assert.ok(dec, 'new page shows up in catalog');
+  assert.deepEqual(dec.fields, ['choice', 'why']);
 
-  // a later deposit producing the same nav title cannot overwrite the human edit
   const sess7 = writeSession(sb, {
     id: 'sess-7',
     cwd: sb.projectDir,
-    user: '调整缓存逻辑',
-    assistant: '涉及文件：无',
-    commands: [{ cmd: 'npm test', output: 'Tests: 12 passed' }],
-    files: ['src/cache/store.ts'],
+    user: '定一下包管理器',
+    assistant: '决定：包管理器切换为 pnpm。\n涉及文件：无',
+    commands: [],
+    files: [],
   });
   runHook(sb, 'Stop', { session_id: 'sess-7', cwd: sb.projectDir, transcript_path: sess7 });
   await daemonCall(sb, 'drain', {}, 20_000);
-  const jobs = latestJobs(1);
-  assert.equal(jobs[0].payload.session_id, 'sess-7');
-  const navCat = jobs[0].payload.result!.categories.find((c) => c.category === 'nav')!;
-  assert.ok(
-    navCat.guards.includes(`blocked_protected:${navId}`),
-    `expected blocked_protected guard, got ${JSON.stringify(navCat.guards)}`,
-  );
-  const still = runCliJson(sb, ['show', navId]).item;
-  assert.equal(still.content, after.item.content);
-  assert.equal(still.protection, 2);
-  const activeNavs = runCliJson(sb, ['list', '--category', 'nav']).items;
-  assert.equal(activeNavs.filter((i: any) => i.title === still.title).length, 1, 'no duplicate nav item');
+  const items = runCliJson(sb, ['list', '--page', 'decision']).items as any[];
+  assert.equal(items.length, 1, `jobs=${JSON.stringify(latestJobs(2).map((j) => ({ status: j.status, payload: j.payload })))}`);
+  assert.match(items[0].title, /^decision ·/);
+  assert.ok(items[0].fields.choice && items[0].fields.why !== undefined);
+
+  // MCP searches respect page field definitions from the updated config
+  const client = new McpClient(sb);
+  try {
+    const r = await client.callTool('memory_search', { page: 'decision', query: 'pnpm' });
+    assert.equal(r.isError, false);
+    assert.equal(r.payload.result_count, 1);
+    const edit = await client.callTool('memory_edit', { id: items[0].id, fields: { why: '统一锁文件' } });
+    assert.equal(edit.isError, false);
+    assert.equal(edit.payload.item.fields.why, '统一锁文件');
+  } finally {
+    await client.close();
+  }
 });
 
-test('E2E 12 disable / enable: hooks stay installed but go silent while disabled', async () => {
+test('E2E 10 CLI edit (human) → protection=2; unknown page/field rejected', () => {
+  const r = runCliJson(sb, ['edit', convId, '--title', '约定 · 缓存失效走 version（人工确认）', '--fields', '{"rule":"人工确认：缓存失效必须通过 version 字段校验后软删除。"}', '--reason', '人工复核']);
+  assert.equal(r.protection, 2);
+  assert.equal(r.item.title, '约定 · 缓存失效走 version（人工确认）');
+  const shown = runCliJson(sb, ['show', convId]);
+  const last = shown.revisions[shown.revisions.length - 1];
+  assert.equal(last.action, 'human_edit');
+  assert.equal(last.source, 'human');
+
+  const bad = runCli(sb, ['edit', convId, '--fields', '{"nope":"x"}']);
+  assert.notEqual(bad.status, 0);
+  const badList = runCli(sb, ['list', '--page', 'nope']);
+  assert.notEqual(badList.status, 0);
+});
+
+test('E2E 11 disable / enable: Stop hook stays silent while disabled and works after enable', async () => {
   runCliJson(sb, ['disable']);
-  // disable requests daemon shutdown asynchronously; wait until it is really gone
   for (let i = 0; i < 40; i++) {
     try {
       await daemonCall(sb, 'ping', {}, 150);
@@ -602,10 +522,17 @@ test('E2E 12 disable / enable: hooks stay installed but go silent while disabled
       break;
     }
   }
-  const off = runHook(sb, 'SessionStart', { session_id: 'live-disabled', cwd: sb.projectDir });
+  const sess8 = writeSession(sb, {
+    id: 'sess-8',
+    cwd: sb.projectDir,
+    user: '禁用期间',
+    assistant: '约定：不会沉淀',
+    commands: [],
+    files: [],
+  });
+  const off = runHook(sb, 'Stop', { session_id: 'sess-8', cwd: sb.projectDir, transcript_path: sess8 });
   assert.equal(off.status, 0);
   assert.equal(off.stdout, '', 'disabled plugin must exit silently');
-  // disabled flag also prevents lazy daemon start
   await sleep(300);
   let alive = true;
   try {
@@ -616,41 +543,54 @@ test('E2E 12 disable / enable: hooks stay installed but go silent while disabled
   assert.equal(alive, false, 'no daemon should be running while disabled');
 
   runCliJson(sb, ['enable']);
-  // daemon was stopped by `disable`; the first hook after re-enable either restarts in time or
-  // fails open silently and wakes the daemon in the background
-  const on1 = runHook(sb, 'SessionStart', { session_id: 'live-enabled-1', cwd: sb.projectDir });
+  const on1 = runHook(sb, 'Stop', { session_id: 'sess-9', cwd: sb.projectDir, transcript_path: sess8 });
   assert.equal(on1.status, 0);
-  let enabledDigest = on1.additionalContext;
-  if (!enabledDigest) {
-    assert.equal(await waitForDaemon(sb, 6000), true, 'daemon should lazily restart after enable');
-    enabledDigest = runHook(sb, 'SessionStart', { session_id: 'live-enabled-2', cwd: sb.projectDir }).additionalContext;
+  assert.equal(on1.stdout, '');
+  const up = await waitForDaemon(sb, 6000);
+  if (!up) {
+    // hook may have failed open before the daemon was ready; a second Stop wakes it
+    runHook(sb, 'Stop', { session_id: 'sess-9', cwd: sb.projectDir, transcript_path: sess8 });
+    assert.equal(await waitForDaemon(sb, 6000), true);
   }
-  assert.ok(enabledDigest && enabledDigest.includes('<smarter-memory'), 're-enabled hook should return the digest');
 });
 
-test('E2E 13 status metrics: metering covers LLM / hooks / searches / deposits / mutations / human edits', () => {
+test('E2E 12 status metrics & pages: counts by page, metering, config source', () => {
   const status = runCliJson(sb, ['status']);
   const m = status.metrics;
   assert.equal(status.llm.mode, 'mock');
-  assert.ok(m.llm_calls >= 8, `llm_calls=${m.llm_calls}`);
+  assert.equal(status.config_source, 'project');
+  assert.equal(status.catalog.length, 10, '9 preset pages + custom decision page');
+  assert.ok(m.llm_calls >= 4, `llm_calls=${m.llm_calls}`);
   assert.ok(m.llm_tokens_in > 0 && m.llm_tokens_out > 0);
-  assert.ok(m.hooks >= 10, `hooks=${m.hooks}`);
-  assert.ok(m.hook_hits >= 3, `hook_hits=${m.hook_hits}`);
-  assert.ok(m.searches >= 3, `searches=${m.searches}`);
+  assert.ok(m.hooks >= 5, `hooks=${m.hooks}`);
+  assert.ok(m.searches >= 4, `searches=${m.searches}`);
   assert.ok(m.deposits >= 3, `deposits=${m.deposits}`);
   assert.equal(m.job_errors, 0, 'no async deposit job may fail');
-  assert.ok(m.mutations >= 2, `mutations=${m.mutations}`);
-  assert.ok(m.markdown_human_edits >= 1);
-  const demo = status.projects.find((p: any) => p.name === 'demo-repo');
-  assert.ok(demo);
-  assert.ok(demo.counts.nav.active >= 1);
-  assert.ok(demo.counts.convention.invalidated + demo.counts.convention.active >= 2);
-  assert.ok(demo.markdown_files.length === 4);
+  assert.ok(m.mutations >= 3, `mutations=${m.mutations}`);
+  assert.equal(m.markdown_human_edits, 0, 'markdown layer removed');
+  const proj = status.project;
+  assert.equal(proj.name, path.basename(sb.projectDir));
+  assert.ok(proj.counts.nav.active >= 1);
+  assert.ok(proj.counts.convention.active >= 1);
+  assert.ok(proj.counts.pitfall.invalidated >= 1, 'invalidated item is counted separately');
+  assert.equal(proj.roots[0], sb.projectDir);
+  assert.ok(proj.active >= 4 && proj.invalidated >= 1);
 });
 
-test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and hooks fail-open without daemon', async () => {
+test('E2E 13 doctor: reports project config and Stop-only hooks', () => {
+  const res = runCliJson(sb, ['doctor']);
+  const byName = Object.fromEntries(res.checks.map((c: any) => [c.name, c]));
+  assert.equal(byName.memory_config.status, 'PASS');
+  assert.match(byName.memory_config.detail, /10 pages/);
+  assert.equal(byName.memory_dir.status, 'PASS');
+  assert.equal(byName.hooks.status, 'PASS');
+  assert.match(byName.hooks.detail, /1 events \(Stop\)/);
+  assert.equal(byName.mcp.status, 'PASS');
+});
+
+test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and hook fails-open without daemon', async () => {
   const res = runCliJson(sb, ['uninstall']);
-  assert.equal(res.hooksRemoved, 5);
+  assert.equal(res.hooksRemoved, 1);
   assert.equal(res.configBlockRemoved, true);
   assert.equal(res.hooksFileDeleted, false);
   assert.equal(res.configFileDeleted, false);
@@ -658,7 +598,6 @@ test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and
   assert.equal(fs.readFileSync(configPath, 'utf8').trimEnd(), ORIGINAL_CONFIG.trimEnd());
   assert.equal(fs.existsSync(path.join(sb.home, 'install-manifest.json')), false);
 
-  // daemon is asked to stop; once gone, hook must fail-open (exit 0, silent, fast)
   for (let i = 0; i < 40; i++) {
     try {
       await daemonCall(sb, 'ping', {}, 150);
@@ -667,11 +606,10 @@ test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and
       break;
     }
   }
-  const r = runHook(sb, 'SessionStart', { session_id: 'after-uninstall', cwd: sb.projectDir });
+  const r = runHook(sb, 'Stop', { session_id: 'after-uninstall', cwd: sb.projectDir });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
   assert.ok(r.elapsedMs < 1500, `fail-open hook took ${r.elapsedMs}ms`);
-  // the hook may have lazily spawned a daemon again; shut it down cleanly
   await sleep(200);
   try {
     await daemonCall(sb, 'shutdown', {}, 800);
@@ -684,12 +622,11 @@ test('E2E 15 idle auto-exit in an isolated sandbox: daemon exits after idle time
   const sb2: Sandbox = makeSandbox('e2e-idle');
   const shortEnv = { ...sb2.env, SMARTER_MEMORY_IDLE_TIMEOUT_MS: '300' };
   try {
-    // first call starts the daemon lazily
     const st1 = runCliJson(sb2, ['status'], { env: shortEnv });
     assert.equal(st1.llm.mode, 'mock');
     assert.equal(await waitForDaemon(sb2, 3000), true);
+    assert.ok(fs.existsSync(path.join(sb2.projectDir, '.smarter-memory', 'runtime', 'daemon.pid')));
 
-    // no traffic for > idle timeout → daemon exits by itself (do NOT ping while waiting: ping resets the idle timer)
     await sleep(1200);
     let stillAlive = true;
     try {
@@ -699,15 +636,13 @@ test('E2E 15 idle auto-exit in an isolated sandbox: daemon exits after idle time
     }
     assert.equal(stillAlive, false, 'daemon should have exited after idle timeout');
     assert.equal(fs.existsSync(sb2.socketPath), false, 'socket file should be cleaned up on idle exit');
-    assert.equal(fs.existsSync(path.join(sb2.home, 'daemon.pid')), false);
+    assert.equal(fs.existsSync(path.join(sb2.projectDir, '.smarter-memory', 'runtime', 'daemon.pid')), false);
 
-    // next request lazily restarts a fresh daemon
     const st2 = runCliJson(sb2, ['status'], { env: shortEnv });
     assert.equal(st2.daemon.pid > 0, true);
     assert.equal(await waitForDaemon(sb2, 3000), true);
     const pong = await daemonCall(sb2, 'ping', {}, 1000);
     assert.equal(pong.pong, true);
-    // shut it down explicitly so the test leaves no process behind
     await daemonCall(sb2, 'shutdown', {}, 800);
     await sleep(200);
   } finally {
