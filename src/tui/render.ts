@@ -265,7 +265,7 @@ function memoryBody(state: UiState, width: number, bodyRows: number): Line[] {
   out.push(line(''));
   const available = Math.max(1, bodyRows - out.length);
   if (!list.length) {
-    out.push(...wrapLines('当前筛选条件下没有记忆。', width, '  '));
+    out.push(...wrapLines('当前筛选条件下没有记忆。', width, ''));
     out.push(...wrapLines('新记忆来自会话结束后的 Stop Hook 自动沉淀；也可在「5 配置与维护」中重新运行引导做一次冷启。', width, '  ', 'dim'));
     return out;
   }
@@ -571,7 +571,9 @@ function onboardingChecks(state: UiState, width: number): Line[] {
     return out;
   }
   if (state.onboarding.installing) out.push(line('正在安装 Stop hook、MCP 与 Codex skill…', 'yellow'));
-  for (const c of state.checks) out.push(...wrapLines(`[${c.status}] ${c.name.padEnd(14)} ${c.detail}`, width, '  ', checkTone(c.status)));
+  for (const c of state.checks) {
+    out.push(...wrapLines(`[${c.status}] ${c.name.padEnd(14)} ${c.detail}`, width, '  ', checkTone(c.status)));
+  }
   const hooks = state.checks.find((c) => c.name === 'hooks');
   const mcp = state.checks.find((c) => c.name === 'mcp');
   const skill = state.checks.find((c) => c.name === 'skill');
