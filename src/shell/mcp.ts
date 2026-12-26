@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as readline from 'node:readline';
 import { getConfig } from '../config';
 import { callDaemon } from '../daemon/client';
+import { RECALL_INSTRUCTIONS } from '../recall-instructions';
 import { VERSION } from '../version';
 
 const TOOLS = [
@@ -126,6 +127,7 @@ async function handleMessage(msg: any): Promise<void> {
         protocolVersion: requested,
         capabilities: { tools: {} },
         serverInfo: { name: 'smarter-memory', version: VERSION },
+        instructions: RECALL_INSTRUCTIONS,
       });
       return;
     }
