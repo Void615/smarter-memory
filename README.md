@@ -6,7 +6,7 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · 单 npm 包 · 全本地
 
-> **状态**：v0.2.2（口径重构版 + 双 skill + 新 TUI）：SQLite 结构化条目 + 项目级 `.smarter-memory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具；TUI 为左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维）。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
+> **状态**：v0.2.2（口径重构版 + 双 skill + 新 TUI）：SQLite 结构化条目 + 项目级 `.smemory/config.json` 结构预设 + 仅保留 Stop 生成钩子 + 页目录 → 页内检索召回 + 只编辑不新增/不直删的反馈工具；TUI 为左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维）。旧 v0.1 的 Markdown 投影与 5 事件注入已下线（见 [CHANGELOG.md](CHANGELOG.md)）。
 > **npm 尚未发布**（发布暂缓）：请从源码构建，或 `npm pack` 本地安装。
 
 ---
@@ -22,16 +22,16 @@
 
 | 特征 | 对你意味着什么 |
 | --- | --- |
-| **结构是可配置的初版预设** | 9 页 × 各自业务字段都写在 `.smarter-memory/config.json`，生成 prompt、输出 schema、字段校验、信号门控全部从这份配置派生（单一来源）；加一页 / 改字段 / 改 prompt 不用改引擎 |
+| **结构是可配置的初版预设** | 9 页 × 各自业务字段都写在 `.smemory/config.json`，生成 prompt、输出 schema、字段校验、信号门控全部从这份配置派生（单一来源）；加一页 / 改字段 / 改 prompt 不用改引擎 |
 | **条目 = 控制字段 + 业务字段** | 控制字段（`id/page/status/protection/version/use_count/时间戳`）由引擎维护；业务字段（如约定页的 `rule/scope/why`）由页定义声明，LLM 输出与编辑都必须落在声明字段内 |
 | **生成只用 1 个钩子** | 只有 `Stop`（会话结束入队），读路径完全 0-LLM、零注入、默认不写 `AGENTS.md` 等指令文件；daemon 挂了就 spool 落盘、懒启动补沉淀 |
 | **先看页目录，再页内检索** | `memory_pages` 告诉 agent 有哪些页、每页做什么与字段；`memory_search` 必须指定页，0-LLM 词法打分（标题 / 字段），不做复杂语义路由与跨页混检 |
 | **反馈只能编辑** | `memory_edit` 只改已有 active 条目的 title/fields；不新增、不删除、不直接作废；invalidated 条目拒绝编辑 |
 | **防回滚守卫** | agent 纠偏（`protection=1`）、人工修改（`2`）不被自动沉淀覆盖；已作废条目不复活；同名无保护 create 降级为 merge；守卫命中进 trace |
 | **全链路溯源** | 每次变更进 `revisions`（动作 / 来源 / 会话 / 前后快照）；`show` 可看条目字段定义与完整修订 |
-| **项目内稳定目录** | `<project>/.smarter-memory/` 存 `config.json`、`memory.db`、`runtime/`、`spool/`；不管项目是不是 git 仓库，不修改 `.gitignore` |
+| **项目内稳定目录** | `<project>/.smemory/` 存 `config.json`、`memory.db`、`runtime/`、`spool/`；不管项目是不是 git 仓库，不修改 `.gitignore` |
 | **复用本地 Codex provider** | 生成不带独立 API key：通过 `codex exec` 复用 `~/.codex/config.toml`（含自定义网关）与 `auth.json`；`SMARTER_MEMORY_LLM=mock` 可离线跑通 |
-| **配套 2 个 Codex Agent Skill** | `skills/smarter-memory/SKILL.md`（使用：`memory_pages → memory_search → memory_edit`）与 `skills/smarter-memory-ops/SKILL.md`（运维：CLI、调整 `.smarter-memory/config.json`、排障），随 `install` 写到 `~/.agents/skills/<name>/SKILL.md`，卸载按 manifest 精确还原或清理 |
+| **配套 2 个 Codex Agent Skill** | `skills/smarter-memory/SKILL.md`（使用：`memory_pages → memory_search → memory_edit`）与 `skills/smarter-memory-ops/SKILL.md`（运维：CLI、调整 `.smemory/config.json`、排障），随 `install` 写到 `~/.agents/skills/<name>/SKILL.md`，卸载按 manifest 精确还原或清理 |
 | **TUI + 一次性引导冷启** | `smarter-memory tui`：四步首次引导；主界面为左导航树 + 右内容（记忆浏览与行内编辑、`/` 页内或跨页检索、生成记录 trace、状态自检、运维） |
 
 ## 它不是什么
@@ -66,7 +66,7 @@ smarter-memory doctor             # 自检：codex 登录、hooks、mcp、skill�
 
 # 到你日常用 Codex 的项目目录
 cd /path/to/your/project
-smarter-memory init               # 写出 .smarter-memory/config.json（9 页预设；首次生成也会自动写）
+smarter-memory init               # 写出 .smemory/config.json（9 页预设；首次生成也会自动写）
 smarter-memory tui                # 推荐：首次引导（含一次性冷启）+ 查看/检索/编辑
 # 或只用 CLI：
 smarter-memory bootstrap --k 5    # 冷启：取最近 5 个会话逐页生成 L1 条目
@@ -113,7 +113,7 @@ smarter-memory uninstall                               # 还原 Codex 配置与 
 | **指针** | `pointer` | 去哪儿看：文档、看板、链接、ID | `name` / `loc` / `when` |
 | **术语** | `term` | 术语、缩写、内部系统名 | `term` / `meaning` / `alias` |
 
-每页还带 `description`（做什么）、`include` / `exclude`（收录边界）、`signals`（0-LLM 门控正则）；这些全部写在 `.smarter-memory/config.json`，可自由增删页、改字段、改 prompt。完整口径见 [docs/product.md](docs/product.md)。
+每页还带 `description`（做什么）、`include` / `exclude`（收录边界）、`signals`（0-LLM 门控正则）；这些全部写在 `.smemory/config.json`，可自由增删页、改字段、改 prompt。完整口径见 [docs/product.md](docs/product.md)。
 
 ## 30 秒看懂架构
 
@@ -121,7 +121,7 @@ smarter-memory uninstall                               # 还原 Codex 配置与 
 Codex Stop hook ──► hook.js（只入队，无输出）─┐
 Codex MCP（stdio，3 工具）──► mcp.js          ─┼─► 单项目 daemon（Unix Socket，懒启动，空闲 60s 退出）
 CLI / TUI ────────────────────────────────────┘        │
-                              <project>/.smarter-memory/ ├─ config.json（页 / 字段 / 规则 / prompt）
+                              <project>/.smemory/ ├─ config.json（页 / 字段 / 规则 / prompt）
                                                          ├─ memory.db（items / revisions / sessions / jobs / metrics）
                                                          └─ runtime/ · spool/
       生成：Stop 入队 → Stage1 压缩 → 逐页信号门控 → extract(→reconcile) → 守卫 apply
@@ -155,7 +155,7 @@ CLI / TUI ───────────────────────�
 | **M2 冷启与沉淀 DAG** | ✅ v0.1 | `bootstrap`、Stage1 压缩、逐页 DAG、防回滚守卫、Codex/Mock 双 Runner |
 | **M4 评测基础设施** | ✅ | `eval/`：SWE-Bench-CL + 本地 Codex config / openai / anthropic / mock + 三条件 + grader + 指标 + 离线 smoke |
 | **M5 TUI 与一次性引导** | ✅ v0.2.2 | 四步首次引导；左树 + 右内容四入口（记忆 / 生成记录 / 状态 / 运维）、行内编辑、页内与跨页检索 |
-| **v0.2 口径重构** | ✅ | 配置驱动 9 页预设；控制字段/业务字段；项目内 `.smarter-memory/`；仅 Stop 生成；页目录→页内检索；只编辑反馈；下线 Markdown 投影与注入 hook（详见 CHANGELOG） |
+| **v0.2 口径重构** | ✅ | 配置驱动 9 页预设；控制字段/业务字段；项目内 `.smemory/`；仅 Stop 生成；页目录→页内检索；只编辑反馈；下线 Markdown 投影与注入 hook（详见 CHANGELOG） |
 | **L1 → 整合文档形态 memory（dreaming）** | 🔜 后续 | 形态未定；一期不预设、不产出 Markdown 文档记忆 |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 就绪，等待发布凭证 |
 
@@ -173,7 +173,7 @@ CLI / TUI ───────────────────────�
 召回、CLI、安装器、TUI 都不依赖 LLM；`SMARTER_MEMORY_LLM=mock` 可离线跑通生成与全链路（demo 即如此）。
 
 **数据存在哪？怎么完全删掉？**
-`<project>/.smarter-memory/`（`config.json`、`memory.db`、`runtime/`、`spool/`）；全局 `~/.smarter-memory/` 只放 install manifest、disable 标志与 skill 备份。`smarter-memory uninstall` 还原 Codex 配置；删项目目录下的 `.smarter-memory/` 即清掉该项目记忆。
+`<project>/.smemory/`（`config.json`、`memory.db`、`runtime/`、`spool/`）；全局 `~/.smarter-memory/` 只放 install manifest、disable 标志与 skill 备份。`smarter-memory uninstall` 还原 Codex 配置；删项目目录下的 `.smemory/` 即清掉该项目记忆。
 
 **和 Codex 自带的 memories 冲突吗？**
 共存、不替代。内部 `codex exec` 时显式 `--disable hooks` 并关闭 Codex memories（`--no-read-memories` 或 `-c features.memories=false`），不碰 `AGENTS.md`。

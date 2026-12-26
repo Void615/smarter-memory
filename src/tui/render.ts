@@ -453,7 +453,7 @@ function statusLines(state: UiState, rw: number): Line[] {
   out.push(line('项目与计量', 'bold'));
   if (s) {
     out.push(line(`  ${s.project.name} · 配置来源 ${s.config_source} · 活跃 ${s.totals.active} · 已作废 ${s.totals.invalidated} · 修订 ${s.totals.revisions}`, 'normal'));
-    out.push(line(`  目录 ${s.project.roots[0] || state.cwd}/.smarter-memory`, 'dim'));
+    out.push(line(`  目录 ${s.project.roots[0] || state.cwd}/.smemory`, 'dim'));
     const m = s.metrics;
     out.push(
       ...wrapLines(
@@ -469,7 +469,7 @@ function statusLines(state: UiState, rw: number): Line[] {
 function opsLines(state: UiState, rw: number): Line[] {
   const out: Line[] = [];
   out.push(line('运维', 'bold'));
-  out.push(...wrapLines('页面结构 / 字段 / 规则 / prompt 都在 .smarter-memory/config.json 改；这里做一次性或危险操作。', rw, ''));
+  out.push(...wrapLines('页面结构 / 字段 / 规则 / prompt 都在 .smemory/config.json 改；这里做一次性或危险操作。', rw, ''));
   out.push(line(''));
   OPS_ACTIONS.forEach((a, i) => {
     const sel = i === state.opsIndex;
@@ -478,7 +478,7 @@ function opsLines(state: UiState, rw: number): Line[] {
   });
   out.push(line(''));
   out.push(line(`项目目录  ${state.cwd}`, 'dim'));
-  out.push(line(`记忆目录  ${state.status?.project?.roots?.[0] || state.cwd}/.smarter-memory/`, 'dim'));
+  out.push(line(`记忆目录  ${state.status?.project?.roots?.[0] || state.cwd}/.smemory/`, 'dim'));
   return out;
 }
 
@@ -562,7 +562,7 @@ function onboardingWelcome(state: UiState, width: number): Line[] {
   out.push(...wrapLines('1 欢迎 → 2 环境检查（可一键安装 hook/MCP/skill）→ 3 选择项目与冷启会话数 → 4 执行一次冷启并进入主界面。', width, '  '));
   out.push(...wrapLines('冷启只在这里做一次：把最近几个历史会话批量沉淀，让记忆从一开始就有内容；之后每次 Codex 会话结束，Stop Hook 会自动入队增量沉淀。', width, '  ', 'dim'));
   out.push(line(''));
-  out.push(line('九页默认结构（可在 .smarter-memory/config.json 修改）', 'cyan'));
+  out.push(line('九页默认结构（可在 .smemory/config.json 修改）', 'cyan'));
   const descs: Array<[string, string]> = [
     ['nav 导航', '模块在哪里、是什么、入口、怎么构建/验证'],
     ['convention 约定', '明说或隐性的规矩、边界和红线'],

@@ -86,7 +86,7 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   } catch (e: any) {
     checks.push({ name: 'data_home', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
-  // Project-scoped checks: config.json (page preset) + .smarter-memory/ directory.
+  // Project-scoped checks: config.json (page preset) + .smemory/ directory.
   try {
     const cfgFile = memoryConfigPath(cfg.projectRoot);
     const exists = fs.existsSync(cfgFile);
@@ -150,13 +150,15 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
       ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
       : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
   });
-  const alive = opts.probeDaemon === false ? await isDaemonAlive(cfg, 300) : await isDaemonAlive(cfg, 300);
-  checks.push({
-    name: 'daemon',
-    group: 'daemon',
-    status: alive ? 'PASS' : 'WARN',
-    detail: alive ? `running (socket ${cfg.socketPath})` : 'not running (starts lazily on demand)',
-  });
+  if (opts.probeDaemon !== false) {
+    const alive = await isDaemonAlive(cfg, 300);
+    checks.push({
+      name: 'daemon',
+      group: 'daemon',
+      status: alive ? 'PASS' : 'WARN',
+      detail: alive ? `running (socket ${cfg.socketPath})` : 'not running (starts lazily on demand)',
+    });
+  }
   checks.push({
     name: 'llm_mode',
     group: 'llm',

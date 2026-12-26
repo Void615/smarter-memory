@@ -26,7 +26,7 @@ applySandboxEnv(sb);
 
 const hooksPath = path.join(sb.codexHome, 'hooks.json');
 const configPath = path.join(sb.codexHome, 'config.toml');
-const projectMemoryDir = path.join(sb.projectDir, '.smarter-memory');
+const projectMemoryDir = path.join(sb.projectDir, '.smemory');
 const dbPath = path.join(projectMemoryDir, 'memory.db');
 const projectConfigPath = path.join(projectMemoryDir, 'config.json');
 
@@ -145,7 +145,7 @@ test('E2E 01 install: registers only the Stop hook + MCP server incrementally an
   assert.equal((fs.readFileSync(configPath, 'utf8').match(/\[mcp_servers\.smarter-memory\]/g) ?? []).length, 1);
 });
 
-test('E2E 02 init: writes the 9-page preset into <project>/.smarter-memory/config.json', () => {
+test('E2E 02 init: writes the 9-page preset into <project>/.smemory/config.json', () => {
   assert.equal(fs.existsSync(projectConfigPath), false);
   const r = runCliJson(sb, ['init']);
   assert.equal(r.created, true);
@@ -188,7 +188,7 @@ test('E2E 04 bootstrap: cold start generates structured items page by page from 
   const activePages = r.pages.filter((p: any) => p.signal_active).map((p: any) => p.page);
   assert.ok(activePages.includes('convention') && activePages.includes('nav') && activePages.includes('recent'), activePages.join(','));
   assert.equal(byPage.term.signal_active, false, 'pages without evidence are gated off with 0 LLM');
-  assert.ok(fs.existsSync(dbPath), 'SQLite lives in <project>/.smarter-memory/memory.db');
+  assert.ok(fs.existsSync(dbPath), 'SQLite lives in <project>/.smemory/memory.db');
   assert.equal(fs.existsSync(path.join(projectMemoryDir, 'runtime')), true);
   // no markdown projection anymore
   assert.equal(fs.existsSync(path.join(sb.home, 'projects')), false);
@@ -643,7 +643,7 @@ test('E2E 15 idle auto-exit in an isolated sandbox: daemon exits after idle time
     const st1 = runCliJson(sb2, ['status'], { env: shortEnv });
     assert.equal(st1.llm.mode, 'mock');
     assert.equal(await waitForDaemon(sb2, 3000), true);
-    assert.ok(fs.existsSync(path.join(sb2.projectDir, '.smarter-memory', 'runtime', 'daemon.pid')));
+    assert.ok(fs.existsSync(path.join(sb2.projectDir, '.smemory', 'runtime', 'daemon.pid')));
 
     await sleep(1200);
     let stillAlive = true;
@@ -654,7 +654,7 @@ test('E2E 15 idle auto-exit in an isolated sandbox: daemon exits after idle time
     }
     assert.equal(stillAlive, false, 'daemon should have exited after idle timeout');
     assert.equal(fs.existsSync(sb2.socketPath), false, 'socket file should be cleaned up on idle exit');
-    assert.equal(fs.existsSync(path.join(sb2.projectDir, '.smarter-memory', 'runtime', 'daemon.pid')), false);
+    assert.equal(fs.existsSync(path.join(sb2.projectDir, '.smemory', 'runtime', 'daemon.pid')), false);
 
     const st2 = runCliJson(sb2, ['status'], { env: shortEnv });
     assert.equal(st2.daemon.pid > 0, true);

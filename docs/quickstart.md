@@ -23,13 +23,13 @@ bash scripts/demo.sh
 8 步与预期：
 
 1. **install**：`hooks.json` 只多 1 个 `Stop`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
-2. **init + doctor**：`<project>/.smarter-memory/config.json` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
+2. **init + doctor**：`<project>/.smemory/config.json` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
 3. **bootstrap --k 1**：按页生成 L1 条目（MockRunner），输出 9 页 trace（有信号的页 `signal_active=true`）。
 4. **pages + list**：先看到 9 页目录（用途、字段、条数），再看到条目与业务字段。
 5. **search convention '启动入口'**：`page=convention results=1 candidates=1`，命中条目标题带 `(score=…)`。
 6. **edit + show**：人工改 `rule` → `[protected:2]`、`v2`、`Revisions` 出现 `human_edit source=human`。
 7. **Stop Hook**：`dist/shell/hook.js Stop` 无输出返回 0；daemon 异步沉淀，`status` 显示页目录与 `deposits=1`（等 1–2 秒后 `deposits` 再 +1）。
-8. **uninstall**：`hooks removed: 1`、`mcp block removed: true`、skill 已移除；记忆与配置留在 `<project>/.smarter-memory`。
+8. **uninstall**：`hooks removed: 1`、`mcp block removed: true`、skill 已移除；记忆与配置留在 `<project>/.smemory`。
 
 ---
 
@@ -47,7 +47,7 @@ smarter-memory doctor                     # 体检（codex 登录、hooks、mcp�
 
 # 3. 到你的项目目录
 cd /path/to/your/project
-smarter-memory init                       # 写 .smarter-memory/config.json（9 页预设，可改）
+smarter-memory init                       # 写 .smemory/config.json（9 页预设，可改）
 smarter-memory bootstrap --k 5            # 冷启：最近 5 个会话 → L1 条目
 smarter-memory pages && smarter-memory list
 ```
@@ -81,7 +81,7 @@ smarter-memory clear --yes                                 # 清当前项目数�
 smarter-memory uninstall                                   # 还原 Codex 配置与 2 个 skill，保留项目记忆
 ```
 
-**改结构**：直接编辑 `<project>/.smarter-memory/config.json`（加页、删页、改字段/说明/prompt/信号/limits）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置非法时回退内置 9 页预设，`doctor` 的 `memory_config` 报 FAIL。
+**改结构**：直接编辑 `<project>/.smemory/config.json`（加页、删页、改字段/说明/prompt/信号/limits）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置非法时回退内置 9 页预设，`doctor` 的 `memory_config` 报 FAIL。
 
 **改条目**：TUI 里选中条目 → `Enter` 看详情 → `e` 行内编辑（`Ctrl+S` 保存，human 编辑，protection=2）；让 Codex 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
 
@@ -103,5 +103,5 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 ## 卸载清单
 
 1. `smarter-memory uninstall`：移除受管 Stop hook、MCP 块与 2 个 skill，按 manifest 还原 `hooks.json` / `config.toml`。
-2. 删除各项目里的 `<project>/.smarter-memory/`（记忆 + 配置 + 运行时）。
+2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）。
 3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；`npm unlink -g smarter-memory`。

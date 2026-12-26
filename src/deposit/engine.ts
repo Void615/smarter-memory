@@ -35,7 +35,7 @@ function emptyTrace(page: string, evidenceCount: number): PageTrace {
  *  Stage 1 (0-LLM): deterministic transcript cleaning → fact packs
  *  Stage 2 (LLM, per-page DAG): only pages whose configured signals fire invoke the model
  *  Apply (0-LLM): anti-rollback guarded merge into SQLite
- * 结构 / 字段 / 规则 / prompt 全部来自 `.smarter-memory/config.json`（默认 9 页预设）。
+ * 结构 / 字段 / 规则 / prompt 全部来自 `.smemory/config.json`（默认 9 页预设）。
  */
 export async function depositSessions(
   store: Store,

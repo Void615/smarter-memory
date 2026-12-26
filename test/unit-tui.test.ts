@@ -299,8 +299,8 @@ test('tui main screens: memory list, detail, inline edit, deposits, status, ops,
 test('tui app key model: tree navigation, focus toggle, help and filter input', () => {
   const cfg = {
     projectRoot: '/tmp/demo/repo',
-    configPath: '/tmp/demo/repo/.smarter-memory/config.json',
-    disableFlagPath: '/tmp/demo/repo/.smarter-memory/disabled',
+    configPath: '/tmp/demo/repo/.smemory/config.json',
+    disableFlagPath: '/tmp/demo/repo/.smemory/disabled',
     codexHome: '/tmp/codex',
     daemonStartWaitMs: 10,
   } as any;

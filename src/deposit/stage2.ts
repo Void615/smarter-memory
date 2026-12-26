@@ -255,7 +255,7 @@ function summarizeTraceTokens(trace: PageTrace): void {
 }
 
 /**
- * Stage 2 — per-page local DAG driven by `.smarter-memory/config.json`:
+ * Stage 2 — per-page local DAG driven by `.smemory/config.json`:
  *   extract (LLM) -> [reconcile (LLM) only when needed] -> applyOps (deterministic guards)
  * Output schema, field validation and prompts are all derived from the page definition.
  */

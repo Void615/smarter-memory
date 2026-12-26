@@ -35,7 +35,7 @@ export interface MemoryConfigLimits {
   field_max?: number;
 }
 
-/** `.smarter-memory/config.json` (project-level generation config). */
+/** `.smemory/config.json` (project-level generation config). */
 export interface MemoryConfig {
   version?: number;
   limits?: MemoryConfigLimits;

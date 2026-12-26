@@ -111,13 +111,13 @@ node eval/cli.mjs run -c eval/configs/swebench-cl.codex.json --agent mini --cond
 | --- | --- | --- |
 | `none`（A 无 Memory） | 隔离 `CODEX_HOME` 继承本地 `config.toml`（provider/model 原样保留）+ 安全合并 `[features] memories = false`，不装本产品 | mini / codex |
 | `native`（B Codex Native） | 隔离 `CODEX_HOME` 继承本地配置 + 合并 `memories = true`，不装本产品 | 仅 codex |
-| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入本地 `auth.json` → 写入继承本地 provider/model 的 `config.toml` 并合并 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `node dist/cli.js install --codex-home <home>` 写入 1 个 Stop Hook + MCP 托管块 + 隔离的 Codex skill（`SMARTER_MEMORY_AGENTS_HOME` 指向序列目录，不会重复 `[features]`）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME`、`SMARTER_MEMORY_AGENTS_HOME`（skill）与 `SMARTER_MEMORY_SOCKET`。v0.2 起生成数据（`config.json` / `memory.db` / `runtime` / `spool`）落在序列工作副本项目根下的 `.smarter-memory/`（可用 `SMARTER_MEMORY_PROJECT` 指定） | 仅 codex |
+| `smarter-memory`（C 本产品） | 隔离 `CODEX_HOME`：拷入本地 `auth.json` → 写入继承本地 provider/model 的 `config.toml` 并合并 `memories = false`（可用 `agent.codex.native_memories=true` 改为共存）→ `node dist/cli.js install --codex-home <home>` 写入 1 个 Stop Hook + MCP 托管块 + 隔离的 Codex skill（`SMARTER_MEMORY_AGENTS_HOME` 指向序列目录，不会重复 `[features]`）→ `codex exec --dangerously-bypass-hook-trust` 无人值守放行 Hook；同时隔离 `SMARTER_MEMORY_HOME`、`SMARTER_MEMORY_AGENTS_HOME`（skill）与 `SMARTER_MEMORY_SOCKET`。v0.2 起生成数据（`config.json` / `memory.db` / `runtime` / `spool`）落在序列工作副本项目根下的 `.smemory/`（可用 `SMARTER_MEMORY_PROJECT` 指定） | 仅 codex |
 
 关键隔离与续接语义（`eval/lib/memory.mjs`、`eval/lib/runner.mjs`）：
 
 - **每个序列一套全新环境**：`<runDir>/env/<sequence_id>/{codex,memory,memory.sock}`。同一序列内跨任务共享记忆（这就是 CL 的「持续学习」），不同序列互不污染。
 - **每任务结束后 drain**：调 `status --json` 轮询到 `daemon.queued_jobs=0 && running=false`，确保 Stop hook 的异步沉淀在下一题开始前完成；随后把 `metrics` 与 `totals` 的差分记入任务行（`deposits / llm_calls / llm_tokens_in/out / hooks / hook_hits / searches / job_errors / active_delta / invalidated_delta …`）。
-- **序列结束停 daemon**：`daemon stop`；产物保留在序列项目的 `.smarter-memory/`（`config.json` 页结构 + `memory.db` 结构化条目），可人工检查「到底记住了什么」（`list --all` / `pages` / `show`）。
+- **序列结束停 daemon**：`daemon stop`；产物保留在序列项目的 `.smemory/`（`config.json` 页结构 + `memory.db` 结构化条目），可人工检查「到底记住了什么」（`list --all` / `pages` / `show`）。
 - **v0.2 口径变化**：召回不做 hook 注入，agent 通过 MCP `memory_pages → memory_search → memory_edit` 使用记忆；评测里 `hooks` 指标只计 Stop 入队次数，`hook_hits` 恒 0；`markdown_human_edits` 恒 0。
 - **与产品内部 `codex exec` 的区别**：产品沉淀/精排时用 `--ephemeral --disable hooks --sandbox read-only`；eval 的 codex agent 是「被记忆服务的对象」，必须保留会话与 hooks，所以不加 `--ephemeral`。
 - **3×3 推荐跑法**：同一模型下 `--condition none / native / smarter-memory` 各跑一遍，`run_id` 会带条件与模型名；完成后：

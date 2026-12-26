@@ -75,7 +75,7 @@ test('signals: regex gating per page; pages without signals always run', () => {
 
 test('recall + store: page catalog, in-page search ranking, edit guards, merge and anti-rollback', () => {
   const root = tmpProject();
-  const cfgFile = path.join(root, '.smarter-memory', 'config.json');
+  const cfgFile = path.join(root, '.smemory', 'config.json');
   fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
   fs.writeFileSync(
     cfgFile,
@@ -87,7 +87,7 @@ test('recall + store: page catalog, in-page search ranking, edit guards, merge a
     }),
   );
   const config = loadMemoryConfig(root).config;
-  const store = new Store(path.join(root, '.smarter-memory', 'memory.db'));
+  const store = new Store(path.join(root, '.smemory', 'memory.db'));
   try {
     const pk = 'p_test';
     const a = store.createItem({ project_key: pk, page: 'decision', title: '导出改流式', fields: { choice: '分块流式写入', why: '避免大文件 OOM' }, source: 'test' });

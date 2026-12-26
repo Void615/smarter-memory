@@ -23,6 +23,7 @@ export interface CodexProviderInfo {
   authFile: string;
   authFileExists: boolean;
   authCommand: boolean;
+  bearerTokenPresent?: boolean;
   ready: boolean;
   source: 'config.toml' | 'default' | 'missing';
 }
@@ -191,10 +192,12 @@ export function resolveCodexProvider(codexHome: string, env: NodeJS.ProcessEnv =
   const envKey = providerTable ? str(providerTable.env_key) : isBuiltinOpenai ? 'OPENAI_API_KEY' : null;
   const envKeyPresent = envKey ? Boolean(env[envKey]) : false;
   const authCommand = Boolean(authTable && str(authTable.command));
+  const bearerTokenPresent = Boolean(providerTable && str(providerTable.experimental_bearer_token));
   const providerName = providerTable ? str(providerTable.name) || providerId : isBuiltinOpenai ? 'openai' : providerId;
 
   let ready: boolean;
-  if (envKey) ready = envKeyPresent || authFileExists || authCommand;
+  if (bearerTokenPresent) ready = true;
+  else if (envKey) ready = envKeyPresent || authFileExists || authCommand;
   else if (authCommand) ready = true;
   else if (isBuiltinOpenai) ready = authFileExists || Boolean(env.OPENAI_API_KEY);
   else ready = Boolean(baseUrl) || providerId === 'amazon-bedrock';
@@ -212,6 +215,7 @@ export function resolveCodexProvider(codexHome: string, env: NodeJS.ProcessEnv =
     authFile,
     authFileExists,
     authCommand,
+    bearerTokenPresent,
     ready,
     source: configExists ? 'config.toml' : 'default',
   };
@@ -220,10 +224,12 @@ export function resolveCodexProvider(codexHome: string, env: NodeJS.ProcessEnv =
 export function describeCodexProvider(info: CodexProviderInfo): string {
   const auth = info.authCommand
     ? 'auth-command'
-    : info.envKey
-      ? `${info.envKey}${info.envKeyPresent ? ' (set)' : ' (unset)'}${info.authFileExists ? ' / auth.json' : ''}`
-      : info.authFileExists
-        ? 'auth.json'
-        : 'none';
+    : info.bearerTokenPresent
+      ? 'bearer-token'
+      : info.envKey
+        ? `${info.envKey}${info.envKeyPresent ? ' (set)' : ' (unset)'}${info.authFileExists ? ' / auth.json' : ''}`
+        : info.authFileExists
+          ? 'auth.json'
+          : 'none';
   return `provider=${info.providerId}${info.providerName && info.providerName !== info.providerId ? ` (${info.providerName})` : ''} model=${info.model || 'default'} base_url=${info.baseUrl || '-'} wire_api=${info.wireApi || '-'} auth=${auth}`;
 }

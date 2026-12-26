@@ -7,16 +7,16 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `<projectRoot>/.smarter-memory/config.json` | 项目级生成配置（页 / 字段 / 规则 / prompt / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化 |
-| `<projectRoot>/.smarter-memory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
-| `<projectRoot>/.smarter-memory/runtime/` | `daemon.pid`、`daemon.log` |
-| `<projectRoot>/.smarter-memory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
+| `<projectRoot>/.smemory/config.json` | 项目级生成配置（页 / 字段 / 规则 / prompt / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化 |
+| `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
+| `<projectRoot>/.smemory/runtime/` | `daemon.pid`、`daemon.log` |
+| `<projectRoot>/.smemory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 Stop 条目）、`config.toml`（MCP 托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
 | `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
 | `<tmp>/sm-<sha1(projectDir).slice(0,12)>.sock` | daemon Unix Socket（`SMARTER_MEMORY_SOCKET` 可覆盖） |
 
-**项目根解析**：从 cwd 向上找已存在的 `.smarter-memory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
+**项目根解析**：从 cwd 向上找已存在的 `.smemory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
 
 ## 2. `config.json`
 

@@ -1,17 +1,17 @@
 ---
 name: smarter-memory-ops
-description: 运维 Smarter Memory：用 CLI 安装、自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smarter-memory/config.json 调整页结构、业务字段、收录规则、signals、limits 与提示词，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
+description: 运维 Smarter Memory：用 CLI 安装、自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smemory/config.json 调整页结构、业务字段、收录规则、signals、limits 与提示词，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
 ---
 
 # Smarter Memory（运维 · CLI / 配置 / 排障）
 
-Smarter Memory 的数据都在项目内 `<project>/.smarter-memory/`：`config.json`（页与字段结构）、`memory.db`（SQLite 条目）、`runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份；Codex 侧改的是 `~/.codex/hooks.json`（仅 Stop）与 `~/.codex/config.toml` 的 MCP 托管块；两个 skill 写到 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。所有命令都支持 `--cwd DIR` 指定项目目录，查询类命令支持 `--json`；项目根从 cwd 向上找 `.smarter-memory/` 锚定，不要求 git 仓库。
+Smarter Memory 的数据都在项目内 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（SQLite 条目）、`runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份；Codex 侧改的是 `~/.codex/hooks.json`（仅 Stop）与 `~/.codex/config.toml` 的 MCP 托管块；两个 skill 写到 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。所有命令都支持 `--cwd DIR` 指定项目目录，查询类命令支持 `--json`；项目根从 cwd 向上找 `.smemory/` 锚定，不要求 git 仓库。
 
 ## 何时使用
 
 - 用户问 Smarter Memory 怎么开启 / 关闭、怎么看或改记忆、为什么没生效、怎么调整页结构或字段。
 - 需要安装、自检、冷启、重置引导、清空、停用、卸载、看 daemon 日志或升级后重装。
-- 需要修改或优化 `.smarter-memory/config.json`（增删页、改字段、调 signals / include / exclude / limits / prompts）。
+- 需要修改或优化 `.smemory/config.json`（增删页、改字段、调 signals / include / exclude / limits / prompts）。
 
 **不要用**：普通任务里查记忆、纠偏编辑条目（那是 `smarter-memory` skill 的 `memory_pages / memory_search / memory_edit`，内容编辑别用 CLI 代劳）。
 
@@ -56,9 +56,9 @@ smarter-memory clear --yes                             # 清空当前项目记�
 - CLI `edit` 是**人工编辑**（`actor=human`，保护等级升到 2，后续自动沉淀不会覆盖）；MCP `memory_edit` 是 agent 纠偏（protection=1）。两者都只能改已有 active 条目，不能新建 / 删除 / 作废 / 复活；作废只来自生成侧 reconcile。
 - `show` 的 revisions 用来看某条记忆是谁、何时、因何改的（`create / merge / update / invalidate / agent_edit / human_edit`）。
 
-## 4. 调整配置 `.smarter-memory/config.json`
+## 4. 调整配置 `.smemory/config.json`
 
-`smarter-memory init` 会把默认 9 页预设写到 `<project>/.smarter-memory/config.json`（已存在不覆盖）。配置是 JSON，字段如下：
+`smarter-memory init` 会把默认 9 页预设写到 `<project>/.smemory/config.json`（已存在不覆盖）。配置是 JSON，字段如下：
 
 | 位置 | 作用 | 说明 / 约束 |
 |---|---|---|
@@ -92,7 +92,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 |---|---|---|
 | 会话结束没生成记忆 | `doctor` 的 `hooks` / `disabled` 标志；看 `runtime/spool/` 有没有积压、`runtime/daemon.log` 尾部 | Stop hook 未被 Codex 信任（提醒用户 `/hooks`）；`disable` 状态；daemon 启动失败或 Codex provider 不可用；hook 预算超时会把 session 写入 spool 由 daemon 异步补跑 |
 | 召回总是空 | `smarter-memory pages` 看各页 `active` 计数；`memory_search` 的 `page` 是否存在 | 新项目尚未冷启（跑 `tui` 引导或 `bootstrap`）；页选错；查词与该页字段/标题措辞差异太大（换词、换页，或 `list --page` 直接看） |
-| 改了 config 没变化 | `doctor` 的 `memory_config` 详情与 `status` 的 `Config:` 行 | `invalid_fallback`（改坏了 JSON / 所有页非法）；改错项目根（`.smarter-memory/` 在上级目录）；改完未等下一轮请求 |
+| 改了 config 没变化 | `doctor` 的 `memory_config` 详情与 `status` 的 `Config:` 行 | `invalid_fallback`（改坏了 JSON / 所有页非法）；改错项目根（`.smemory/` 在上级目录）；改完未等下一轮请求 |
 | Codex 里看不到 `memory_*` 工具 | `doctor` 的 `mcp`；Codex `/mcp` 列表 | 未执行 `install` 或 `config.toml` 托管块被破坏；重跑 `install` 并重启 Codex |
 | 升级后行为还是旧的 | `smarter-memory daemon status` | 旧 daemon 进程还在，`daemon stop` 后重新触发 |
 | 体检 FAIL | `doctor --json` 逐项看 | `node_sqlite` 需 Node ≥22.5；`codex_login` / `codex_provider` 需先配置 Codex 本地 provider（或改用 `SMARTER_MEMORY_LLM=mock` 演练） |
@@ -103,8 +103,8 @@ smarter-memory clear --yes                             # 清空当前项目记�
 
 ## 7. 安全边界（必须遵守）
 
-- `clear --yes`、`uninstall`、`disable`、删除 `.smarter-memory/` 都是破坏性或停用操作：先向用户说明影响并取得明确确认再执行。
+- `clear --yes`、`uninstall`、`disable`、删除 `.smemory/` 都是破坏性或停用操作：先向用户说明影响并取得明确确认再执行。
 - 不要直接改 `memory.db`（SQLite）或绕过 CLI / MCP 写数据；不要替用户删除 Codex 配置或项目数据目录。
 - 不把密钥、令牌、凭据写进配置里的 prompt / signals；也不要在终端输出完整凭证。
-- 只操作当前项目的 `.smarter-memory/`，不跨项目读写。
+- 只操作当前项目的 `.smemory/`，不跨项目读写。
 <!-- smarter-memory-managed-skill: installed by `smarter-memory install`; reinstall updates this file, edits are preserved by uninstall -->

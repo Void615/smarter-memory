@@ -6,7 +6,7 @@ import { atomicWriteFileSync, readJsonSafe } from './util';
 export const DEFAULT_TITLE_MAX = 60;
 export const DEFAULT_FIELD_MAX = 400;
 
-export const PROJECT_DIR_NAME = '.smarter-memory';
+export const PROJECT_DIR_NAME = '.smemory';
 export const PROJECT_CONFIG_NAME = 'config.json';
 
 /** 初始 memory 结构预设：9 页，每页有自己的业务字段。项目级 config.json 可增删改。 */
@@ -151,7 +151,7 @@ export function defaultMemoryConfig(): MemoryConfig {
   };
 }
 
-/** 项目级配置路径：<projectRoot>/.smarter-memory/config.json */
+/** 项目级配置路径：<projectRoot>/.smemory/config.json */
 export function memoryConfigPath(projectRoot: string): string {
   return path.join(projectRoot, PROJECT_DIR_NAME, PROJECT_CONFIG_NAME);
 }
@@ -229,7 +229,7 @@ export function loadMemoryConfig(projectRoot: string): { config: MemoryConfig; s
   return { config: normalized, source: 'project' };
 }
 
-/** Write the default preset into `.smarter-memory/config.json` if the file does not exist. Returns true when written. */
+/** Write the default preset into `.smemory/config.json` if the file does not exist. Returns true when written. */
 export function ensureProjectConfig(projectRoot: string): boolean {
   const file = memoryConfigPath(projectRoot);
   if (fs.existsSync(file)) return false;

@@ -42,8 +42,8 @@ export function makeSandbox(name: string): Sandbox {
     SMARTER_MEMORY_IDLE_TIMEOUT_MS: '60000',
     SMARTER_MEMORY_START_WAIT_MS: '3000',
   };
-  // Socket is derived from <projectRoot>/.smarter-memory (one daemon per project directory).
-  const socketPath = path.join(os.tmpdir(), `sm-${sha1Hex(path.join(projectDir, '.smarter-memory')).slice(0, 12)}.sock`);
+  // Socket is derived from <projectRoot>/.smemory (one daemon per project directory).
+  const socketPath = path.join(os.tmpdir(), `sm-${sha1Hex(path.join(projectDir, '.smemory')).slice(0, 12)}.sock`);
   return { root, home, codexHome, projectDir, env, socketPath };
 }
 
