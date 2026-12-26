@@ -1,0 +1,48 @@
+export const AGENTS_BLOCK_START = '<!-- >>> smarter-memory (managed) >>> -->';
+export const AGENTS_BLOCK_END = '<!-- <<< smarter-memory (managed) <<< -->';
+export const RULE_MARKER = 'smarter-memory-managed-rule';
+
+/**
+ * Single source of truth for shallow recall guidance shared by:
+ *  - MCP `initialize.instructions`
+ *  - Codex `~/.codex/AGENTS.md` managed block
+ *  - Antigravity plugin `rules/AGENTS.md`
+ */
+export const RECALL_INSTRUCTIONS = [
+  '使用 Smarter Memory（项目本地 `.smemory/`）时遵守以下流程：',
+  '- 开始或续做任务遇到不熟悉的模块/入口、项目约定、历史避坑、近期决策或环境限制时，先调用 `memory_pages` 查看页目录（跳过 `count=0` 的页），再按页调用 `memory_search(page, query)` 检索；引用条目时带上 `id`。',
+  '- 真相优先级：当前代码与测试 > 用户明确指令 > 记忆；行动前先用当前代码/命令核对记忆是否仍然成立。',
+  '- 发现条目过时或与当前代码/用户指令冲突时，调用 `memory_edit` 就地纠偏并填写 `reason`（说明依据），不要默默忽略。',
+  '- 边界：`memory_edit` 只能编辑已有 active 条目（不能新建、删除、作废或复活）；不要写入密钥/凭据/个人通用风格；除非用户明确要求，不要修改 `protection=2` 的人工锁定条目。',
+].join('\n');
+
+export function renderAgentsManagedBlock(): string {
+  return [
+    AGENTS_BLOCK_START,
+    '## Smarter Memory',
+    '',
+    RECALL_INSTRUCTIONS,
+    AGENTS_BLOCK_END,
+  ].join('\n');
+}
+
+export function renderPluginRuleFile(): string {
+  return [
+    '# Smarter Memory',
+    '',
+    RECALL_INSTRUCTIONS,
+    '',
+    `<!-- ${RULE_MARKER}: installed by \`smarter-memory install --target antigravity\`; reinstall updates this file, edits are preserved by uninstall -->`,
+    '',
+  ].join('\n');
+}
+
+export function removeAgentsManagedBlock(text: string): { text: string; removed: boolean } {
+  const start = text.indexOf(AGENTS_BLOCK_START);
+  const end = text.indexOf(AGENTS_BLOCK_END);
+  if (start < 0 || end < 0 || end < start) return { text, removed: false };
+  const before = text.slice(0, start);
+  const after = text.slice(end + AGENTS_BLOCK_END.length);
+  const merged = (before + after).replace(/\n{3,}/g, '\n\n').trimEnd();
+  return { text: merged, removed: true };
+}
