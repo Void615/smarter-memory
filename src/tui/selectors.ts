@@ -11,14 +11,14 @@ export function moveIndex(index: number, delta: number, length: number): number 
   return (index + delta + length) % length;
 }
 
-/** Items visible in the memory list for the current category / status / text filter. */
-export function visibleMemoryItems(state: Pick<UiState, 'items' | 'category' | 'showInvalidated' | 'filter'>): ItemRecord[] {
+/** Items visible in the memory list for the current page filter / status / text filter. */
+export function visibleMemoryItems(state: Pick<UiState, 'items' | 'pageFilter' | 'showInvalidated' | 'filter'>): ItemRecord[] {
   const q = state.filter.trim().toLowerCase();
   return state.items.filter((it) => {
-    if (state.category !== 'all' && it.category !== state.category) return false;
+    if (state.pageFilter !== 'all' && it.page !== state.pageFilter) return false;
     if (!state.showInvalidated && it.status !== 'active') return false;
     if (q) {
-      const hay = `${it.title}\n${it.content}\n${it.id}`.toLowerCase();
+      const hay = `${it.title}\n${it.id}\n${it.page}\n${Object.values(it.fields ?? {}).join('\n')}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -31,26 +31,24 @@ export function selectedMemoryItem(state: UiState): ItemRecord | null {
   return list[clampIndex(state.listIndex, list.length)];
 }
 
-export function searchItems(state: UiState): ItemRecord[] {
-  return (state.search.result?.items ?? []).map((it) => it as unknown as ItemRecord);
-}
-
-export function categoryCounts(items: ItemRecord[], includeInvalidated = true): Record<string, { active: number; invalidated: number }> {
+/** Per-page counts from the loaded items (active/invalidated). */
+export function pageCounts(items: ItemRecord[], includeInvalidated = true): Record<string, { active: number; invalidated: number }> {
   const out: Record<string, { active: number; invalidated: number }> = {};
   for (const it of items) {
-    if (!out[it.category]) out[it.category] = { active: 0, invalidated: 0 };
-    if (it.status === 'active') out[it.category].active++;
-    else if (includeInvalidated) out[it.category].invalidated++;
+    if (!out[it.page]) out[it.page] = { active: 0, invalidated: 0 };
+    if (it.status === 'active') out[it.page].active++;
+    else if (includeInvalidated) out[it.page].invalidated++;
   }
   return out;
 }
 
-export function totalActive(items: ItemRecord[]): number {
-  return items.filter((i) => i.status === 'active').length;
+export function pageLabel(state: UiState, pageId: string): string {
+  const entry = state.catalog.find((c) => c.page === pageId);
+  return entry ? entry.title : pageId;
 }
 
-export function protectedCount(items: ItemRecord[]): number {
-  return items.filter((i) => i.status === 'active' && i.protection >= 1).length;
+export function pageShortLabel(state: UiState, pageId: string): string {
+  return pageLabel(state, pageId);
 }
 
 export function relativeTime(ts: number | null | undefined, now = Date.now()): string {
@@ -72,7 +70,7 @@ export function protectionLabel(p: number): string {
   return '自动';
 }
 
-export function itemTitleLine(it: Pick<ItemRecord, 'category' | 'title' | 'status' | 'protection'>): string {
+export function itemTitleLine(it: Pick<ItemRecord, 'page' | 'title' | 'status' | 'protection'>): string {
   const badges: string[] = [];
   if (it.status === 'invalidated') badges.push('已作废');
   if (it.protection >= 2) badges.push('人工锁定');

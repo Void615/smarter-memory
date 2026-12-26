@@ -1,6 +1,6 @@
 import type { DoctorCheck } from '../doctor';
 import type { BootstrapResult, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
-import type { Category, ItemRecord, RevisionRecord, SearchResult } from '../types';
+import type { ItemRecord, PageCatalogEntry, RevisionRecord, SearchResult } from '../types';
 
 export type Tab = 'overview' | 'memory' | 'search' | 'status' | 'maintenance';
 export type OnboardingStep = 'welcome' | 'checks' | 'project' | 'running' | 'result' | 'error';
@@ -8,9 +8,8 @@ export type FormMode =
   | 'none'
   | 'filter'
   | 'edit_title'
-  | 'edit_content'
+  | 'edit_field'
   | 'edit_reason'
-  | 'invalidate_reason'
   | 'search_input'
   | 'maintenance_confirm';
 
@@ -21,13 +20,23 @@ export interface Toast {
 
 export interface MemoryFormState {
   mode: FormMode;
+  /** edit_title buffer */
   title: string;
-  content: string;
+  /** generic single-line input buffer (filter / search / field edit / reason / maintenance confirm) */
   value: string;
   cursor: number;
-  field: 'title' | 'content' | 'value';
   reason: string;
   action: string;
+  /** field wizard: page field names being edited in order */
+  editFields: string[];
+  editIndex: number;
+  fieldValues: Record<string, string>;
+}
+
+export interface DetailState {
+  item: ItemRecord;
+  page: { id: string; title: string; fields: Array<{ name: string; description?: string }> } | null;
+  revisions: RevisionRecord[];
 }
 
 export interface UiState {
@@ -55,15 +64,18 @@ export interface UiState {
   status: StatusResult | null;
   statusError: string | null;
   items: ItemRecord[];
-  category: Category | 'all';
+  catalog: PageCatalogEntry[];
+  /** memory tab page filter: 'all' or a page id */
+  pageFilter: string | 'all';
   showInvalidated: boolean;
   filter: string;
   listIndex: number;
-  detail: { item: ItemRecord; revisions: RevisionRecord[] } | null;
+  detail: DetailState | null;
   memoryLoading: boolean;
   memoryError: string | null;
   form: MemoryFormState;
   search: {
+    page: string;
     query: string;
     result: SearchResult | null;
     loading: boolean;
@@ -80,12 +92,13 @@ export function emptyForm(): MemoryFormState {
   return {
     mode: 'none',
     title: '',
-    content: '',
     value: '',
     cursor: 0,
-    field: 'value',
     reason: '',
     action: '',
+    editFields: [],
+    editIndex: 0,
+    fieldValues: {},
   };
 }
 
@@ -115,7 +128,8 @@ export function initialState(opts: { version: string; cwd: string; color?: boole
     status: null,
     statusError: null,
     items: [],
-    category: 'all',
+    catalog: [],
+    pageFilter: 'all',
     showInvalidated: false,
     filter: '',
     listIndex: 0,
@@ -123,7 +137,7 @@ export function initialState(opts: { version: string; cwd: string; color?: boole
     memoryLoading: false,
     memoryError: null,
     form: emptyForm(),
-    search: { query: '', result: null, loading: false, error: null, selectedIndex: 0 },
+    search: { page: '', query: '', result: null, loading: false, error: null, selectedIndex: 0 },
     maintenanceIndex: 0,
     showHelp: false,
     toast: null,
@@ -136,7 +150,7 @@ export const TAB_LABELS: Array<{ id: Tab; key: string; label: string }> = [
   { id: 'memory', key: '2', label: '记忆' },
   { id: 'search', key: '3', label: '检索' },
   { id: 'status', key: '4', label: '状态' },
-  { id: 'maintenance', key: '5', label: '维护' },
+  { id: 'maintenance', key: '5', label: '配置' },
 ];
 
 export const MAINTENANCE_ACTIONS: Array<{
@@ -147,14 +161,14 @@ export const MAINTENANCE_ACTIONS: Array<{
   confirm?: string;
 }> = [
   {
-    id: 'install',
-    label: '安装 / 修复 Codex hooks 与 MCP',
-    desc: '幂等写入 hooks.json 的 5 个事件与 config.toml 的 MCP 托管块，可反悔卸载',
+    id: 'init_config',
+    label: '写出 / 修复项目配置（.smarter-memory/config.json）',
+    desc: '不存在时写入默认 9 页预设；已存在则保留你的修改。页面结构、字段、规则都在这个文件里定义',
   },
   {
-    id: 'sync',
-    label: '同步 Markdown 手工修改',
-    desc: '扫描 4 个 Markdown 视图，把手改回填到真源并锁定 protection=2',
+    id: 'install',
+    label: '安装 / 修复 Codex Stop hook 与 MCP',
+    desc: '幂等写入 hooks.json 的 Stop 事件与 config.toml 的 MCP 托管块，可反悔卸载',
   },
   {
     id: 'reonboard',
@@ -164,7 +178,7 @@ export const MAINTENANCE_ACTIONS: Array<{
   {
     id: 'clear',
     label: '清空当前项目记忆',
-    desc: '删除当前项目的条目、修订历史、推送去重与 Markdown 视图（不可恢复）',
+    desc: '删除当前项目的条目、修订历史与会话沉淀记录（不可恢复）',
     danger: true,
     confirm: 'yes',
   },
