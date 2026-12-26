@@ -2,7 +2,41 @@
 
 本文件记录 Smarter Memory 所有值得注意的变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0] - 2026-12-26
+
+口径重构：从「四类固定记忆 + 5 事件注入 + Markdown 投影」改为「配置驱动的 9 页结构化条目 + 仅 Stop 生成 + 页目录→页内检索 + 只编辑反馈」。下文「移除」项均已在代码 / 测试 / 文档中同步删除。
+
+### Added
+- **配置驱动的记忆结构（`.smarter-memory/config.json`）**：`PageDef`（`id/title/description/fields/include/exclude/signals/prompt`）与 `MemoryConfig`（`limits/prompts/pages`）；默认 9 页预设 `nav / convention / pitfall / recent / experience / preference / environment / pointer / term`，每页有独立业务字段、收录/排除边界与 0-LLM 信号正则；`loadMemoryConfig` 支持项目配置、缺省内置预设与非法回退（`project | default | invalid_fallback`）；`normalizeMemoryConfig` 丢弃非法页与非法字段名。
+- **条目模型 = 控制字段 + 业务字段**：`items(id, project_key, page, title, fields JSON, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason)`；`revisions` 全量留痕（`action` 如 `create/merge/update/invalidate/agent_edit/human_edit`、`source`、`session_id`、前后快照）；schema 升级到 v2，旧表改名为 `legacy_v1_*` 保留后建新表。
+- **项目内稳定目录 `<project>/.smarter-memory/`**：`config.json`、`memory.db`、`runtime/`（pid/log/socket 引用）、`spool/`；`findProjectRoot` 从 cwd 向上找 `.smarter-memory/` 锚定项目根（不要求 git 仓库，不写 `.gitignore`）；项目键 `p_<sha1(root)[:10]>`；每个项目根一个 daemon，socket 派生自 projectDir（`os.tmpdir()/sm-<sha1(projectDir)[:12]>.sock`，可用 `SMARTER_MEMORY_SOCKET` 覆盖）。
+- **召回/反馈工具（`src/recall.ts`）**：`listPageCatalog`（页目录：用途/字段/active 条数）、`searchPage`（必须指定页，0-LLM 词法打分，active-only，命中即 `markItemUsed`）、`editItem`（只编辑已有 active 条目；字段名必须在该页声明；长度受 limits 约束；protection 升为 agent=1 / human=2）；`RecallError` 错误码 `unknown_page/not_found/invalidated/empty_edit/unknown_field/bad_field`。
+- **MCP 工具收敛为 3 个**：`memory_pages`（无参）、`memory_search{page,query,limit?}`、`memory_edit{id,title?,fields?,reason?}`；schema `additionalProperties: false`。
+- **CLI 重写**：`init / pages / bootstrap / status / list [--page] [--all] / show / search <page> <query> / edit <item_id> --fields --title --reason / clear / disable / enable / daemon / tui / doctor / install / uninstall / version / help`。
+- **逐页生成 DAG（`src/deposit/stage2.ts`）**：输出 schema、字段校验、prompt（`{{page}}/{{title}}/{{description}}/{{include}}/{{exclude}}/{{fields}}/{{existing}}/{{fact_pack}}/{{title_max}}/{{field_max}}`）全部从页定义派生；`extract`（prompt 首行 `PAGE: <id>`）→ 条件 `reconcile`（出现非 create op、同批重名、或与现有 active 标题冲突）→ `applyOps` 守卫（`blocked_protected` / `blocked_resurrect` / `missing_item` / 同名无保护 create 降级 merge）。
+- **按页可配置的 0-LLM 门控**：`detectPageSignals` 用每页 `signals` 正则匹配 Stage1 fact pack（支持多行锚点如 `## Files\n- `）；无匹配则跳过该页、0 次 LLM；无 `signals` 的页恒运行。
+- **Stop-only 钩子**：`shell/hook.ts` 只处理 `Stop`，payload `{event,session_id,cwd,transcript_path,received_at}`，不输出 stdout；daemon 不可达时写 `spool/` 并懒启动 daemon；其它事件名静默忽略。
+- **daemon RPC**：`pages / memory_search（必填 page）/ memory_edit / list_items（page/all）/ show_item（含 page 字段定义 + latest_source + revisions）/ clear_project`；`status` 返回 `project`（含 `counts` 按页、`active`、`invalidated`）、`catalog`、`config_source`、`totals`、`metrics`、`llm`、`onboarding`；`metrics` 表保留 `hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`（`markdown_human_edits` 固定 0 兼容 eval）。
+- **doctor 新增检查**：`memory_config`（页数/来源/非法回退）、`memory_dir`（项目目录可写）；`hooks` 详情显示事件列表（`1 events (Stop)`）。
+- **TUI 重写**：页目录概览、按页筛选的条目列表、多字段编辑向导（title → 逐字段 → reason，`actor=human`）、选页后检索、`show` 详情含修订；维护页 `init_config / install / reonboard / clear / toggle_disable`。
+- **测试**：新增 `test/unit-recall.test.ts`（配置加载/信号门控/页目录/页内检索/编辑守卫/merge/无效化/v1→v2 迁移）；重写 `test/e2e.test.ts` 15 步覆盖新口径（Stop-only 安装与 spool、init、bootstrap 9 页 trace、页目录→页内检索→编辑、防回滚 protected/invalidated、项目配置新增 `decision` 页并驱动结构、CLI 人工编辑、disable/enable、metrics、doctor、uninstall、idle 退出）；`build:test` 构建前清理 `dist-test/`；`npm test` 41/41、`npm run eval:test` 35/35（34 pass + 1 skip）、`npm run eval:smoke` 13/13。
+
+### Changed
+- **召回路径**：从「5 个 0-LLM Hook 注入摘要/轻推 + `memory_search` 三段深查（分类路由→定位→Judge 精排）」改为「无注入；agent 先 `memory_pages` 看页目录，再 `memory_search` 页内词法检索」；删除 `src/consume/`、`UserPromptSubmit/PreToolUse/PostToolUse/SessionStart` 注入与 session digest / hint 打分 / judge rerank。
+- **反馈路径**：`memory_mutate`（update/invalidate/create）替换为 `memory_edit`：只编辑、不新增、不直删、不直接作废；作废只来自生成侧 reconcile op（`invalidate`）并受守卫保护。
+- **安装器**：`HOOK_EVENTS = ['Stop']`；`uninstall` 只移除 1 个受管 hook；MCP 托管块与 skill 安装/还原逻辑不变。
+- **Skill**：`skills/smarter-memory/SKILL.md` 重写为新工具与新口径（先页目录再页内检索；编辑前核对代码/用户指令；不伪造条目）。
+- **安装脚本** `scripts/demo.sh` 重写为 8 步新链路；`eval/test/e2e.test.mjs` hooks 断言改为仅 `Stop`。
+- `package.json`：版本 `0.2.0`，description 更新；`build:test` 先清 `dist-test/`。
+
+### Removed
+- Markdown 记忆视图与手改回填：`src/markdown.ts`、`src/consume/`、`sync/sync_markdown` RPC、`md_files`/`pushes` 表、`projects/<key>/0x-*.md` 产物、`SMARTER_MEMORY_HOME` 下的 `memory.db`（数据库迁入项目内）。
+- `unit-consume.test.ts`、`unit-markdown.test.ts` 及对应旧口径 e2e 步骤；`test/helpers.ts` 中 fake Codex 状态 fixture。
+- 文档中「5 事件注入 / 三段深查 / Markdown 真源视图 / 四类固定记忆」口径（已同步为新口径）。
+
 ## [Unreleased]
+
+> 规划：L1 条目之后的整合层（dreaming → 文档形态 memory，类 AGENTS.md / CLAUDE.md），形态未定，一期不预设。
 
 ### Added
 
@@ -68,7 +102,7 @@
 
 **在线消费与自愈（M3）**
 
-- 5 个 0-LLM Fail-open Hook（`SessionStart` 摘要 ≤400 字、`UserPromptSubmit` / `PreToolUse` 最多 2 条、`PostToolUse` 最多 1 条、`Stop` 仅入队），默认预算 25/20/15/10/10 ms；会话级去重（`pushes`）；Stop 去抖 1.5 s + `spool/` 兜底。
+- 5 个 0-LLM Fail-open Hook（`SessionStart` 摘要 ≤40 字、`UserPromptSubmit` / `PreToolUse` 最多 2 条、`PostToolUse` 最多 1 条、`Stop` 仅入队），默认预算 25/20/15/10/10 ms；会话级去重（`pushes`）；Stop 去抖 1.5 s + `spool/` 兜底。
 - MCP（stdio）：`memory_search` 三段深查（分类路由 → 词法打分 → 短路阀 / 仅歧义时 Judge 精排，阈值 0.35，失败 `judge_fallback`）；`memory_mutate`（agent 纠偏 → `protection=1`，带 reason 与 revision）。
 - 手改回填：Markdown `sm:item` 锚点 + `md_files.last_hash` 检测；手改 → `protection=2` 并留 revision。
 - 全链路计量：`llm_calls / tokens / hooks / searches / deposits / deposit_skipped / job_errors / markdown_human_edits / mutations / by_kind`。
