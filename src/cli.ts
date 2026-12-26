@@ -185,10 +185,12 @@ function cmdInstall(cfg: AppConfig, p: Parsed): void {
   console.log(`${res.dryRun ? '[dry-run] ' : ''}Installed Smarter Memory hook into ${res.hooksPath}`);
   console.log(`  events: ${res.hooksAdded.join(', ')}`);
   console.log(`${res.dryRun ? '[dry-run] ' : ''}MCP server block ${res.configBlockAdded ? 'written to' : 'updated in'} ${res.configPath}`);
-  if (res.skillPath) {
-    console.log(`${res.dryRun ? '[dry-run] ' : ''}Codex skill ${res.dryRun ? 'will be written to' : 'written to'} ${res.skillPath}${res.skillExisted ? ' (existing skill backed up in manifest)' : ''}`);
+  if (res.skills.length) {
+    for (const s of res.skills) {
+      console.log(`${res.dryRun ? '[dry-run] ' : ''}Codex skill ${res.dryRun ? 'will be written to' : 'written to'} ${s.path}${s.existed ? ' (existing skill backed up in manifest)' : ''}`);
+    }
   } else {
-    console.log('Codex skill: bundled skill file not found — skipped');
+    console.log('Codex skills: bundled skill files not found — skipped');
   }
   if (!res.dryRun) {
     console.log(`  manifest: ${res.manifestPath}`);
@@ -204,9 +206,11 @@ function cmdUninstall(cfg: AppConfig, p: Parsed): void {
     console.log(`Uninstalled from ${res.codexHome}`);
     console.log(`  hooks removed: ${res.hooksRemoved}${res.hooksFileDeleted ? ' (hooks.json deleted)' : ''}`);
     console.log(`  mcp block removed: ${res.configBlockRemoved}${res.configFileDeleted ? ' (config.toml deleted)' : ''}`);
-    if (res.skillRemoved) console.log(`  skill removed: ${res.skillPath}`);
-    else if (res.skillRestored) console.log(`  skill restored (pre-existing file): ${res.skillPath}`);
-    else if (res.skillPath && fs.existsSync(res.skillPath)) console.log(`  skill preserved (modified or unmanaged): ${res.skillPath}`);
+    for (const s of res.skills) {
+      if (s.removed) console.log(`  skill removed: ${s.path}`);
+      else if (s.restored) console.log(`  skill restored (pre-existing file): ${s.path}`);
+      else if (s.preserved) console.log(`  skill preserved (modified or unmanaged): ${s.path}`);
+    }
     console.log(`  manifest removed: ${res.manifestRemoved}`);
   }
   void callDaemon(cfg, 'shutdown', {}, { autoStart: false, timeoutMs: 1500 }).catch(() => undefined);
