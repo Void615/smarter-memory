@@ -4,7 +4,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   cleanupSandbox,
-  createFakeCodexState,
   daemonCall,
   makeSandbox,
   runCli,
@@ -25,10 +24,7 @@ test('onboarding: one-time guide marker, plan, complete, reset without clearing 
       commands: [{ cmd: 'npm test', output: 'Tests: 3 passed' }],
       files: ['src/export.ts'],
     });
-    createFakeCodexState(sb.codexHome, {
-      projects: [{ id: 'proj-guide', name: 'guide-repo', roots: [sb.projectDir] }],
-      threads: [{ id: 'guide-1', project_id: 'proj-guide', cwd: sb.projectDir, rollout_path: session, recency_at_ms: 1000 }],
-    });
+    assert.ok(session.endsWith('.jsonl'));
 
     const initial = runCliJson(sb, ['status']);
     assert.equal(initial.onboarding?.completed, false);
@@ -36,7 +32,7 @@ test('onboarding: one-time guide marker, plan, complete, reset without clearing 
 
     assert.equal(await waitForDaemon(sb), true);
     const plan = await daemonCall(sb, 'onboarding_plan', { cwd: sb.projectDir, k: 3 });
-    assert.equal(plan.project.name, 'guide-repo');
+    assert.equal(plan.project.name, path.basename(sb.projectDir));
     assert.equal(plan.sessions.length, 1);
     assert.equal(plan.sessions[0].session_id, 'guide-1');
     assert.equal(plan.sessions[0].already_deposited, false);
