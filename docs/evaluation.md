@@ -42,7 +42,7 @@
 | **关键约束遵守率** | 任务中「必须/禁止」类约束被遵守的条数 / 被检查条数 | 人工或 LLM 评审 rubric，盲评 |
 | **重复踩坑率** | 同一任务序列中重复出现同类已沉淀 pitfall 的次数 / 任务数 | 日志标注 + `pitfall` 命中记录 |
 | **跨会话衔接正确率** | 第 N 次会话正确引用第 <N 次会话结论的比例 | 人工/LLM 评审 |
-| **纠偏有效率** | `memory_mutate` 后该记忆不再误导的条数 / 纠偏总数 | 抽检 `revisions`（`agent_update`/`agent_invalidate`/`human_*`） |
+| **纠偏有效率** | `memory_edit`（v0.2 起替代 `memory_mutate`）后该记忆不再误导的条数 / 纠偏总数 | 抽检 `revisions`（`agent_edit`/`human_edit`，以及生成侧 `update`/`invalidate`） |
 | **错误记忆污染率** | 被人工判定为错误/过时且仍在 active 的条数 / active 总数 | 人工抽检 `list` |
 
 ### 3.2 效率（Efficiency）
@@ -115,7 +115,7 @@ SELECT action, source, COUNT(*) n FROM revisions GROUP BY action, source ORDER B
 
 ```markdown
 ## 实验：<基准/子集> @ <日期>（run id）
-- 环境：codex x.y.z，模型 <model>，Node 22.x，smarter-memory 0.1.0
+- 环境：codex x.y.z，模型 <model>，Node 22.x，smarter-memory 0.2.0
 - 数据集：<repo>@<commit>，N=<题数>，重复 <k> 次
 - 冷启：k=5 会话，耗时 <s>，stage1 压缩率中位数 <xx>%，冷启 LLM tokens <in/out>
 
