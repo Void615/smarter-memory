@@ -25,7 +25,8 @@ export function sha1Hex(s: string): string {
 }
 
 export function makeSandbox(name: string): Sandbox {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `smtest-${name}-`));
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), `smtest-${name}-`));
+  const root = (fs.realpathSync.native ?? fs.realpathSync)(rawRoot);
   const home = path.join(root, 'home');
   const codexHome = path.join(root, 'codex');
   const projectDir = path.join(root, 'repo');

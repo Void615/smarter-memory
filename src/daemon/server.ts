@@ -10,6 +10,7 @@ import { editItem, listPageCatalog, searchPage } from '../recall';
 import { JobRecord, Store } from '../store/store';
 import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
 import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
+import { VERSION } from '../version';
 import { LLMRunner } from '../llm/runner';
 
 export class DaemonServer {
@@ -173,7 +174,7 @@ export class DaemonServer {
     const params = req.params ?? {};
     switch (req.method) {
       case 'ping':
-        return { pong: true, pid: process.pid, uptime_ms: nowMs() - this.startedAt };
+        return { pong: true, pid: process.pid, version: VERSION, uptime_ms: nowMs() - this.startedAt };
       case 'hook':
         return this.handleHook(params);
       case 'status':

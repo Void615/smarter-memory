@@ -128,9 +128,33 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+export function canonicalPath(p: string): string {
+  const resolved = path.resolve(p);
+  const real = fs.realpathSync.native ?? fs.realpathSync;
+  try {
+    return real(resolved);
+  } catch {
+    // Walk up to the nearest existing ancestor so non-existent subpaths (e.g. deleted dirs in old
+    // sessions or not-yet-created files) still resolve symlinks like macOS /var -> /private/var.
+    const tail: string[] = [];
+    let cur = resolved;
+    for (;;) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return resolved;
+      tail.push(path.basename(cur));
+      cur = parent;
+      try {
+        return path.join(real(cur), ...tail.reverse());
+      } catch {
+        /* keep walking up */
+      }
+    }
+  }
+}
+
 export function isPathWithin(child: string, parent: string): boolean {
-  const c = path.resolve(child);
-  const p = path.resolve(parent);
+  const c = canonicalPath(child);
+  const p = canonicalPath(parent);
   if (c === p) return true;
   const rel = path.relative(p, c);
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);

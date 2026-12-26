@@ -3,7 +3,8 @@ import * as net from 'node:net';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
 import { DaemonResponse } from '../protocol';
-import { sleep } from '../util';
+import { ensureDir, sleep } from '../util';
+import { VERSION } from '../version';
 
 let reqCounter = 0;
 
@@ -72,6 +73,7 @@ export function daemonEntryPath(): string {
 
 export function spawnDaemon(cfg: AppConfig): void {
   try {
+    ensureDir(cfg.projectRoot);
     const child = spawn(process.execPath, [daemonEntryPath()], {
       detached: true,
       stdio: 'ignore',
@@ -84,18 +86,42 @@ export function spawnDaemon(cfg: AppConfig): void {
   }
 }
 
-export async function isDaemonAlive(cfg: AppConfig, timeoutMs = 250): Promise<boolean> {
+export async function pingDaemon(
+  cfg: AppConfig,
+  timeoutMs = 250,
+): Promise<{ pong: boolean; pid?: number; version?: string; uptime_ms?: number } | null> {
   try {
-    await rawRequest(cfg.socketPath, 'ping', {}, timeoutMs);
-    return true;
+    return await rawRequest<{ pong: boolean; pid?: number; version?: string; uptime_ms?: number }>(
+      cfg.socketPath,
+      'ping',
+      {},
+      timeoutMs,
+    );
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** Lazy-start the daemon (single instance, guarded by socket liveness). */
+export async function isDaemonAlive(cfg: AppConfig, timeoutMs = 250): Promise<boolean> {
+  return (await pingDaemon(cfg, timeoutMs)) !== null;
+}
+
+/** Lazy-start the daemon (single instance, guarded by socket liveness; restarts on version upgrade). */
 export async function ensureDaemon(cfg: AppConfig, waitMs?: number): Promise<boolean> {
-  if (await isDaemonAlive(cfg, 200)) return true;
+  const alive = await pingDaemon(cfg, 200);
+  if (alive) {
+    if (!alive.version || alive.version === VERSION) return true;
+    try {
+      await rawRequest(cfg.socketPath, 'shutdown', {}, 800);
+    } catch {
+      /* ignore */
+    }
+    const stopDeadline = Date.now() + 1500;
+    while (Date.now() < stopDeadline) {
+      if (!(await isDaemonAlive(cfg, 120))) break;
+      await sleep(25);
+    }
+  }
   spawnDaemon(cfg);
   const deadline = Date.now() + (waitMs ?? cfg.daemonStartWaitMs);
   while (Date.now() < deadline) {
