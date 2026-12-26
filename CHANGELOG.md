@@ -2,6 +2,14 @@
 
 本文件记录 Smarter Memory 所有值得注意的变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-12-26
+
+### Changed
+- **Agent Skill 拆为两个**：`skills/smarter-memory/SKILL.md` 只讲使用（`memory_pages → memory_search → 核对现实 → memory_edit`、protection 语义、边界，并指向运维 skill）；新增 `skills/smarter-memory-ops/SKILL.md` 讲运维（CLI 全命令、`.smarter-memory/config.json` 字段作用 / 生效与回退规则 / 优化手册、排障表、环境变量、破坏性操作边界）。`install` 同时写入 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
+- **安装器多 skill 支持**：manifest 新增 `skills[]`（逐 skill 记录 `path/existed/beforeContent/installedHash`，旧单 skill 字段保留为主 skill 镜像）；`uninstall` 逐 skill 删除或还原，用户改过的保留；旧版单 skill manifest 在 install/uninstall 时兼容迁移。`InstallResult` / `UninstallResult` / `installStatus` 新增 `skills[]`，CLI 与 TUI toast 展示两个 skill。
+- **doctor `skill` 检查**：要求两个 skill 都已安装（`Codex skills installed at …`），缺任一个则 WARN 并列出缺失路径。
+- **测试**：`unit-skill.test.ts` 重写为 4 项（双 skill 安装/还原、预置用户 skill 备份、dry-run 与编辑保留、旧 manifest 迁移），`unit-installer.test.ts` 与 e2e 01/14 同步断言；`npm test` 42/42。
+
 ## [0.2.0] - 2026-12-26
 
 口径重构：从「四类固定记忆 + 5 事件注入 + Markdown 投影」改为「配置驱动的 9 页结构化条目 + 仅 Stop 生成 + 页目录→页内检索 + 只编辑反馈」。下文「移除」项均已在代码 / 测试 / 文档中同步删除。
@@ -45,7 +53,7 @@
   - skill 指导 Codex 读摘要/轻推、按需 `memory_search`、冲突时 `memory_mutate`（`reason` 必填）、真相优先级、不伪造新建条目，以及协助用户跑 `doctor`/`tui` 一次性引导与维护；`doctor` 新增 `skill` 检查（11 项），TUI 引导/维护/toast、`install --dry-run` 同步展示。
   - `package.json.files` 加入 `skills`；`scripts/demo.sh` 与测试 sandbox 隔离 `SMARTER_MEMORY_AGENTS_HOME`；新增 `test/unit-skill.test.ts`（`npm test` 45 项）。
 - **TUI 与一次性引导冷启（`smarter-memory tui`）**：
-  - 首次启动进入四步引导：产品概述 → 环境检查（`i` 安装 hooks/MCP/skill）→ 选择项目与最近 k 个会话 → 一次性冷启与结果；完成态写入 `meta.onboarding_*`，之后直接进入主界面；维护页「重新运行首次引导」只重置标记不清记忆；非 TTY 直接退出 1。
+  - 首次启动进入四步引导：产品概述 → 环境检查（`i` 安装 hooks/MCP/skill）→ 选择项目与最近 k 个会话 → 一次性冷启与结果；完成态写入 `meta.onboarding_*`，之后直接进入主界面；维护页「重新运行首次引导」只重置引导标记不清记忆；非 TTY 直接退出 1。
   - 主界面 5 页：概览、记忆（四类/过滤/含已作废；详情 `e` 编辑 → protection=2、`i` 作废、`s` 同步 Markdown）、检索（`memory_search`）、状态（daemon / 本地 Codex provider / doctor / 计量）、维护（安装/同步/重新引导/清空/停用）；`?` 帮助。
   - daemon 新增 `onboarding_status / onboarding_plan / onboarding_complete / onboarding_reset` RPC，`status` 返回 `llm.provider` 与 `onboarding`；Store 新增 `deleteMeta`。
   - `docs/tui.md` 产品与键位文档；新增 `test/unit-tui.test.ts`、`test/unit-onboarding.test.ts`。
