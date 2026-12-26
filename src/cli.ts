@@ -397,7 +397,7 @@ async function cmdDaemon(cfg: AppConfig, p: Parsed): Promise<void> {
 
 async function main(): Promise<void> {
   const parsed = parseArgv(process.argv.slice(2));
-  const cmd = parsed.pos[0] || 'help';
+  const cmd = parsed.pos[0] || (flagBool(parsed, 'version') ? 'version' : 'help');
   const p: Parsed = parsed;
   const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
   const cfg = getConfig({ cwd });

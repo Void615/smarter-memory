@@ -3,14 +3,15 @@ import * as path from 'node:path';
 import type { AppConfig } from './config';
 import { PROJECT_DIR_NAME } from './memory-config';
 import { ResolvedProject, ResolvedSession } from './types';
-import { isPathWithin, safeJsonParse, sha1 } from './util';
+import { canonicalPath, isPathWithin, safeJsonParse, sha1 } from './util';
 
 /**
  * Project identity = a directory tree anchored by `.smarter-memory/`.
  * Walk up from cwd looking for an existing `.smarter-memory/`; if none exists, the cwd itself is the project root.
  */
 export function findProjectRoot(cwd: string): string {
-  let dir = path.resolve(cwd);
+  const start = canonicalPath(cwd);
+  let dir = start;
   for (;;) {
     try {
       if (fs.existsSync(path.join(dir, PROJECT_DIR_NAME))) return dir;
@@ -18,13 +19,13 @@ export function findProjectRoot(cwd: string): string {
       /* ignore */
     }
     const parent = path.dirname(dir);
-    if (parent === dir) return path.resolve(cwd);
+    if (parent === dir) return start;
     dir = parent;
   }
 }
 
 export function projectKeyForRoot(root: string): string {
-  return `p_${sha1(path.resolve(root)).slice(0, 10)}`;
+  return `p_${sha1(canonicalPath(root)).slice(0, 10)}`;
 }
 
 export function resolveProject(input: { cwd?: string } = {}): ResolvedProject {
