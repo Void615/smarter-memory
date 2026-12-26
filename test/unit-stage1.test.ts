@@ -6,7 +6,8 @@ import * as path from 'node:path';
 import { BIG_NOISE, writeJsonl } from './helpers';
 import { readTranscript, detectExitCode, looksFailed } from '../src/session-reader';
 import { buildFactPack, compressOutput } from '../src/deposit/stage1';
-import { detectSignals, finalizeSignals } from '../src/signals';
+import { detectPageSignals } from '../src/signals';
+import { defaultMemoryConfig } from '../src/memory-config';
 
 test('stage1: deterministic cleaning compresses bulky tool output and keeps high-signal facts', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-stage1-'));
@@ -62,11 +63,14 @@ test('stage1: deterministic cleaning compresses bulky tool output and keeps high
   assert.match(pack1.text, /## Files\n- src\/order\/export\.ts/);
   assert.match(pack1.text, /约定：仓储层禁止直接调用外部 API/);
 
-  const sig = finalizeSignals(detectSignals(pack1.text));
+  const cfg = defaultMemoryConfig();
+  const sig = detectPageSignals(cfg.pages, pack1.text);
   assert.equal(sig.nav.active, true);
   assert.equal(sig.convention.active, true);
   assert.equal(sig.pitfall.active, true);
   assert.equal(sig.recent.active, true);
+  // pages without matching evidence stay inactive (0-LLM gating)
+  assert.equal(sig.term.active, false);
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

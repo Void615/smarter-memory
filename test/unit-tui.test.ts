@@ -53,25 +53,52 @@ test('tui onboarding & main screens render for small and normal terminals', () =
   assert.match(project, /已沉淀/);
 
   s.screen = 'main';
+  s.catalog = [
+    { page: 'convention', title: '约定', description: '项目里明说或隐性的规矩', fields: ['rule', 'scope', 'why'], count: 1 },
+  ];
   s.status = {
-    daemon: { pid: 123, uptime_s: 10, queued_jobs: 0, idle_timeout_ms: 60000, socket_path: '/tmp/x.sock', home: '/tmp/home', version: '0.1.0' },
-    llm: { mode: 'codex', max_calls_per_session: 20, codex_home: '/tmp/codex', codex_bin: 'codex', provider: { configPath: '/tmp/codex/config.toml', configExists: true, model: 'gpt-5', providerId: 'gw', providerName: 'Gateway', baseUrl: 'https://gw/v1', wireApi: 'responses', envKey: 'GW_KEY', envKeyPresent: true, authFile: '/tmp/auth.json', authFileExists: false, authCommand: false, ready: true, source: 'config' } },
-    onboarding: { completed: true, version: '1', completed_at: '2026-12-25T00:00:00.000Z', project_key: 'pk', summary: { skipped: false } },
+    daemon: { pid: 123, uptime_ms: 10000, idle_timeout_ms: 60000, queued_jobs: 0, running: false },
+    project: { project_key: 'pk', name: 'demo-repo', roots: ['/tmp/demo/repo'], counts: { convention: { active: 1, invalidated: 0 } }, active: 1, invalidated: 0 },
     projects: [],
-    totals: { active: 0, invalidated: 0, sessions: 0, revisions: 0, pushes: 0 },
-    metrics: {},
+    catalog: s.catalog,
+    config_source: 'default',
+    totals: { active: 1, invalidated: 0, revisions: 2 },
+    metrics: { llm_calls: 0, llm_tokens_in: 0, llm_tokens_out: 0, hooks: 0, hook_hits: 0, searches: 0, deposits: 0, deposit_skipped: 0, job_errors: 0, markdown_human_edits: 0, mutations: 0, by_kind: {} },
+    llm: { mode: 'codex', codex_home: '/tmp/codex', codex_bin: 'codex' },
+    onboarding: { completed: true, version: '1', completed_at: '2026-12-25T00:00:00.000Z', project_key: 'pk', summary: { skipped: false } },
   } as any;
   const overview = stripAnsi(renderScreen(s, 90, 30).join('\n'));
   assert.match(overview, /概览/);
-  assert.match(overview, /契约|记忆|状态/);
+  assert.match(overview, /页目录/);
+  assert.match(overview, /convention/);
 
   s.tab = 'memory';
   s.items = [
-    { id: 1, project_key: 'pk', category: 'convention', title: '仓储层禁止直接调外部 API', content: '必须走 ClientGateway', reason: '约定', protection: 2, status: 'active', source_type: 'bootstrap', source_ref: 's1', confidence: 0.9, valid_from: '2026-12-25T00:00:00.000Z', invalidated_at: null, last_used_at: null, merged_from: null, created_at: '2026-12-25T00:00:00.000Z', updated_at: '2026-12-25T00:00:00.000Z' },
+    {
+      id: 'itm_1',
+      project_key: 'pk',
+      page: 'convention',
+      title: '仓储层禁止直接调外部 API',
+      fields: { rule: '必须走 ClientGateway', scope: 'src/repo' },
+      status: 'active',
+      protection: 2,
+      version: 2,
+      use_count: 0,
+      last_used_at: null,
+      created_at: 1,
+      updated_at: 2,
+      invalidated_at: null,
+      invalidated_reason: null,
+    },
   ] as any;
   const memory = stripAnsi(renderScreen(s, 90, 30).join('\n'));
   assert.match(memory, /仓储层禁止直接调外部 API/);
   assert.match(memory, /人工锁定|约定/);
+
+  s.tab = 'search';
+  const search = stripAnsi(renderScreen(s, 90, 30).join('\n'));
+  assert.match(search, /页内检索/);
+  assert.match(search, /convention/);
 
   s.showHelp = true;
   const help = stripAnsi(renderScreen(s, 90, 30).join('\n'));
