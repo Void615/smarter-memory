@@ -5,8 +5,9 @@ import { AppConfig, getConfig } from './config';
 import { callDaemon, ensureDaemon, isDaemonAlive } from './daemon/client';
 import { collectDoctorChecks } from './doctor';
 import { install, uninstall } from './installer';
+import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { BootstrapResult, StatusResult } from './protocol';
-import { CATEGORIES, CATEGORY_META, ItemRecord, SearchResult } from './types';
+import { ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
 import { runTui } from './tui/app';
 import { VERSION } from './version';
@@ -55,55 +56,54 @@ function printJson(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, 2) + '\n');
 }
 
-const HELP = `smarter-memory ${VERSION} — local business memory for Codex
+const HELP = `smarter-memory ${VERSION} — structured, project-local memory for Codex
 
 Usage: smarter-memory <command> [options]
 
 Setup
-  install [--codex-home DIR] [--dry-run]     Register hooks + MCP server in ~/.codex (reversible)
-  uninstall [--codex-home DIR]               Remove our hooks / MCP block, restore prior state
+  install [--codex-home DIR] [--dry-run]     Register Stop hook + MCP server in ~/.codex (reversible)
+  uninstall [--codex-home DIR]               Remove our hook / MCP block, restore prior state
   doctor                                      Environment & installation health check
 
 Memory
-  bootstrap [--k N] [--cwd DIR]               Cold start from the N most recent Codex sessions (default 5)
-  status [--json]                             Daemon status, per-project counts, metering
-  list [--category nav|convention|pitfall|recent] [--all] [--cwd DIR] [--json]
-  show <item_id> [--json]                     Item + full revision trail
-  search <query> [--limit N] [--cwd DIR] [--json]   Three-stage deep pull (same as MCP memory_search)
-  mutate <item_id> --action update|invalidate [--title T] [--content C] [--triggers JSON] --reason R
-  sync [--cwd DIR]                            Re-read Markdown (human edits are back-filled and locked)
+  init [--cwd DIR]                            Write the default 9-page config to <project>/.smarter-memory/config.json
+  bootstrap [--k N] [--cwd DIR]               Cold start: generate L1 memory from the N most recent Codex sessions
+  status [--cwd DIR] [--json]                 Daemon status, per-page counts, metering
+  pages [--cwd DIR] [--json]                  Page catalog (what each page is for + fields + active count)
+  list [--page ID] [--all] [--cwd DIR] [--json]   List items (optionally one page / include invalidated)
+  show <item_id> [--cwd DIR] [--json]         Item + field definitions + full revision trail
+  search <page> <query...> [--limit N] [--cwd DIR] [--json]   In-page recall (same as MCP memory_search)
+  edit <item_id> [--title T] [--fields JSON] [--reason R] [--cwd DIR] [--json]   Edit an existing item (human edit, protection=2)
   clear [--cwd DIR] --yes                     Clear all memory for the current project
 
 Interactive
-  tui [--cwd DIR] [--reset-onboarding]        TUI: overview, one-time onboarding cold start, memory, search, status
+  tui [--cwd DIR] [--reset-onboarding]        TUI: overview, onboarding cold start, pages/items, search, edit, status
 
 Control
   disable | enable                            Temporarily disable / re-enable the plugin
-  daemon start|stop|status                    Manage the local daemon
+  daemon start|stop|status                    Manage the local daemon (one per project directory)
   version | help
 
 Common options: --json  --cwd DIR  --codex-home DIR
-Data home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory)
+Project data: <project>/.smarter-memory/ (config.json, memory.db, runtime/)
+Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill)
 `;
 
 function printStatus(s: StatusResult): void {
   console.log(`Daemon: pid=${s.daemon.pid} uptime=${Math.round(s.daemon.uptime_ms / 1000)}s queued_jobs=${s.daemon.queued_jobs} idle_timeout=${s.daemon.idle_timeout_ms}ms`);
   console.log(`LLM channel: ${s.llm.mode}`);
+  console.log(`Project: ${s.project.name} (${s.project.project_key}) → ${s.project.roots.join(', ')}`);
+  console.log(`Config: ${s.config_source}`);
   console.log(`Totals: active=${s.totals.active} invalidated=${s.totals.invalidated} revisions=${s.totals.revisions}`);
-  for (const p of s.projects) {
-    console.log(`\nProject ${p.name} (${p.project_key})`);
-    if (p.roots.length) console.log(`  roots: ${p.roots.join(', ')}`);
-    for (const c of CATEGORIES) {
-      const n = p.counts[c] ?? { active: 0, invalidated: 0 };
-      console.log(`  ${CATEGORY_META[c].index} ${CATEGORY_META[c].title}: active=${n.active} invalidated=${n.invalidated}`);
-    }
-    if (p.markdown_files.length) console.log(`  markdown: ${p.markdown_files[0].replace(/\/[^/]+$/, '')}/`);
+  console.log('\nPages:');
+  for (const c of s.catalog) {
+    console.log(`  ${c.page.padEnd(12)} ${c.title}  active=${c.count}  fields=[${c.fields.join(', ')}]`);
   }
   const m = s.metrics;
   console.log('\nMetering');
   console.log(`  llm_calls=${m.llm_calls} tokens_in=${m.llm_tokens_in} tokens_out=${m.llm_tokens_out}`);
   console.log(`  hooks=${m.hooks} (hits=${m.hook_hits}) searches=${m.searches} deposits=${m.deposits} skipped=${m.deposit_skipped}`);
-  console.log(`  mutations=${m.mutations} markdown_human_edits=${m.markdown_human_edits}`);
+  console.log(`  mutations=${m.mutations}`);
 }
 
 function printBootstrap(r: BootstrapResult): void {
@@ -113,16 +113,16 @@ function printBootstrap(r: BootstrapResult): void {
   for (const s of r.stage1) {
     console.log(`  stage1 ${s.session_id}: ${s.original_chars} → ${s.kept_chars} chars (reduction ${(s.reduction_ratio * 100).toFixed(1)}%)`);
   }
-  for (const c of r.categories) {
-    if (!c.signal_active) {
-      console.log(`  [${c.category}] no signal → skipped (0 LLM)`);
+  for (const pg of r.pages) {
+    if (!pg.signal_active) {
+      console.log(`  [${pg.page}] no signal → skipped (0 LLM)`);
       continue;
     }
-    const nodes = c.nodes.map((n) => (n.skipped ? `${n.name}:skip` : `${n.name}(${n.op_count ?? 0} ops)`)).join(' → ');
+    const nodes = pg.nodes.map((n) => (n.skipped ? `${n.name}:skip` : `${n.name}(${n.op_count ?? 0} ops)`)).join(' → ');
     console.log(
-      `  [${c.category}] ${nodes} | created=${c.applied.created} updated=${c.applied.updated} invalidated=${c.applied.invalidated} skipped=${c.applied.skipped} guards=${c.guards.length} tokens=${c.tokens_in}/${c.tokens_out}`,
+      `  [${pg.page}] ${nodes} | created=${pg.applied.created} updated=${pg.applied.updated} invalidated=${pg.applied.invalidated} skipped=${pg.applied.skipped} guards=${pg.guards.length} tokens=${pg.tokens_in}/${pg.tokens_out}`,
     );
-    for (const g of c.guards) console.log(`      guard: ${g}`);
+    for (const g of pg.guards) console.log(`      guard: ${g}`);
   }
   const t = r.totals;
   console.log(`Totals: created=${t.created} updated=${t.updated} invalidated=${t.invalidated} skipped=${t.skipped} guards=${t.guards} llm_calls=${t.llm_calls} tokens=${t.tokens_in}/${t.tokens_out}`);
@@ -137,26 +137,43 @@ function printItems(items: ItemRecord[]): void {
   for (const it of items) {
     const status = it.status === 'active' ? '' : ' [invalidated]';
     const prot = it.protection > 0 ? ` [protected:${it.protection}]` : '';
-    console.log(`${it.id}  ${CATEGORY_META[it.category].shortLabel}${status}${prot}  ${it.title}`);
-    console.log(`    ${it.content.replace(/\n/g, '\n    ')}`);
+    console.log(`${it.id}  [${it.page}]${status}${prot}  ${it.title}`);
+    for (const [k, v] of Object.entries(it.fields)) {
+      console.log(`    ${k}: ${v.replace(/\n/g, '\n      ')}`);
+    }
     console.log(`    updated=${iso(it.updated_at)} v${it.version}`);
   }
 }
 
 function printSearch(r: SearchResult): void {
-  console.log(`strategy=${r.strategy} results=${r.result_count} candidates=${r.candidate_count} routed=${r.routed_categories.join(',')}`);
+  console.log(`page=${r.page} results=${r.result_count} candidates=${r.candidate_count} latency=${r.latency_ms}ms`);
   if (!r.items.length) {
     console.log('无相关记忆。');
     return;
   }
   for (const it of r.items) {
-    const rel = it.relevance !== undefined ? ` relevance=${it.relevance}` : '';
-    console.log(`\n${it.id} [${CATEGORY_META[it.category].shortLabel}] ${it.title}${rel}`);
-    console.log(`  ${it.content}`);
-    const src = it.sources[0];
-    if (src) console.log(`  source: ${src.source}${src.session_id ? ` session=${src.session_id}` : ''} @ ${iso(src.created_at)}`);
+    console.log(`\n${it.id} [${it.page}] ${it.title} (score=${it.score})`);
+    for (const [k, v] of Object.entries(it.fields)) {
+      console.log(`  ${k}: ${v.replace(/\n/g, '\n    ')}`);
+    }
+    console.log(`  updated=${iso(it.updated_at)}`);
   }
-  console.log(`\ntokens=${r.tokens.input}/${r.tokens.output} latency=${r.latency_ms}ms`);
+}
+
+function cmdInit(cfg: AppConfig, p: Parsed): void {
+  const created = ensureProjectConfig(cfg.projectRoot);
+  const loaded = loadMemoryConfig(cfg.projectRoot);
+  const file = memoryConfigPath(cfg.projectRoot);
+  if (flagBool(p, 'json')) {
+    printJson({ project_root: cfg.projectRoot, config_path: file, created, source: loaded.source, pages: loaded.config.pages.map((x) => x.id) });
+    return;
+  }
+  console.log(`${created ? 'Created' : 'Kept existing'} ${file}`);
+  console.log(`Project root: ${cfg.projectRoot}`);
+  console.log(`Pages (${loaded.config.pages.length}):`);
+  for (const pg of loaded.config.pages) {
+    console.log(`  ${pg.id.padEnd(12)} ${pg.title} — fields: ${pg.fields.map((f) => f.name).join(', ')}`);
+  }
 }
 
 function cmdInstall(cfg: AppConfig, p: Parsed): void {
@@ -165,7 +182,7 @@ function cmdInstall(cfg: AppConfig, p: Parsed): void {
     printJson(res);
     return;
   }
-  console.log(`${res.dryRun ? '[dry-run] ' : ''}Installed Smarter Memory hooks into ${res.hooksPath}`);
+  console.log(`${res.dryRun ? '[dry-run] ' : ''}Installed Smarter Memory hook into ${res.hooksPath}`);
   console.log(`  events: ${res.hooksAdded.join(', ')}`);
   console.log(`${res.dryRun ? '[dry-run] ' : ''}MCP server block ${res.configBlockAdded ? 'written to' : 'updated in'} ${res.configPath}`);
   if (res.skillPath) {
@@ -201,14 +218,31 @@ async function cmdStatus(cfg: AppConfig, p: Parsed): Promise<void> {
   else printStatus(s);
 }
 
+async function cmdPages(cfg: AppConfig, p: Parsed): Promise<void> {
+  const r = await callDaemon<{ project_key: string; config_source: string; pages: Array<{ page: string; title: string; description: string; fields: string[]; count: number }> }>(
+    cfg,
+    'pages',
+    {},
+    { timeoutMs: 15000 },
+  );
+  if (flagBool(p, 'json')) {
+    printJson(r);
+    return;
+  }
+  console.log(`Project ${r.project_key} — config: ${r.config_source}`);
+  for (const c of r.pages) {
+    console.log(`\n[${c.page}] ${c.title}  (active=${c.count}, fields: ${c.fields.join(', ')})`);
+    console.log(`  ${c.description}`);
+  }
+}
+
 async function cmdBootstrap(cfg: AppConfig, p: Parsed): Promise<void> {
   const k = flagStr(p, 'k') ? Number(flagStr(p, 'k')) : cfg.defaultK;
-  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
   const sessionId = flagStr(p, 'session');
   const r = await callDaemon<BootstrapResult>(
     cfg,
     'bootstrap',
-    { k, cwd, session_id: sessionId },
+    { k, session_id: sessionId, cwd: cfg.projectRoot },
     { timeoutMs: 600_000 },
   );
   if (flagBool(p, 'json')) printJson(r);
@@ -216,25 +250,24 @@ async function cmdBootstrap(cfg: AppConfig, p: Parsed): Promise<void> {
 }
 
 async function cmdSearch(cfg: AppConfig, p: Parsed): Promise<void> {
-  const query = p.pos.slice(1).join(' ').trim() || flagStr(p, 'q') || '';
-  if (!query) {
-    console.error('Usage: smarter-memory search <query> [--limit N] [--cwd DIR]');
+  const page = (p.pos[1] ?? flagStr(p, 'page') ?? '').trim();
+  const query = p.pos.slice(2).join(' ').trim() || flagStr(p, 'q') || '';
+  if (!page || !query) {
+    console.error('Usage: smarter-memory search <page> <query...> [--limit N] [--cwd DIR]');
     process.exitCode = 2;
     return;
   }
-  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
   const limit = flagStr(p, 'limit') ? Number(flagStr(p, 'limit')) : undefined;
-  const r = await callDaemon<SearchResult>(cfg, 'memory_search', { query, limit, cwd }, { timeoutMs: 120_000 });
+  const r = await callDaemon<SearchResult>(cfg, 'memory_search', { page, query, limit, cwd: cfg.projectRoot }, { timeoutMs: 120_000 });
   if (flagBool(p, 'json')) printJson(r);
   else printSearch(r);
 }
 
 async function cmdList(cfg: AppConfig, p: Parsed): Promise<void> {
-  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
   const r = await callDaemon<{ project: { name: string; project_key: string }; count: number; items: ItemRecord[] }>(
     cfg,
     'list_items',
-    { cwd, category: flagStr(p, 'category'), all: flagBool(p, 'all') },
+    { cwd: cfg.projectRoot, page: flagStr(p, 'page'), all: flagBool(p, 'all') },
     { timeoutMs: 15000 },
   );
   if (flagBool(p, 'json')) {
@@ -252,50 +285,47 @@ async function cmdShow(cfg: AppConfig, p: Parsed): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const r = await callDaemon<{ item: ItemRecord; revisions: any[] }>(cfg, 'show_item', { item_id: id }, { timeoutMs: 10000 });
+  const r = await callDaemon<{ item: ItemRecord; page: { id: string; fields: Array<{ name: string; description?: string }> } | null; revisions: any[] }>(
+    cfg,
+    'show_item',
+    { item_id: id },
+    { timeoutMs: 10000 },
+  );
   if (flagBool(p, 'json')) {
     printJson(r);
     return;
   }
   printItems([r.item]);
+  if (r.page) console.log(`\nPage fields: ${r.page.fields.map((f) => `${f.name}${f.description ? `(${f.description})` : ''}`).join(', ')}`);
   console.log(`\nRevisions (${r.revisions.length}):`);
   for (const rev of r.revisions) {
     console.log(`  #${rev.id} ${rev.action} source=${rev.source}${rev.session_id ? ` session=${rev.session_id}` : ''} @ ${iso(rev.created_at)}${rev.reason ? ` — ${rev.reason}` : ''}`);
   }
 }
 
-async function cmdMutate(cfg: AppConfig, p: Parsed): Promise<void> {
+async function cmdEdit(cfg: AppConfig, p: Parsed): Promise<void> {
   const id = p.pos[1];
-  const action = flagStr(p, 'action');
-  const reason = flagStr(p, 'reason');
-  if (!id || !action || !reason) {
-    console.error('Usage: smarter-memory mutate <item_id> --action update|invalidate --reason R [--title T] [--content C] [--triggers JSON]');
+  const title = flagStr(p, 'title');
+  const fieldsRaw = flagStr(p, 'fields');
+  if (!id || (!title && !fieldsRaw)) {
+    console.error('Usage: smarter-memory edit <item_id> [--title T] [--fields JSON] [--reason R]');
     process.exitCode = 2;
     return;
   }
-  let triggers: unknown;
-  if (flagStr(p, 'triggers')) {
+  let fields: unknown;
+  if (fieldsRaw) {
     try {
-      triggers = JSON.parse(flagStr(p, 'triggers')!);
+      fields = JSON.parse(fieldsRaw);
     } catch {
-      console.error('--triggers must be valid JSON');
+      console.error('--fields must be valid JSON object, e.g. \'{"rule":"..."}\'');
       process.exitCode = 2;
       return;
     }
   }
   const r = await callDaemon(
     cfg,
-    'memory_mutate',
-    {
-      item_id: id,
-      action,
-      reason,
-      title: flagStr(p, 'title'),
-      content: flagStr(p, 'content'),
-      triggers,
-      actor: 'human',
-      cwd: path.resolve(flagStr(p, 'cwd') || process.cwd()),
-    },
+    'memory_edit',
+    { id, title, fields, reason: flagStr(p, 'reason') ?? 'manual edit', actor: 'human', cwd: cfg.projectRoot },
     { timeoutMs: 20000 },
   );
   if (flagBool(p, 'json')) printJson(r);
@@ -308,17 +338,9 @@ async function cmdClear(cfg: AppConfig, p: Parsed): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
-  const r = await callDaemon(cfg, 'clear_project', { cwd }, { timeoutMs: 15000 });
+  const r = await callDaemon(cfg, 'clear_project', { cwd: cfg.projectRoot }, { timeoutMs: 15000 });
   if (flagBool(p, 'json')) printJson(r);
   else console.log(`Cleared project memory:`, JSON.stringify(r));
-}
-
-async function cmdSync(cfg: AppConfig, p: Parsed): Promise<void> {
-  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
-  const r = await callDaemon(cfg, 'sync_markdown', { cwd }, { timeoutMs: 15000 });
-  if (flagBool(p, 'json')) printJson(r);
-  else console.log('Markdown synced:', JSON.stringify((r as any).sync));
 }
 
 function cmdDisable(cfg: AppConfig, p: Parsed): void {
@@ -365,7 +387,7 @@ async function cmdDaemon(cfg: AppConfig, p: Parsed): Promise<void> {
       return;
     }
     const ping = await callDaemon<{ pid: number; uptime_ms: number }>(cfg, 'ping', {}, { timeoutMs: 1000 });
-    console.log(`daemon running pid=${ping.pid} uptime=${Math.round(ping.uptime_ms / 1000)}s socket=${cfg.socketPath}`);
+    console.log(`daemon running pid=${ping.pid} uptime=${Math.round(ping.uptime_ms / 1000)}s socket=${cfg.socketPath} project=${cfg.projectRoot}`);
   }
 }
 
@@ -373,9 +395,13 @@ async function main(): Promise<void> {
   const parsed = parseArgv(process.argv.slice(2));
   const cmd = parsed.pos[0] || 'help';
   const p: Parsed = parsed;
-  const cfg = getConfig();
+  const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
+  const cfg = getConfig({ cwd });
 
   switch (cmd) {
+    case 'init':
+      cmdInit(cfg, p);
+      return;
     case 'install':
       cmdInstall(cfg, p);
       return;
@@ -384,6 +410,9 @@ async function main(): Promise<void> {
       return;
     case 'status':
       await cmdStatus(cfg, p);
+      return;
+    case 'pages':
+      await cmdPages(cfg, p);
       return;
     case 'bootstrap':
       await cmdBootstrap(cfg, p);
@@ -397,14 +426,11 @@ async function main(): Promise<void> {
     case 'show':
       await cmdShow(cfg, p);
       return;
-    case 'mutate':
-      await cmdMutate(cfg, p);
+    case 'edit':
+      await cmdEdit(cfg, p);
       return;
     case 'clear':
       await cmdClear(cfg, p);
-      return;
-    case 'sync':
-      await cmdSync(cfg, p);
       return;
     case 'disable':
       cmdDisable(cfg, p);
@@ -421,7 +447,7 @@ async function main(): Promise<void> {
     case 'tui':
       process.exitCode = await runTui({
         cfg,
-        cwd: path.resolve(flagStr(p, 'cwd') || process.cwd()),
+        cwd,
         version: VERSION,
         color: flagBool(p, 'no-color') ? false : undefined,
         resetOnboarding: flagBool(p, 'reset-onboarding'),
