@@ -23,6 +23,7 @@
 | 日期 | 结论 |
 | --- | --- |
 | 2026-12-26 | **v0.2 口径重构**：按「配置驱动 9 页结构 + 控制/业务字段 + 项目内 `.smarter-memory/` + Stop-only 生成 + 页目录→页内检索 + 只编辑反馈」全量重写 README / product / architecture / contracts / quickstart / tui / maintenance / demo.sh，decisions 追加 D16–D20（Supersedes D1/D3/D4/D6/D11），CHANGELOG 记 0.2.0，eval hooks 断言与 README 同步。测试数字：`npm test` 41、`eval:test` 35、`eval:smoke` 13。 |
+| 2026-12-26 | **v0.2.1 双 skill**：Skill 拆为使用（`smarter-memory`）与运维（`smarter-memory-ops`）两个，安装器/manifest/doctor/测试同步，decisions 追加 D21，CHANGELOG 记 0.2.1。测试数字：`npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
 | 2026-12-25 | **首次体检**：此前仓库只有单文件 `README.md`（35 KB），无 `docs/`。问题：① 缺独立的产品口径（定位、边界、F1–F6、术语、表述红线）；② 缺「按角色/步骤」的快速上手（只有大段说明，没有可一键跑的离线路径）；③ 缺契约速查表与维护约定（CLI/env/schema 混在 README 里）；④ 缺 CHANGELOG 与 ADR。**已补**：拆分为本目录 7 篇专题 + 索引（本文件）+ CHANGELOG + `scripts/demo.sh`（已在干净临时目录实测通过）；README 重写为入口页；修正 3 处与代码不符的表述（未发布的 npm 安装命令被当作主路径、`LLM=auto` 语义、`SMARTER_MEMORY_DEBUG` 实际未消费）。 |
 | 2026-12-25 | **第四轮（Codex Skill 配套）**：新增 `skills/smarter-memory/SKILL.md`（随 install 写到 `~/.agents/skills/smarter-memory/SKILL.md`，可逆）；同步 README / contracts / product / quickstart / tui / architecture / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 45、`eval:test` 35、`eval:smoke` 13。 |
 | 2026-12-25 | **第三轮（TUI 与本地 Codex provider 同步）**：新增 `docs/tui.md`；同步 README / product / quickstart / architecture / contracts / evaluation / eval README / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
