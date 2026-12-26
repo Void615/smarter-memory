@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import { AppConfig } from './config';
 import { describeCodexProvider, resolveCodexProvider } from './codex-config';
 import { installStatus } from './installer';
+import { loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { isDaemonAlive } from './daemon/client';
 import { ensureDir } from './util';
 
@@ -81,17 +82,55 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   try {
     ensureDir(cfg.home);
     fs.accessSync(cfg.home, fs.constants.W_OK);
-    checks.push({ name: 'data_home', group: 'runtime', status: 'PASS', detail: `${cfg.home} writable` });
+    checks.push({ name: 'data_home', group: 'runtime', status: 'PASS', detail: `global home ${cfg.home} writable` });
   } catch (e: any) {
     checks.push({ name: 'data_home', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
+  // Project-scoped checks: config.json (page preset) + .smarter-memory/ directory.
+  try {
+    const cfgFile = memoryConfigPath(cfg.projectRoot);
+    const exists = fs.existsSync(cfgFile);
+    const loaded = loadMemoryConfig(cfg.projectRoot);
+    if (loaded.source === 'invalid_fallback') {
+      checks.push({
+        name: 'memory_config',
+        group: 'runtime',
+        status: 'FAIL',
+        detail: `${cfgFile} is invalid — falling back to built-in ${loaded.config.pages.length}-page preset (${loaded.error ?? ''})`,
+      });
+    } else if (exists) {
+      checks.push({
+        name: 'memory_config',
+        group: 'runtime',
+        status: 'PASS',
+        detail: `${loaded.config.pages.length} pages from ${cfgFile}: ${loaded.config.pages.map((p) => p.id).join(', ')}`,
+      });
+    } else {
+      checks.push({
+        name: 'memory_config',
+        group: 'runtime',
+        status: 'PASS',
+        detail: `no ${cfgFile} yet — built-in ${loaded.config.pages.length}-page preset will be written on first generation`,
+      });
+    }
+  } catch (e: any) {
+    checks.push({ name: 'memory_config', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
+  }
+  try {
+    ensureDir(cfg.projectDir);
+    fs.accessSync(cfg.projectDir, fs.constants.W_OK);
+    checks.push({ name: 'memory_dir', group: 'runtime', status: 'PASS', detail: `${cfg.projectDir} writable` });
+  } catch (e: any) {
+    checks.push({ name: 'memory_dir', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
+  }
+
   const st = installStatus(cfg, opts.codexHome);
   checks.push({
     name: 'hooks',
     group: 'install',
     status: st.hooksInstalled ? 'PASS' : 'WARN',
     detail: st.hooksInstalled
-      ? `${st.hookEvents.length} events in ${st.codexHome}/hooks.json`
+      ? `${st.hookEvents.length} events (${st.hookEvents.join(', ')}) in ${st.codexHome}/hooks.json`
       : `not installed in ${st.codexHome}/hooks.json (run \`smarter-memory install\`)`,
   });
   checks.push({

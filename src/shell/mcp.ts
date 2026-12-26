@@ -7,44 +7,47 @@ import { VERSION } from '../version';
 
 const TOOLS = [
   {
+    name: 'memory_pages',
+    description:
+      'List the project memory pages (目录): what each page is for, which fields it has, and how many active items it holds. ' +
+      'Call this first to decide which page to search. No parameters.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  },
+  {
     name: 'memory_search',
     description:
-      'Search the project local business memory (navigation, conventions, pitfalls, recent decisions). ' +
-      'Runs category routing → keyword localization → optional judge rerank, and returns refined items with item_id and provenance. ' +
-      'Returns an explicit empty result when nothing is relevant.',
+      'Search one memory page of the current project (in-page lexical retrieval, 0-LLM). ' +
+      'Returns matching active items with item_id, title, fields and updated_at; empty items means nothing recorded on that page for the query.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['query'],
+      required: ['page', 'query'],
       properties: {
-        query: { type: 'string', description: 'What you want to recall, in natural language.' },
-        limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Max items to return (default 5).' },
-        cwd: { type: 'string', description: 'Project working directory (defaults to the MCP server cwd).' },
-        session_id: { type: 'string', description: 'Current Codex session id, if available.' },
+        page: { type: 'string', description: 'Page id from memory_pages (e.g. nav, convention, pitfall, recent, experience, preference, environment, pointer, term).' },
+        query: { type: 'string', description: 'What you want to recall, keywords or a short natural-language phrase.' },
+        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Max items to return (default 5).' },
       },
     },
   },
   {
-    name: 'memory_mutate',
+    name: 'memory_edit',
     description:
-      'Correct or invalidate one memory item after verifying it against current code / user instructions. ' +
-      'Updated or invalidated items are protected: later deposits from old sessions can never roll them back.',
+      'Edit an existing active memory item after verifying it against the current code or user instructions (feedback tool). ' +
+      'Can only edit title/fields of an existing item returned by memory_search — it cannot create, delete or invalidate items. ' +
+      'Edited items become protected against later automatic deposits.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['item_id', 'action', 'reason'],
+      required: ['id'],
       properties: {
-        item_id: { type: 'string', description: 'Item id returned by memory_search.' },
-        action: { type: 'string', enum: ['update', 'invalidate'], description: 'update with new facts, or invalidate.' },
-        title: { type: 'string', description: 'New title (for update).' },
-        content: { type: 'string', description: 'New content (for update).' },
-        triggers: {
+        id: { type: 'string', description: 'Item id returned by memory_search.' },
+        title: { type: 'string', description: 'New title (optional, at least one of title/fields required).' },
+        fields: {
           type: 'object',
-          description: 'Optional new triggers: { paths, commands, keywords, error_fingerprints }.',
+          description: 'Fields to replace on this item; keys must be declared on the item page (see memory_pages).',
+          additionalProperties: { type: 'string' },
         },
-        reason: { type: 'string', description: 'Why this item is wrong / outdated.' },
-        cwd: { type: 'string', description: 'Project working directory (defaults to the MCP server cwd).' },
-        session_id: { type: 'string', description: 'Current Codex session id, if available.' },
+        reason: { type: 'string', description: 'Why the edit is needed (recorded in revision history).' },
       },
     },
   },
@@ -63,44 +66,43 @@ function toolText(text: string, isError = false): unknown {
 }
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-  const cfg = getConfig();
+  const cfg = getConfig({ cwd: process.cwd() });
   if (fs.existsSync(cfg.disableFlagPath)) {
     return toolText('smarter-memory is disabled. Run `smarter-memory enable` to re-enable.', true);
   }
-  const cwd = typeof args.cwd === 'string' && args.cwd ? args.cwd : process.cwd();
-  const sessionId = typeof args.session_id === 'string' ? args.session_id : undefined;
 
-  if (name === 'memory_search') {
-    const query = typeof args.query === 'string' ? args.query : '';
-    if (!query.trim()) return toolText('query is required', true);
+  if (name === 'memory_pages') {
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
-      'memory_search',
-      { query, limit: args.limit, cwd, session_id: sessionId },
+      'pages',
+      {},
       { timeoutMs: 60_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
   }
 
-  if (name === 'memory_mutate') {
-    const itemId = typeof args.item_id === 'string' ? args.item_id : '';
-    const action = typeof args.action === 'string' ? args.action : '';
-    const reason = typeof args.reason === 'string' ? args.reason : '';
-    if (!itemId || !action || !reason) return toolText('item_id, action and reason are required', true);
+  if (name === 'memory_search') {
+    const page = typeof args.page === 'string' ? args.page.trim() : '';
+    const query = typeof args.query === 'string' ? args.query : '';
+    if (!page) return toolText('page is required (call memory_pages to see available pages)', true);
+    if (!query.trim()) return toolText('query is required', true);
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
-      'memory_mutate',
-      {
-        item_id: itemId,
-        action,
-        title: args.title,
-        content: args.content,
-        triggers: args.triggers,
-        reason,
-        actor: 'agent',
-        cwd,
-        session_id: sessionId,
-      },
+      'memory_search',
+      { page, query, limit: args.limit },
+      { timeoutMs: 60_000, autoStart: true, waitMs: 3_000 },
+    );
+    return toolText(JSON.stringify(res, null, 2));
+  }
+
+  if (name === 'memory_edit') {
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    if (!id) return toolText('id is required', true);
+    if (typeof args.title !== 'string' && !args.fields) return toolText('at least one of title / fields is required', true);
+    const res = await callDaemon<Record<string, unknown>>(
+      cfg,
+      'memory_edit',
+      { id, title: args.title, fields: args.fields, reason: args.reason, actor: 'agent' },
       { timeoutMs: 30_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
