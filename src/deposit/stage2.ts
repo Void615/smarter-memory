@@ -1,24 +1,21 @@
 import { AppConfig } from '../config';
+import { cleanPageFields, configLimits } from '../memory-config';
 import { Store } from '../store/store';
-import { Category, ItemRecord, Triggers } from '../types';
-import { clip, normalizeTitle, uniq, estimateTokens } from '../util';
+import { ItemRecord, MemoryConfig, PageDef, PageTrace } from '../types';
+import { clip, estimateTokens, normalizeTitle } from '../util';
 import {
   buildExtractPrompt,
+  buildOpsSchema,
   buildReconcilePrompt,
-  DEPOSIT_OPS_SCHEMA,
   SYSTEM_EXTRACT,
-  TAGS,
 } from '../llm/prompts';
 import { LLMRunner } from '../llm/runner';
-import { CategoryTrace } from '../types';
 
 export interface DepositOp {
   op: 'create' | 'update' | 'invalidate';
-  category?: Category;
   item_id?: string;
   title?: string;
-  content?: string;
-  triggers?: Triggers;
+  fields?: Record<string, string>;
   reason?: string;
 }
 
@@ -47,6 +44,7 @@ export interface DepositCtx {
   source: 'bootstrap' | 'deposit';
   sessionIds: string[];
   llmLog: LLMCallRecord[];
+  config: MemoryConfig;
 }
 
 /** Call the runner and record precise token/latency metering into the metrics table. */
@@ -73,8 +71,8 @@ export async function callLLM(
   };
 }
 
-/** Schema-level validation: drop malformed ops instead of trusting LLM output blindly. */
-export function validateOps(raw: unknown, expectedCategory: Category): DepositOp[] {
+/** Schema-level validation: drop malformed ops and unknown fields instead of trusting LLM output blindly. */
+export function validateOps(raw: unknown, page: PageDef, limits: { title_max: number; field_max: number }): DepositOp[] {
   const list = (raw as any)?.operations;
   if (!Array.isArray(list)) return [];
   const out: DepositOp[] = [];
@@ -82,64 +80,48 @@ export function validateOps(raw: unknown, expectedCategory: Category): DepositOp
     if (!o || typeof o !== 'object') continue;
     const op = (o as any).op;
     if (op !== 'create' && op !== 'update' && op !== 'invalidate') continue;
-    const cat = (o as any).category;
-    if (cat !== undefined && cat !== expectedCategory) continue;
-    const title = typeof (o as any).title === 'string' ? (o as any).title.trim().slice(0, 120) : undefined;
-    const content = typeof (o as any).content === 'string' ? (o as any).content.trim().slice(0, 600) : undefined;
+    const title = typeof (o as any).title === 'string' && (o as any).title.trim() ? (o as any).title.trim().slice(0, limits.title_max) : undefined;
+    const fields = cleanPageFields(page, (o as any).fields, limits);
     const item_id = typeof (o as any).item_id === 'string' ? (o as any).item_id.trim() : undefined;
-    if (op === 'create' && (!title || !content)) continue;
-    if (op === 'update' && !item_id) continue;
+    if (op === 'create' && (!title || Object.keys(fields).length === 0)) continue;
+    if (op === 'update' && (!item_id || (!title && Object.keys(fields).length === 0))) continue;
     if (op === 'invalidate' && !item_id) continue;
-    const t = (o as any).triggers;
-    const triggers: Triggers | undefined = t && typeof t === 'object' ? cleanTriggers(t) : undefined;
     out.push({
       op,
-      category: expectedCategory,
       item_id,
       title,
-      content,
-      triggers,
+      fields: Object.keys(fields).length ? fields : undefined,
       reason: typeof (o as any).reason === 'string' ? (o as any).reason.slice(0, 200) : undefined,
     });
   }
   return out;
 }
 
-function cleanTriggers(t: any): Triggers {
-  const arr = (v: unknown): string[] =>
-    Array.isArray(v)
-      ? uniq(v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 120)))
-      : [];
-  return {
-    paths: arr(t.paths),
-    commands: arr(t.commands),
-    keywords: arr(t.keywords),
-    error_fingerprints: arr(t.error_fingerprints),
-  };
-}
-
-function mergeTriggers(a: Triggers, b?: Triggers): Triggers {
-  if (!b) return a;
-  return {
-    paths: uniq([...(a.paths ?? []), ...(b.paths ?? [])]),
-    commands: uniq([...(a.commands ?? []), ...(b.commands ?? [])]),
-    keywords: uniq([...(a.keywords ?? []), ...(b.keywords ?? [])]),
-    error_fingerprints: uniq([...(a.error_fingerprints ?? []), ...(b.error_fingerprints ?? [])]),
-  };
+function mergeFields(target: Record<string, string>, incoming: Record<string, string> | undefined, fieldMax: number): Record<string, string> {
+  if (!incoming) return target;
+  const out: Record<string, string> = { ...target };
+  for (const [k, v] of Object.entries(incoming)) {
+    if (!v) continue;
+    const prev = out[k];
+    if (!prev) out[k] = v;
+    else if (prev.includes(v)) continue;
+    else out[k] = clip(`${prev}\n${v}`, fieldMax);
+  }
+  return out;
 }
 
 /**
  * Apply deposit operations with deterministic anti-rollback guards:
- *  - protected (agent-corrected / human-edited) items can never be overwritten or invalidated by deposit
+ *  - protected (agent-edited / human-edited) items can never be overwritten or invalidated by deposit
  *  - invalidated items can never be resurrected by a re-deposit of old sessions
- *  - a `create` colliding with an active, unprotected title degrades into an update (merge)
+ *  - a `create` colliding with an active, unprotected title degrades into a merge
  */
 export function applyOps(
   store: Store,
   projectKey: string,
-  category: Category,
+  page: PageDef,
   ops: DepositOp[],
-  opts: { source: string; sessionIds: string[]; reason?: string },
+  opts: { source: string; sessionIds: string[]; reason?: string; field_max: number },
 ): ApplyStats {
   const stats: ApplyStats = { created: 0, updated: 0, invalidated: 0, skipped: 0, guards: [] };
   const sessionId = opts.sessionIds[0] ?? null;
@@ -147,12 +129,12 @@ export function applyOps(
   for (const op of ops) {
     if (op.op === 'create') {
       const title = (op.title ?? '').trim();
-      const content = (op.content ?? '').trim();
-      if (!title || !content) {
+      const fields = op.fields ?? {};
+      if (!title || Object.keys(fields).length === 0) {
         stats.skipped++;
         continue;
       }
-      const all = store.listItems(projectKey, { category, includeInvalidated: true });
+      const all = store.listItems(projectKey, { page: page.id, includeInvalidated: true });
       const norm = normalizeTitle(title);
       const sameTitle = all.filter((it) => normalizeTitle(it.title) === norm);
 
@@ -170,14 +152,9 @@ export function applyOps(
       }
       const activeMatch = sameTitle.find((it) => it.status === 'active');
       if (activeMatch) {
-        const mergedContent =
-          activeMatch.content.includes(content) || content.length === 0
-            ? activeMatch.content
-            : clip(`${activeMatch.content}\n${content}`, 600);
         store.updateItem(activeMatch.id, {
           title: activeMatch.title,
-          content: mergedContent,
-          triggers: mergeTriggers(activeMatch.triggers, op.triggers),
+          fields: mergeFields(activeMatch.fields, fields, opts.field_max),
           protection: 0,
           source: opts.source,
           action: 'merge',
@@ -189,10 +166,9 @@ export function applyOps(
       }
       store.createItem({
         project_key: projectKey,
-        category,
+        page: page.id,
         title,
-        content,
-        triggers: op.triggers,
+        fields,
         protection: 0,
         source: opts.source,
         reason: op.reason ?? opts.reason,
@@ -204,7 +180,7 @@ export function applyOps(
 
     if (op.op === 'update') {
       const target = op.item_id ? store.getItem(op.item_id) : null;
-      if (!target || target.project_key !== projectKey) {
+      if (!target || target.project_key !== projectKey || target.page !== page.id) {
         stats.skipped++;
         stats.guards.push(`missing_item:${op.item_id ?? 'none'}`);
         continue;
@@ -221,8 +197,7 @@ export function applyOps(
       }
       store.updateItem(target.id, {
         title: op.title || target.title,
-        content: op.content || target.content,
-        triggers: mergeTriggers(target.triggers, op.triggers),
+        fields: mergeFields(target.fields, op.fields, opts.field_max),
         protection: 0,
         source: opts.source,
         action: 'update',
@@ -235,7 +210,7 @@ export function applyOps(
 
     if (op.op === 'invalidate') {
       const target = op.item_id ? store.getItem(op.item_id) : null;
-      if (!target || target.project_key !== projectKey) {
+      if (!target || target.project_key !== projectKey || target.page !== page.id) {
         stats.skipped++;
         stats.guards.push(`missing_item:${op.item_id ?? 'none'}`);
         continue;
@@ -274,24 +249,24 @@ function needsReconcile(ops: DepositOp[], existing: ItemRecord[]): boolean {
   return titles.some((t) => existingActive.has(t));
 }
 
-function summarizeTraceTokens(trace: CategoryTrace): void {
+function summarizeTraceTokens(trace: PageTrace): void {
   trace.tokens_in = trace.nodes.reduce((s, n) => s + (n.tokens_in ?? 0), 0);
   trace.tokens_out = trace.nodes.reduce((s, n) => s + (n.tokens_out ?? 0), 0);
 }
 
 /**
- * Stage 2 — per-category local DAG:
+ * Stage 2 — per-page local DAG driven by `.smarter-memory/config.json`:
  *   extract (LLM) -> [reconcile (LLM) only when needed] -> applyOps (deterministic guards)
- * The reconcile node is conditional: simple, conflict-free extractions skip it (cost control).
+ * Output schema, field validation and prompts are all derived from the page definition.
  */
-export async function runCategoryDag(
+export async function runPageDag(
   ctx: DepositCtx,
-  category: Category,
+  page: PageDef,
   factPack: string,
   evidenceCount: number,
-): Promise<CategoryTrace> {
-  const trace: CategoryTrace = {
-    category,
+): Promise<PageTrace> {
+  const trace: PageTrace = {
+    page: page.id,
     signal_active: true,
     evidence_count: evidenceCount,
     nodes: [],
@@ -300,17 +275,19 @@ export async function runCategoryDag(
     tokens_in: 0,
     tokens_out: 0,
   };
-  const existing = ctx.store.listItems(ctx.projectKey, { category, includeInvalidated: true });
+  const limits = configLimits(ctx.config);
+  const schema = buildOpsSchema(page);
+  const existing = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
 
   // Node 1: extract
-  const extractPrompt = buildExtractPrompt({ category, existing, factPack });
+  const extractPrompt = buildExtractPrompt({ page, existing, factPack, config: ctx.config });
   const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
     purpose: 'deposit_extract',
     system: SYSTEM_EXTRACT,
     prompt: extractPrompt,
-    outputSchema: DEPOSIT_OPS_SCHEMA,
+    outputSchema: schema,
   });
-  const ops1 = validateOps(extractRes.json, category);
+  const ops1 = validateOps(extractRes.json, page, limits);
   trace.nodes.push({
     name: 'extract',
     tokens_in: extractRes.tokens_in || estimateTokens(extractPrompt),
@@ -331,18 +308,19 @@ export async function runCategoryDag(
   // Node 2: reconcile (conditional)
   if (needsReconcile(ops1, existing)) {
     const recPrompt = buildReconcilePrompt({
-      category,
+      page,
       existing,
       factPack,
+      config: ctx.config,
       ops: { operations: ops1 },
     });
     const recRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
       purpose: 'deposit_reconcile',
       system: SYSTEM_EXTRACT,
       prompt: recPrompt,
-      outputSchema: DEPOSIT_OPS_SCHEMA,
+      outputSchema: schema,
     });
-    const ops2 = validateOps(recRes.json, category);
+    const ops2 = validateOps(recRes.json, page, limits);
     ops = ops2;
     trace.nodes.push({
       name: 'reconcile',
@@ -363,9 +341,10 @@ export async function runCategoryDag(
   }
 
   // Node 3: deterministic apply with anti-rollback guards
-  const applied = applyOps(ctx.store, ctx.projectKey, category, ops, {
+  const applied = applyOps(ctx.store, ctx.projectKey, page, ops, {
     source: ctx.source,
     sessionIds: ctx.sessionIds,
+    field_max: limits.field_max,
   });
   trace.applied = {
     created: applied.created,
@@ -377,8 +356,4 @@ export async function runCategoryDag(
   trace.nodes.push({ name: 'apply', op_count: ops.length });
   summarizeTraceTokens(trace);
   return trace;
-}
-
-export function opsDebug(ops: DepositOp[]): string {
-  return JSON.stringify(ops.map((o) => ({ ...o, triggers: o.triggers ? Object.keys(o.triggers) : undefined })));
 }
