@@ -4,7 +4,7 @@ import { AppConfig } from './config';
 import { atomicWriteFileSync, ensureDir, nowMs, readJsonSafe, sha256 } from './util';
 import { VERSION } from './version';
 
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'] as const;
+export const HOOK_EVENTS = ['Stop'] as const;
 
 export const BLOCK_START = '# >>> smarter-memory (managed) >>>';
 export const BLOCK_END = '# <<< smarter-memory (managed) <<<';
@@ -161,7 +161,7 @@ function resolveCodexHome(cfg: AppConfig, opts: InstallOptions): string {
 
 /**
  * Idempotent, incremental, reversible install:
- *  - inserts our 5 hook handlers into ~/.codex/hooks.json while preserving every user hook
+ *  - inserts our Stop hook handler into ~/.codex/hooks.json while preserving every user hook
  *  - appends a managed [mcp_servers.smarter-memory] block to ~/.codex/config.toml
  *  - records a manifest so uninstall can restore the exact prior state
  */
