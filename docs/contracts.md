@@ -168,12 +168,15 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | --- | --- | --- |
 | `SMARTER_MEMORY_HOME` | `~/.smarter-memory` | 全局 home（manifest / disabled / skill 备份） |
 | `SMARTER_MEMORY_PROJECT` | — | 覆盖 cwd 作为项目起点（`--cwd`/env 优先于 cwd） |
-| `SMARTER_MEMORY_CODEX_HOME` | `$CODEX_HOME` 或 `~/.codex` | hooks/config/sessions 所在 |
-| `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | skill 安装根（`<home>/skills/smarter-memory/SKILL.md`） |
+| `SMARTER_MEMORY_CODEX_HOME` | `$CODEX_HOME` 或 `~/.codex` | Codex hooks/config/AGENTS.md/sessions 所在 |
+| `SMARTER_MEMORY_GEMINI_HOME` | `~/.gemini` | Antigravity plugin 与会话目录所在 |
+| `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex skill 安装根（`<home>/skills/smarter-memory/SKILL.md`） |
 | `SMARTER_MEMORY_SOCKET` | 派生 | daemon socket 路径覆盖 |
-| `SMARTER_MEMORY_LLM` | `codex` | `codex` / `auto`（同 codex，无探测）/ `mock` |
+| `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `auto`（探测 codex → agy）/ `mock` |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | codex 可执行文件 |
-| `SMARTER_MEMORY_CODEX_TIMEOUT_MS` | `180000` | 单次 LLM 调用超时 |
+| `SMARTER_MEMORY_CODEX_TIMEOUT_MS` | `180000` | 单次 `codex exec` 超时 |
+| `SMARTER_MEMORY_AGY_BIN` | `agy` | Antigravity CLI 可执行文件 |
+| `SMARTER_MEMORY_AGY_TIMEOUT_MS` | `180000` | 单次 `agy -p` 超时 |
 | `SMARTER_MEMORY_IDLE_TIMEOUT_MS` | `60000` | daemon 空闲退出 |
 | `SMARTER_MEMORY_DEBOUNCE_MS` | `1500` | Stop 入队后 worker 去抖 |
 | `SMARTER_MEMORY_HOOK_BUDGET_STOP_MS` | `200` | Stop Hook 等 daemon RPC 的预算 |
@@ -183,9 +186,17 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_INTERNAL` | — | 内部子进程防递归标记（`codex exec` 子进程内设为 1） |
 | `SMARTER_MEMORY_DEBUG` | — | 仅透传（未接线） |
 
-## 10. 安装契约
+## 10. 安装契约与多宿主适配器
 
-- `hooks.json`：只管理 `Stop` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条）；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
-- `config.toml`：只增删 `# >>> smarter-memory (managed) >>> … # <<< smarter-memory (managed) <<<` 块（`[mcp_servers.smarter-memory]`，`command = node`，`args = [<abs>/dist/shell/mcp.js]`）。
-- skills（2 个）：`<agentsHome>/skills/smarter-memory/SKILL.md`（使用）与 `<agentsHome>/skills/smarter-memory-ops/SKILL.md`（运维），均带 marker 注释识别托管；manifest 的 `skills[]` 逐 skill 记录 `{name,path,existed,beforeContent,installedHash}`（同时保留主 skill 的旧字段镜像），uninstall 逐个处理：未改动则删或恢复，改过则保留。
-- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/skills[]/...`）；旧版单 skill manifest（无 `skills[]`）在下次 install/uninstall 时按 `skillPath` 等字段兼容迁移。
+- CLI 安装参数：`--target codex|antigravity|all|auto`（默认 `codex`；仅传 `--gemini-home` 时推断 `antigravity`）、`--codex-home DIR`、`--gemini-home DIR`、`--no-agents-md`、`--dry-run`。
+- **Codex**：
+  - `hooks.json`：只管理 `Stop` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条）；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
+  - `config.toml`：只增删 `# >>> smarter-memory (managed) >>> … # <<< smarter-memory (managed) <<<` 块（`[mcp_servers.smarter-memory]`，`command = node`，`args = [<abs>/dist/shell/mcp.js]`）。
+  - `AGENTS.md`（除非 `--no-agents-md`）：在 `~/.codex/AGENTS.md` 写入 `<!-- >>> smarter-memory (managed) >>> … <!-- <<< smarter-memory (managed) <<< -->` 浅召回指令块；uninstall 精确剥离，原本不存在且无剩余内容时删除。
+  - skills（2 个）：`<agentsHome>/skills/smarter-memory/SKILL.md`（使用）与 `<agentsHome>/skills/smarter-memory-ops/SKILL.md`（运维），均带 marker 注释识别托管；manifest 的 `skills[]` 逐 skill 记录快照，uninstall 逐个删除/恢复/保留用户修改。
+- **Antigravity**：
+  - 安装为原生 Plugin 目录 `<geminiHome>/config/plugins/smarter-memory/`，包含 `plugin.json`、`hooks.json`（扁平 `Stop` 数组，无 `matcher` 包装，命令带 `--harness antigravity`）、`mcp_config.json`、`rules/AGENTS.md`（共享 `RECALL_INSTRUCTIONS`）及两个 skill 副本。
+  - manifest 在 `antigravity.files[]` 中记录每个文件的 SHA-256；uninstall 只删除未修改文件、保留用户修改、清理空目录；Codex 仍在装时保留共享 manifest。
+- **MCP 召回引导**：`initialize` 响应包含 `instructions` 字段，与 `~/.codex/AGENTS.md` 和 Antigravity `rules/AGENTS.md` 同源（`src/recall-instructions.ts`）。
+- **Hook 协议差异**：Codex `Stop` 静默无 stdout；Antigravity `Stop` 无论是否入队（含 `SMARTER_MEMORY_INTERNAL=1` / `disabled` / `USER_CANCELED`）都输出 `{}` 以通过严格 protojson 解析。
+- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/agentsMdExisted/skills[]/antigravity/...`）；旧版单 skill manifest 在下次 install/uninstall 时兼容迁移。

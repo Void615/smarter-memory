@@ -25,15 +25,16 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
      memory_search / memory_edit)
 ```
 
-- **hook.js**（`src/shell/hook.ts`）：只识别 `Stop`；把 `{event, session_id, cwd, transcript_path, received_at}` 发给 daemon；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`；绝不输出 stdout，异常吞掉 `exit 0`。
-- **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），暴露 3 个工具；进程 cwd 即项目目录，`getConfig({cwd})` 解析项目根。
-- **cli.js**（`src/cli.ts`）：薄客户端 + 安装器/doctor/init/tui。
+- **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、doctor 自检与 LLM Runner）。
+- **hook.js**（`src/shell/hook.ts`）：只识别 `Stop`；支持 `--harness codex|antigravity` 与自动识别；Codex 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
+- **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
+- **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|all|auto`、`--gemini-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
-- **installer**（`src/installer.ts`）：向 `~/.codex/hooks.json` 幂等追加/移除 1 个 Stop 条目；`config.toml` 托管块；`~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（使用 + 运维两个 skill，逐 skill 快照）；manifest 记录首次快照以精确还原。
+- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 Stop、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）和/或 `antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
 
 ## 3. 进程与文件模型
 
-- **项目根**：`findProjectRoot(cwd)` 从 cwd 向上找已存在的 `.smemory/`，否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
+- **项目根**：`findProjectRoot(cwd, excludeDir)` 从 cwd 向上找已存在的 `.smemory/`（跳过全局 `SMARTER_MEMORY_HOME`），否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
 - **daemon 实例**：每个项目根一个；socket = `os.tmpdir()/sm-<sha1(projectDir).slice(0,12)>.sock`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
 - **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。

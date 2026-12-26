@@ -5,6 +5,7 @@ import { AppConfig, getConfig } from './config';
 import { callDaemon, ensureDaemon, isDaemonAlive } from './daemon/client';
 import { collectDoctorChecks } from './doctor';
 import { install, uninstall } from './installer';
+import type { InstallTarget } from './adapters/types';
 import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { BootstrapResult, StatusResult } from './protocol';
 import { ItemRecord, SearchResult } from './types';
@@ -61,9 +62,12 @@ const HELP = `smarter-memory ${VERSION} — structured, project-local memory for
 Usage: smarter-memory <command> [options]
 
 Setup
-  install [--codex-home DIR] [--dry-run]     Register Stop hook + MCP server in ~/.codex (reversible)
-  uninstall [--codex-home DIR]               Remove our hook / MCP block, restore prior state
-  doctor                                      Environment & installation health check
+  install [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR] [--no-agents-md] [--dry-run]
+                                              Install hooks, MCP, shallow recall rules & skills (reversible)
+  uninstall [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR]
+                                              Remove installed blocks/plugin and restore prior state
+  doctor [--target codex|antigravity|all|auto] [--gemini-home DIR] [--json]
+                                              Environment & installation health check
 
 Memory
   init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.json
@@ -84,9 +88,10 @@ Control
   daemon start|stop|status                    Manage the local daemon (one per project directory)
   version | help
 
-Common options: --json  --cwd DIR  --codex-home DIR
+Common options: --json  --cwd DIR  --codex-home DIR  --gemini-home DIR  --target <codex|antigravity|all|auto>
 Project data: <project>/.smemory/ (config.json, memory.db, runtime/)
-Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill)
+Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill backups)
+LLM modes: SMARTER_MEMORY_LLM=codex|agy|mock|auto
 `;
 
 function printStatus(s: StatusResult): void {
@@ -176,40 +181,83 @@ function cmdInit(cfg: AppConfig, p: Parsed): void {
   }
 }
 
+function parseTarget(raw: string | undefined): InstallTarget | undefined {
+  if (!raw) return undefined;
+  const t = raw.toLowerCase();
+  if (t === 'codex' || t === 'antigravity' || t === 'all' || t === 'auto') return t;
+  throw new Error(`Invalid --target value: ${raw} (expected codex | antigravity | all | auto)`);
+}
+
 function cmdInstall(cfg: AppConfig, p: Parsed): void {
-  const res = install(cfg, { codexHome: flagStr(p, 'codex-home'), dryRun: flagBool(p, 'dry-run') });
+  const res = install(cfg, {
+    target: parseTarget(flagStr(p, 'target')),
+    codexHome: flagStr(p, 'codex-home'),
+    geminiHome: flagStr(p, 'gemini-home'),
+    noAgentsMd: flagBool(p, 'no-agents-md'),
+    dryRun: flagBool(p, 'dry-run'),
+  });
   if (flagBool(p, 'json')) {
     printJson(res);
     return;
   }
-  console.log(`${res.dryRun ? '[dry-run] ' : ''}Installed Smarter Memory hook into ${res.hooksPath}`);
-  console.log(`  events: ${res.hooksAdded.join(', ')}`);
-  console.log(`${res.dryRun ? '[dry-run] ' : ''}MCP server block ${res.configBlockAdded ? 'written to' : 'updated in'} ${res.configPath}`);
-  if (res.skills.length) {
-    for (const s of res.skills) {
-      console.log(`${res.dryRun ? '[dry-run] ' : ''}Codex skill ${res.dryRun ? 'will be written to' : 'written to'} ${s.path}${s.existed ? ' (existing skill backed up in manifest)' : ''}`);
+  const prefix = res.dryRun ? '[dry-run] ' : '';
+  if (res.targets.includes('codex')) {
+    console.log(`${prefix}Installed Smarter Memory hook into ${res.hooksPath}`);
+    console.log(`  events: ${res.hooksAdded.join(', ')}`);
+    console.log(`${prefix}MCP server block ${res.configBlockAdded ? 'written to' : 'updated in'} ${res.configPath}`);
+    if (res.agentsMdUpdated && res.agentsMdPath) {
+      console.log(`${prefix}Shallow recall block written to ${res.agentsMdPath}`);
     }
-  } else {
-    console.log('Codex skills: bundled skill files not found — skipped');
+    if (res.skills.length) {
+      for (const s of res.skills) {
+        console.log(`${prefix}Codex skill ${res.dryRun ? 'will be written to' : 'written to'} ${s.path}${s.existed ? ' (existing skill backed up in manifest)' : ''}`);
+      }
+    } else {
+      console.log('Codex skills: bundled skill files not found — skipped');
+    }
+    if (!res.dryRun) {
+      console.log('  note: Codex requires you to trust new hooks once (run `codex`, then `/hooks`).');
+    }
+  }
+  if (res.antigravity) {
+    console.log(`${prefix}Antigravity plugin ${res.dryRun ? 'will be written to' : 'written to'} ${res.antigravity.pluginDir}`);
+    console.log(`  files: ${res.antigravity.filesWritten.length}`);
+    if (!res.dryRun) {
+      console.log('  note: Reload/restart Antigravity session to pick up the plugin and MCP tools.');
+    }
   }
   if (!res.dryRun) {
     console.log(`  manifest: ${res.manifestPath}`);
-    console.log('  note: Codex requires you to trust new hooks once (run `codex`, then `/hooks`).');
   }
 }
 
 function cmdUninstall(cfg: AppConfig, p: Parsed): void {
-  const codexHome = flagStr(p, 'codex-home');
-  const res = uninstall(cfg, { codexHome });
+  const res = uninstall(cfg, {
+    target: parseTarget(flagStr(p, 'target')),
+    codexHome: flagStr(p, 'codex-home'),
+    geminiHome: flagStr(p, 'gemini-home'),
+  });
   if (flagBool(p, 'json')) printJson(res);
   else {
-    console.log(`Uninstalled from ${res.codexHome}`);
-    console.log(`  hooks removed: ${res.hooksRemoved}${res.hooksFileDeleted ? ' (hooks.json deleted)' : ''}`);
-    console.log(`  mcp block removed: ${res.configBlockRemoved}${res.configFileDeleted ? ' (config.toml deleted)' : ''}`);
-    for (const s of res.skills) {
-      if (s.removed) console.log(`  skill removed: ${s.path}`);
-      else if (s.restored) console.log(`  skill restored (pre-existing file): ${s.path}`);
-      else if (s.preserved) console.log(`  skill preserved (modified or unmanaged): ${s.path}`);
+    if (res.targets.includes('codex')) {
+      console.log(`Uninstalled Codex integration from ${res.codexHome}`);
+      console.log(`  hooks removed: ${res.hooksRemoved}${res.hooksFileDeleted ? ' (hooks.json deleted)' : ''}`);
+      console.log(`  mcp block removed: ${res.configBlockRemoved}${res.configFileDeleted ? ' (config.toml deleted)' : ''}`);
+      if (res.agentsMdRemoved) {
+        console.log(`  AGENTS.md block removed: ${res.agentsMdPath}${res.agentsMdFileDeleted ? ' (AGENTS.md deleted)' : ''}`);
+      }
+      for (const s of res.skills) {
+        if (s.removed) console.log(`  skill removed: ${s.path}`);
+        else if (s.restored) console.log(`  skill restored (pre-existing file): ${s.path}`);
+        else if (s.preserved) console.log(`  skill preserved (modified or unmanaged): ${s.path}`);
+      }
+    }
+    if (res.antigravity) {
+      console.log(`Uninstalled Antigravity plugin from ${res.antigravity.pluginDir}`);
+      console.log(`  files removed: ${res.antigravity.filesRemoved.length}${res.antigravity.pluginDirRemoved ? ' (plugin dir deleted)' : ''}`);
+      if (res.antigravity.filesPreserved.length) {
+        console.log(`  files preserved (modified): ${res.antigravity.filesPreserved.join(', ')}`);
+      }
     }
     console.log(`  manifest removed: ${res.manifestRemoved}`);
   }
@@ -366,7 +414,11 @@ function cmdEnable(cfg: AppConfig, p: Parsed): void {
 }
 
 async function cmdDoctor(cfg: AppConfig, p: Parsed): Promise<void> {
-  const checks = await collectDoctorChecks(cfg, { codexHome: flagStr(p, 'codex-home') });
+  const checks = await collectDoctorChecks(cfg, {
+    codexHome: flagStr(p, 'codex-home'),
+    geminiHome: flagStr(p, 'gemini-home'),
+    target: parseTarget(flagStr(p, 'target')),
+  });
   if (flagBool(p, 'json')) {
     printJson({ checks });
   } else {

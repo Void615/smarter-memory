@@ -34,6 +34,10 @@ test('skill: install writes both bundled Codex skills (usage + ops) with valid f
   // usage skill points to ops skill; ops skill does not duplicate the recall tool workflow
   assert.match(usageSrc!, /smarter-memory-ops/);
   assert.match(opsSrc!, /smarter-memory skill/);
+  // ops skill includes zero-to-ready SOP covering both npm install and git clone paths + Antigravity
+  assert.match(opsSrc!, /npm install -g smarter-memory/);
+  assert.match(opsSrc!, /git clone/);
+  assert.match(opsSrc!, /--target antigravity/);
 
   const usageTarget = skillTargetPath(cfg);
   const opsTarget = skillTargetPath(cfg, {}, 'smarter-memory-ops');

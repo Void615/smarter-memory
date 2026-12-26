@@ -56,6 +56,7 @@ export type StatusResult = {
     mode: string;
     codex_home?: string;
     codex_bin?: string;
+    agy_bin?: string;
     provider?: CodexProviderInfo;
   };
   onboarding?: OnboardingStatus;

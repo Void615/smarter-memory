@@ -293,6 +293,10 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
   try {
     const init = await client.initialize();
     assert.equal(init.serverInfo.name, 'smarter-memory');
+    assert.equal(typeof init.instructions, 'string');
+    assert.ok(init.instructions.includes('memory_pages'));
+    assert.ok(init.instructions.includes('memory_search'));
+    assert.ok(init.instructions.includes('memory_edit'));
     const tools = await client.request('tools/list', {});
     assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_edit', 'memory_pages', 'memory_search']);
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');

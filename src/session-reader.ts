@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import { antigravityAdapter } from './adapters/antigravity';
 import { safeJsonParse, uniq } from './util';
 
 export interface CommandEvent {
@@ -21,7 +22,7 @@ export interface TranscriptEvents {
 }
 
 const FILE_RE =
-  /(?:^|[\s"'`(=,:：，、])((?:\.\/)?(?:[\w.@-]+\/)+[\w.@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cpp|hpp|json|md|toml|yaml|yml|sql|sh|graphql|proto|css|html|vue|svelte))/g;
+  /(?:^|[\s"'`(=,:：，、])((?:\.\/|\/)?(?:[\w.@-]+\/)+[\w.@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cpp|hpp|json|md|toml|yaml|yml|sql|sh|graphql|proto|css|html|vue|svelte))/g;
 
 export function extractFilePaths(text: string): string[] {
   const out: string[] = [];
@@ -125,8 +126,7 @@ export function looksFailed(output: string, exit: number | null): boolean {
   return /(error:|error\b|exception|traceback|assertionerror|failed|failing|✗|command failed)/i.test(head);
 }
 
-export function readTranscript(file: string): TranscriptEvents {
-  const raw = fs.readFileSync(file, 'utf8');
+export function parseCodexTranscript(raw: string): TranscriptEvents {
   const lines = raw.split('\n');
   const events: TranscriptEvents = {
     users: [],
@@ -248,4 +248,17 @@ export function readTranscript(file: string): TranscriptEvents {
   }
   events.files = extractFilePaths(corpusParts.join('\n')).slice(0, 40);
   return events;
+}
+
+export function readTranscript(file: string): TranscriptEvents {
+  const raw = fs.readFileSync(file, 'utf8');
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    const first = safeJsonParse<unknown>(line);
+    if (first && antigravityAdapter.canParseTranscript(first)) {
+      return antigravityAdapter.parseTranscript(raw);
+    }
+    break;
+  }
+  return parseCodexTranscript(raw);
 }

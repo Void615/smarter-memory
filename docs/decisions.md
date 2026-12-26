@@ -185,6 +185,14 @@
 - **代价**：窄终端（< 70 列）右栏偏窄（靠窗口提示兜底）；`Tab` + 树两区比纯单栏多一个焦点概念；新增一个 RPC 与其测试。
 - **替代方案**：保留 5 tab 只换皮（导航仍割裂）；顶部/底部 tab 栏（占用纵向空间且无法表达页层级）；加「跨页全局检索」独立页（本次用 `/` 的合并汇总替代，不引入新打分）。
 
+## D23 · 多宿主适配器层（`src/adapters/`）、共享召回引导与 Antigravity 原生 Plugin 支持
+
+- **背景**：项目已需要同时支持 Codex 与 Antigravity；两者在安装形态、Hook JSON 契约、Transcript 结构、历史会话发现和本地 CLI LLM 通道上存在控制面差异。同时，仅靠 usage skill 难以保证日常召回被触发。
+- **决策**：① 在 `src/adapters/` 引入最小 `HarnessAdapter` 抽象（`types.ts` / `codex.ts` / `antigravity.ts` / `index.ts`），隔离宿主控制面差异；项目数据层（`.smemory/config.json` + `memory.db` + daemon + MCP 工具）保持宿主无关，实现跨宿主共享记忆；② 抽离单一来源 `src/recall-instructions.ts`（`RECALL_INSTRUCTIONS`），同步注入 MCP `initialize.instructions`、Codex `~/.codex/AGENTS.md` 托管块（可 `--no-agents-md` 关闭，随 `uninstall` 还原）和 Antigravity `rules/AGENTS.md`；③ Antigravity 以原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/` 形态安装（扁平 `Stop` hook 输出 `{}`、JSON `mcp_config.json`、`rules/AGENTS.md`、双 skill），不改用户已有配置；④ 新增 `AgyRunner`（`src/llm/agy-runner.ts`），`SMARTER_MEMORY_LLM` 支持 `codex|agy|mock|auto`（`auto` 探测 `codex` → `agy`）；⑤ 保留双 skill，将 `skills/smarter-memory-ops/SKILL.md` 升级为从零到环境 Ready 的双路径 SOP（npm 包 + `git clone` 本地构建）。
+- **理由**：避免宿主分支散落在核心生成/召回代码里；Antigravity 原生 Plugin 天然零侵入且可逆；同源 `RECALL_INSTRUCTIONS` 提升召回触发稳定性而不引入 Hook 强制注入。
+- **代价**：`AgyRunner` 依赖 `SMARTER_MEMORY_INTERNAL=1` 与 `[SMARTER_MEMORY_INTERNAL]` 前缀标记做防递归和会话过滤（因 `agy` 无 `--ephemeral`/`--disable hooks` 开关）；`install-manifest.json` 需兼容同时或分别卸载两个宿主。
+- **替代方案**：在 `installer.ts`/`hook.ts`/`session-reader.ts` 中直接堆砌 `if (isAgy)` 分支（耦合高、难扩展）；放弃 Antigravity 原生 Plugin 改写全局 `GEMINI.md`（侵入性更强）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）
@@ -193,13 +201,13 @@
 | --- | --- | --- |
 | 仅 macOS / Linux（Unix Socket） | Windows 不可用 | 规划 |
 | 单 daemon 串行处理 job | 生成排队，不影响召回（0-LLM 即时返回） | LLM 调用为异步子进程，不阻塞 Node 事件循环 |
-| 项目根按向上查找 `.smarter-memory/` 锚定 | 子目录项目不会再向上合并到父项目 | 首次 `init` 决定归属；删目录即脱离 |
+| 项目根按向上查找 `.smemory/` 锚定 | 子目录项目不会再向上合并到父项目；且跳过全局 `SMARTER_MEMORY_HOME` | 首次 `init` 决定归属；删目录即脱离 |
 | v1 数据库不迁移 | 旧四类条目保留在 `legacy_v1_*` 表，不被新结构使用 | 需重新 bootstrap |
 | 无「记忆整理器 / 整合层」 | L1 条目长期会积累；dreaming/文档形态 memory 未做 | 规划 |
 | 无单条作废入口 | 人只能编辑或清空项目；作废来自生成侧 reconcile | 见 D19；后续可议 |
 | 页内检索为词法打分 | 同义改写召回弱，依赖标题/字段用词 | 由 agent 选页 + 可多次查询缓解 |
 | `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
-| `auto` 无探测 | 与 `codex` 同路径 | 文档已注明 |
+| `auto` 探测顺序 | 依次探测 `codex` → `agy`（均不可用时回退 `codex` 报错） | 不自动回退 `mock` |
 | M4 评测依赖外部条件 | 真实 LLM 实跑/官方 Docker 判分需用户本地 Codex 配置、Docker 与 swebench 包 | 见 eval/README.md；3×3 矩阵仍由多次 run + report 对比 |
 | TUI 仅终端 | 无鼠标/Web；窗口需 ≥50×14（建议 80×24） | 见 tui.md |
 
