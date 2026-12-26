@@ -119,6 +119,7 @@
 - **代价**：引导完成态是本机一次性标记而非按项目；换项目补冷启需走维护页重置或 CLI `bootstrap --cwd`；TUI 仅支持交互式终端且窗口需 ≥50×14。
 - **替代方案**：每次打开 TUI 都提示/执行冷启（打扰且与 Stop 增量重复）；把冷启做成独立常驻按钮（用户明确反对）；用 Web UI（超出 V1 终端与零依赖边界）。
 
+
 ## D15 · 配套 Codex Agent Skill，并作为 install 的可逆资产
 
 - **背景**：Hook 只在会话边界注入摘要/轻推，MCP 只暴露 `memory_search` / `memory_mutate`；Codex 默认不知道何时深查、何时纠偏、如何处理「记忆与当前代码冲突」，也不知道怎么引导用户开启 TUI/排查安装。
@@ -129,7 +130,7 @@
 
 ## D16 · 项目级配置驱动的页结构 + 控制字段 / 业务字段（Supersedes D4）
 
-- **背景**：v0.1 固定四类记忆（nav/convention/pitfall/recent），每条是 `标题+正文+triggers`；实际使用中希望把「经验和实践」「偏好」「环境」「指针」「术语」也记下来，且不同类内容的正文结构差异大，正文+triggers 无法表达「内容本身的字段」。用户明确反对把置信度/生效条件等「功能预设」塞进条目。
+- **背景**：v0.1 固定四类记忆（nav/convention/pitfall/recent），每条是「标题+正文+triggers」；实际使用中希望把「经验和实践」「偏好」「环境」「指针」「术语」也记下来，且不同类内容的正文结构差异大，正文+triggers 无法表达「内容本身的字段」。用户明确反对把置信度/生效条件等「功能预设」塞进条目。
 - **决策**：① 条目分**控制字段**（系统维护、引擎不变量：id/project_key/page/title/status/protection/version/use_count/时间戳）与**业务字段**（`fields`，描述内容本身，由页声明）；② 页定义（id/title/description/fields/include/exclude/signals/prompt）写在项目内 `.smarter-memory/config.json`，默认 9 页预设（nav/convention/pitfall/recent/experience/preference/environment/pointer/term）；③ 生成侧（prompt 模板、输出 schema、字段校验、信号门控、长度上限）全部从配置单一来源派生；④ 配置按请求加载，非法回退预设并标 `invalid_fallback`。
 - **理由**：用户要求「生成后的第一形态就是结构化条目」，后续整合都基于它；内容结构必须可配置而不是固化；控制字段保证引擎可验证性，业务字段保持内容自由。
 - **代价**：旧 v1 数据（四类 items）不迁移（改名 `legacy_v1_*` 保留）；页/字段/信号的质量直接影响生成，需要用户调 config。
@@ -166,6 +167,15 @@
 - **理由**：记忆是项目的资产，随项目目录走（可备份/可删除）；不要求 git、不靠全局映射。
 - **代价**：同一仓库多 checkout 会各有一份记忆；全局清理需按项目删目录；daemon 实例数随并发项目数增加（懒启动 + 空闲退出缓解）。
 - **替代方案**：全局库按 project_key 分区（用户明确要项目级目录）。
+
+
+## D21 · Skill 拆成两个：`smarter-memory`（使用）+ `smarter-memory-ops`（运维）
+
+- **背景**：D15 的单个 SKILL.md 同时讲「怎么读/纠偏记忆」和「CLI 命令、配置调整、引导、排查」；前者是每次会话都要遵守的短工作流，后者只在用户问怎么开启/改结构/排障时才需要，混在一起既稀释使用规则的注意力，也让配置调优与运维知识没有空间展开。
+- **决策**：① 拆成 `skills/smarter-memory/SKILL.md`（使用：页目录 → 页内检索 → 核对现实 → 只编辑纠偏、边界，末尾指向运维 skill）与 `skills/smarter-memory-ops/SKILL.md`（运维：install/uninstall/doctor/init/bootstrap/tui/status/pages/list/show/search/edit/clear/disable/enable/daemon，`.smarter-memory/config.json` 各字段作用与生效/回退规则、优化手册、排障表、环境变量、安全边界）；② 两个 skill 都由 `install` 写入 `~/.agents/skills/<name>/SKILL.md`，manifest 新增 `skills[]` 逐 skill 记录快照（旧字段镜像主 skill，旧 manifest 兼容迁移）；`uninstall` 逐个删除或还原，用户改过的保留；③ `doctor` 的 `skill` 检查要求两个 skill 都在，否则 WARN 并列出缺失路径；④ 触发分工靠 frontmatter `description`：使用 skill 显式写明运维问题转 `smarter-memory-ops`，运维 skill 写明日常召回不用它。
+- **理由**：使用规则保持短小高频，运维知识独立且可随配置能力增长；安装/还原沿用 D15 的可逆机制，只把单文件推广为多文件。
+- **代价**：多一个 skill 目录与一处 manifest 结构变化（需兼容 v0.2.0 单 skill manifest 的迁移）；两个 skill 的边界依赖 description 的写法。
+- **替代方案**：单 skill 内分节（注意力被稀释，运维内容难展开）；把运维文档留给 README（agent 不会主动读）。
 
 ---
 

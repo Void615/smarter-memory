@@ -1,7 +1,7 @@
 # 接口契约（CLI / Hook / MCP / Daemon RPC / 配置 / 存储 / 环境变量）
 
 > 面向：调用方与维护者。字段名与默认值以 `src/` 为准；改实现必须同步改本文（见 [maintenance.md](./maintenance.md)）。
-> 版本：v0.2.0。
+> 版本：v0.2.1。
 
 ## 1. 文件布局
 
@@ -13,7 +13,7 @@
 | `<projectRoot>/.smarter-memory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 Stop 条目）、`config.toml`（MCP 托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
-| `$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 Codex Agent Skill |
+| `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
 | `<tmp>/sm-<sha1(projectDir).slice(0,12)>.sock` | daemon Unix Socket（`SMARTER_MEMORY_SOCKET` 可覆盖） |
 
 **项目根解析**：从 cwd 向上找已存在的 `.smarter-memory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
@@ -85,8 +85,8 @@
 | `edit <item_id> [--title T] [--fields JSON] [--reason R]` | 人工编辑（`actor=human` → protection 2） | `{item, protection}` |
 | `clear --yes` | 清空当前项目 items/revisions/sessions/jobs | `{project_key, cleared_items}` |
 | `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 Stop Hook 与 MCP 工具静默/报错 | `{disabled}` |
-| `install [--dry-run]` | 幂等写 Stop hook（1 个）+ MCP 块 + skill；manifest 记录首次快照 | `InstallResult` |
-| `uninstall` | 移除受管 Stop hook / MCP 块 / skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`=1） |
+| `install [--dry-run]` | 幂等写 Stop hook（1 个）+ MCP 块 + 2 个 skill；manifest 记录首次快照 | `InstallResult`（含 `skills[]`） |
+| `uninstall` | 移除受管 Stop hook / MCP 块 / 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`=1，`skills[]`） |
 | `doctor` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`daemon`、`llm_mode` 等） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
 | `tui [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1） | — |
@@ -186,5 +186,5 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 
 - `hooks.json`：只管理 `Stop` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条）；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
 - `config.toml`：只增删 `# >>> smarter-memory (managed) >>> … # <<< smarter-memory (managed) <<<` 块（`[mcp_servers.smarter-memory]`，`command = node`，`args = [<abs>/dist/shell/mcp.js]`）。
-- skill：`<agentsHome>/skills/smarter-memory/SKILL.md`，带 marker 注释识别托管；manifest 记录原内容/哈希，uninstall 未改动则删或恢复，改过则保留。
-- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/skillBeforeContent/...`）。
+- skills（2 个）：`<agentsHome>/skills/smarter-memory/SKILL.md`（使用）与 `<agentsHome>/skills/smarter-memory-ops/SKILL.md`（运维），均带 marker 注释识别托管；manifest 的 `skills[]` 逐 skill 记录 `{name,path,existed,beforeContent,installedHash}`（同时保留主 skill 的旧字段镜像），uninstall 逐个处理：未改动则删或恢复，改过则保留。
+- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/skills[]/...`）；旧版单 skill manifest（无 `skills[]`）在下次 install/uninstall 时按 `skillPath` 等字段兼容迁移。
