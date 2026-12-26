@@ -141,13 +141,14 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
       ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml`
       : 'MCP block not configured',
   });
+  const missingSkills = st.skills.filter((s) => !s.installed);
   checks.push({
     name: 'skill',
     group: 'install',
-    status: st.skillInstalled ? 'PASS' : 'WARN',
-    detail: st.skillInstalled
-      ? `Codex skill installed at ${st.skillPath}`
-      : `not installed at ${st.skillPath} (run \`smarter-memory install\`)`,
+    status: missingSkills.length ? 'WARN' : 'PASS',
+    detail: missingSkills.length
+      ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
+      : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
   });
   const alive = opts.probeDaemon === false ? await isDaemonAlive(cfg, 300) : await isDaemonAlive(cfg, 300);
   checks.push({
