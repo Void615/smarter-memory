@@ -43,7 +43,7 @@
 | 改安装器 / manifest / 卸载 / skill 安装 | `contracts.md §10`、`quickstart.md` 卸载清单 | `unit-installer.test.ts`、`unit-skill.test.ts`、e2e 01/14 |
 | 改 eval hooks 断言 / 条件准备 | `eval/README.md`、`docs/evaluation.md §7` | `README.md` 已验证数字、`CHANGELOG.md` |
 | 改产品定位/边界/F 编号/红线 | **先改 `product.md`**，再同步 `README.md` 摘要 | `decisions.md`（若属架构取舍） |
-| 改版本号 | `package.json`、`src/version.ts`、`CHANGELOG.md` | `README.md` 状态行、`docs/*` 顶部“适用版本” |
+| 改版本号（仅发版时） | `package.json`、`package-lock.json`、`CHANGELOG.md`（`src/version.ts` 自动读取 `package.json`） | `README.md` 状态行 |
 | npm 发布状态变化 | `README.md`、`quickstart.md` 顶部说明 | `product.md §9` |
 
 ## 3. 口径词表（写文档必须统一）
@@ -77,14 +77,30 @@
 6. **对外表述守住 `product.md §9` 红线**。
 7. **ADR 不改史**：推翻旧决策时新增一条并写 `Supersedes Dx`。
 
-## 5. 发版检查单
+## 5. 版本号递进与发版规则
+
+### 5.1 核心原则（硬约束）
+1. **版本号 = npm 发包版本**：`package.json` 的 `version` 是全仓唯一版本号真源（`src/version.ts` 运行时自动读取，不再手工维护双份），严格对应已发布或即将发布的 npm 包版本。
+2. **正常迭代不发版、不动版本号**：日常功能开发、Bug 修复、重构、文档更新等普通 PR/提交**一律不得修改 `package.json` / `package-lock.json` 的版本号**，也不触发发版；未发版改动统一记入 `CHANGELOG.md` 的 `[Unreleased]`（如维护日志）。
+3. **仅在明确发版时递进版本**：只有维护者显式决定向 npm 发布新包时，才单独在发版提交中升版并打 tag。
+
+### 5.2 版本号递进规则
+- **预发迭代期（当前基线 `0.1.0-alpha.1`）**：
+  - 每次向 npm 发布新的测试迭代包，递增预发序号：`0.1.0-alpha.1 → 0.1.0-alpha.2 → 0.1.0-alpha.3`（命令：`npm version prerelease --preid=alpha`，发布：`npm publish --tag alpha --registry=https://registry.npmjs.org`）。
+  - 达到稳定里程碑结束预发时，去后缀转正：`0.1.0-alpha.N → 0.1.0`（发布：`npm publish --registry=https://registry.npmjs.org`）。
+- **正式版后遵循 SemVer**：
+  - **Patch（`0.1.0 → 0.1.1`）**：向后兼容的 Bug 修复或小幅体验修补；
+  - **Minor（`0.1.0 → 0.2.0`）**：向后兼容的新增能力、新配置项或新页面预设；
+  - **Major（`0.x → 1.0.0`）**：不兼容的契约、配置或存储结构变更。
+
+### 5.3 发版检查单
 
 - [ ] `npm test` 全绿（44 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
-- [ ] `package.json` 版本号、`src/version.ts`、`CHANGELOG.md` 一致
+- [ ] `package.json`、`package-lock.json` 版本号与 `CHANGELOG.md` 发版条目一致
 - [ ] `npm pack --dry-run` 包含 `dist/`、`docs/`、`scripts/`、`skills/`、`README.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] README 状态行、quickstart 的安装方式与事实一致
-- [ ] npm 发布（用户确认后；当前**发布暂缓**）
-- [ ] 打 tag 并推送
+- [ ] 用户确认后执行 `npm publish`（注意显式指定 `--registry=https://registry.npmjs.org`；预发版加 `--tag alpha`）
+- [ ] 打 tag（`v<version>`）并推送
 
 ## 6. 文档体检清单
 
