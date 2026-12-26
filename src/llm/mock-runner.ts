@@ -1,10 +1,5 @@
-import { Category } from '../types';
-import { CONVENTION_RE, PITFALL_RE, RECENT_RE } from '../signals';
-import { clip, estimateTokens, normalizeErrorText, tokenize, uniq } from '../util';
-import {
-  extractTagged,
-  TAGS,
-} from './prompts';
+import { clip, estimateTokens, normalizeErrorText, uniq } from '../util';
+import { extractTagged, TAGS } from './prompts';
 import { LLMRequest, LLMResult, LLMRunner } from './runner';
 
 interface ParsedCommand {
@@ -14,32 +9,7 @@ interface ParsedCommand {
   summary: string;
 }
 
-const STOP_TOKENS = new Set([
-  '必须',
-  '禁止',
-  '不要',
-  '不得',
-  '约定',
-  '决定',
-  '决策',
-  '注意',
-  '规则',
-  '规范',
-  '可以',
-  '需要',
-  '通过',
-  '使用',
-  '应该',
-  '推荐',
-  '以及',
-  '进行',
-  '并且',
-  '如果',
-  '那么',
-]);
-
 function sectionLines(factPack: string, heading: string): string[] {
-  // A combined fact pack may contain several sessions → collect every matching section.
   const re = new RegExp(`## ${heading}\\n((?:- .+\\n?)+)`, 'g');
   const out: string[] = [];
   for (const m of factPack.matchAll(re)) {
@@ -54,143 +24,168 @@ function sectionLines(factPack: string, heading: string): string[] {
 function parseCommands(factPack: string): ParsedCommand[] {
   const out: ParsedCommand[] = [];
   for (const line of sectionLines(factPack, 'Commands')) {
-    const m = /^`(.+?)` => (OK|FAILED)(?: \(exit=(-?\d+)\))? :: (.*)$/.exec(line);
-    if (m) {
-      out.push({
-        cmd: m[1],
-        status: m[2],
-        exit: m[3] !== undefined ? Number(m[3]) : null,
-        summary: m[4],
-      });
-    }
+    const m = /^`(.+?)` => (OK|FAILED)(?: \\(exit=(-?\\d+)\\))? :: (.*)$/.exec(line);
+    if (m) out.push({ cmd: m[1], status: m[2], exit: m[3] !== undefined ? Number(m[3]) : null, summary: m[4] });
   }
   return out;
 }
 
-function stripSignalLabel(line: string): string {
-  return line.replace(/^(?:约定|规则|规范|决定|决策|注意|TODO)[:：]\s*/i, '').trim();
+/** Field names declared in the rendered prompt ("# 字段" block: `- name：desc`). */
+function parseFieldNames(prompt: string): string[] {
+  const m = /# 字段[^\n]*\n([\s\S]*?)(?:\n# |\n<<<|$)/.exec(prompt);
+  if (!m) return [];
+  const out: string[] = [];
+  for (const line of m[1].split('\n')) {
+    const mm = /^-\s*([a-zA-Z][a-zA-Z0-9_]*)\s*[：:]/.exec(line.trim());
+    if (mm) out.push(mm[1]);
+  }
+  return out;
 }
 
-function extractKeywords(line: string): string[] {
-  const clean = stripSignalLabel(line);
-  const segs = clean
-    .split(/[，。；：、,.:;！？!?\s（）()"'`]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2 && s.length <= 16 && !STOP_TOKENS.has(s));
-  return uniq(segs).slice(0, 5);
+function pickFields(raw: Record<string, string>, allowed: string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!v || !v.trim()) continue;
+    if (allowed.length && !allowed.includes(k)) continue;
+    out[k] = clip(v.trim(), 300);
+  }
+  if (Object.keys(out).length === 0 && allowed.length) {
+    const first = Object.values(raw).find((v) => v && v.trim());
+    if (first) out[allowed[0]] = clip(first.trim(), 300);
+  }
+  return out;
 }
 
-function mockExtract(category: Category, prompt: string): { operations: any[] } {
+/** Text-bearing lines of the fact pack (user requests, assistant notes, key lines). */
+function textLines(factPack: string): string[] {
+  return uniq(
+    ['User Requests', 'Assistant Notes', 'Key Lines']
+      .flatMap((h) => sectionLines(factPack, h))
+      .filter((l) => !l.startsWith('`'))
+      .map((l) => l.replace(/^(?:约定|规则|规范|决定|决策|注意|TODO|经验|偏好)[:：]\s*/i, '').trim())
+      .filter(Boolean),
+  );
+}
+
+const PAGE_LINE_RE: Record<string, RegExp> = {
+  convention: /(必须|禁止|不要|不得|约定|规范|红线|约束|convention|constraint|\bmust\b|\bnever\b|\balways\b)/i,
+  recent: /(决定|决策|取舍|重构|迁移|切换|改为|待续|TODO|decided|decision|next step)/i,
+  experience: /(经验|做法|套路|复盘|下次|以后|有效|奏效|learned|lesson|practice|pattern|playbook)/i,
+  preference: /(偏好|喜欢|习惯|风格|口味|称呼|叫我|prefer|preference|style)/i,
+  environment: /(环境|路径|CLI|lark-cli|凭证|token|代理|proxy|端口|安装|版本|npm|node|python|brew|PATH|HOME)/i,
+  pointer: /(https?:\/\/|\.feishu\.|docx|wiki|看板|文档|链接|space_id|入口)/i,
+  term: /(术语|简称|缩写|别名|指的是|含义|\baka\b|meaning)/i,
+};
+
+function firstMatch(lines: string[], re: RegExp): string | undefined {
+  return lines.find((l) => re.test(l));
+}
+
+function basename(p: string): string {
+  const s = p.replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
+function dirOf(p: string): string {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  return i > 0 ? p.slice(0, i) : p;
+}
+
+function mockExtract(pageId: string, prompt: string): { operations: any[] } {
   const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
   if (!factPack) return { operations: [] };
+  const allowed = parseFieldNames(prompt);
   const files = sectionLines(factPack, 'Files');
   const commands = parseCommands(factPack);
+  const lines = textLines(factPack);
   const keyLines = sectionLines(factPack, 'Key Lines');
-
-  if (category === 'nav') {
-    if (!files.length && !commands.length) return { operations: [] };
-    const topFiles = files.slice(0, 3);
-    const okCmds = commands.filter((c) => c.status === 'OK').map((c) => c.cmd);
-    const allCmds = commands.map((c) => c.cmd);
-    const title = `代码导航 · ${topFiles[0] ?? allCmds[0]}`;
-    const contentParts: string[] = [];
-    if (topFiles.length) contentParts.push(`关键文件：${topFiles.join('、')}`);
-    if (okCmds.length) contentParts.push(`常用命令：${okCmds.join('；')}`);
-    else if (allCmds.length) contentParts.push(`相关命令：${allCmds.join('；')}`);
-    return {
-      operations: [
-        {
-          op: 'create',
-          category: 'nav',
-          title,
-          content: clip(contentParts.join('。'), 200),
-          triggers: {
-            paths: topFiles,
-            commands: allCmds.slice(0, 4),
-            keywords: topFiles.map((f) => f.split('/').pop() || f).slice(0, 3),
-            error_fingerprints: [],
-          },
-          reason: 'mock:nav',
-        },
-      ],
-    };
-  }
-
-  if (category === 'convention') {
-    const line = keyLines.find((l) => CONVENTION_RE.test(l));
-    if (!line) return { operations: [] };
-    const clean = clip(stripSignalLabel(line), 200);
-    return {
-      operations: [
-        {
-          op: 'create',
-          category: 'convention',
-          title: `约定 · ${clip(clean, 26)}`,
-          content: clean,
-          triggers: { paths: [], commands: [], keywords: extractKeywords(line), error_fingerprints: [] },
-          reason: 'mock:convention',
-        },
-      ],
-    };
-  }
-
-  if (category === 'recent') {
-    const line = keyLines.find((l) => RECENT_RE.test(l));
-    if (!line) return { operations: [] };
-    const clean = clip(stripSignalLabel(line), 200);
-    return {
-      operations: [
-        {
-          op: 'create',
-          category: 'recent',
-          title: `近期动态 · ${clip(clean, 24)}`,
-          content: clean,
-          triggers: { paths: [], commands: [], keywords: extractKeywords(line), error_fingerprints: [] },
-          reason: 'mock:recent',
-        },
-      ],
-    };
-  }
-
-  // pitfall
+  const ok = commands.filter((c) => c.status === 'OK');
   const failed = commands.find((c) => c.status === 'FAILED');
-  if (failed) {
-    const err = failed.summary.trim();
+
+  const mk = (title: string, fields: Record<string, string>, reason: string) => {
+    const picked = pickFields(fields, allowed);
+    if (!Object.keys(picked).length) return { operations: [] };
     return {
-      operations: [
-        {
-          op: 'create',
-          category: 'pitfall',
-          title: `避坑 · ${clip(err, 26)}`,
-          content: clip(`命令 \`${failed.cmd}\` 失败：${err}`, 200),
-          triggers: {
-            paths: files.slice(0, 2),
-            commands: [failed.cmd],
-            keywords: extractKeywords(err),
-            error_fingerprints: [normalizeErrorText(err)],
-          },
-          reason: 'mock:pitfall',
-        },
-      ],
+      operations: [{ op: 'create', title: clip(title, 50), fields: picked, reason: `mock:${pageId}` }],
     };
+  };
+
+  switch (pageId) {
+    case 'nav': {
+      if (!files.length && !commands.length) return { operations: [] };
+      const top = files[0] ?? ok[0]?.cmd ?? commands[0]?.cmd ?? '';
+      return mk(`导航 · ${basename(top)}`, {
+        area: dirOf(top) || 'repo',
+        what: files.length ? `涉及文件：${files.slice(0, 3).join('、')}` : '代码库常用操作',
+        entry: top,
+        howto: ok.length ? ok.map((c) => c.cmd).join('；') : commands.map((c) => c.cmd).join('；'),
+      }, 'mock:nav');
+    }
+    case 'pitfall': {
+      if (failed) {
+        const err = failed.summary.trim();
+        return mk(`避坑 · ${clip(err, 24)}`, {
+          symptom: `命令 \`${failed.cmd}\` 失败：${err}`,
+          cause: err,
+          fix: '',
+          where: files.slice(0, 2).join('、'),
+        }, 'mock:pitfall');
+      }
+      const l = firstMatch(lines, /(踩坑|失败|报错|走不通|根因|error|failed|pitfall)/i);
+      if (!l) return { operations: [] };
+      return mk(`避坑 · ${clip(l, 24)}`, { symptom: l, cause: l, where: files.slice(0, 2).join('、') }, 'mock:pitfall-line');
+    }
+    case 'convention': {
+      const l = firstMatch(lines, PAGE_LINE_RE.convention!);
+      if (!l) return { operations: [] };
+      return mk(`约定 · ${clip(l, 24)}`, { rule: l, scope: files.length ? dirOf(files[0]) : '项目' }, 'mock:convention');
+    }
+    case 'recent': {
+      const l = firstMatch(lines, PAGE_LINE_RE.recent!);
+      if (!l) return { operations: [] };
+      return mk(`动态 · ${clip(l, 24)}`, { event: l, status: '进行中' }, 'mock:recent');
+    }
+    case 'experience': {
+      const l = firstMatch(lines, PAGE_LINE_RE.experience!);
+      if (!l) return { operations: [] };
+      return mk(`经验 · ${clip(l, 24)}`, { scene: files.length ? dirOf(files[0]) : '同类任务', practice: l }, 'mock:experience');
+    }
+    case 'preference': {
+      const l = firstMatch(lines, PAGE_LINE_RE.preference!) ?? firstMatch(keyLines, /(偏好|喜欢|习惯|不要)/);
+      if (!l) return { operations: [] };
+      return mk(`偏好 · ${clip(l, 24)}`, { who: '用户', pref: l }, 'mock:preference');
+    }
+    case 'environment': {
+      const l = firstMatch(lines, PAGE_LINE_RE.environment!);
+      if (!l) return { operations: [] };
+      const cmd = ok[0]?.cmd ?? commands[0]?.cmd;
+      return mk(`环境 · ${clip(l, 24)}`, { item: cmd ? basename(cmd.split(/\s+/)[0]) : '工具链', fact: l }, 'mock:environment');
+    }
+    case 'pointer': {
+      const l = firstMatch(lines, PAGE_LINE_RE.pointer!);
+      if (!l) return { operations: [] };
+      const url = /(https?:\/\/\S+|[\w./-]+\.(?:md|feishu|docx|wiki)\S*)/i.exec(l)?.[1] ?? l;
+      return mk(`指针 · ${clip(l, 24)}`, { name: clip(l, 30), loc: url, when: '需要查阅相关资料时' }, 'mock:pointer');
+    }
+    case 'term': {
+      const l = firstMatch(lines, PAGE_LINE_RE.term!);
+      if (!l) return { operations: [] };
+      const term = /([\w.-]+)\s*(?:是|指的是|含义[:：]|means|:)/.exec(l)?.[1] ?? clip(l, 12);
+      return mk(`术语 · ${clip(term, 20)}`, { term, meaning: l }, 'mock:term');
+    }
+    default: {
+      // Custom page defined in project config: assistant conclusions first, then any high-signal line.
+      const notes = sectionLines(factPack, 'Assistant Notes')
+        .map((l) => l.replace(/^(?:约定|规则|规范|决定|决策|注意|TODO|经验|偏好)[:：]\s*/i, '').trim())
+        .filter((l) => l.length >= 4);
+      const l = notes[0] ?? lines.find((x) => x.length >= 4) ?? keyLines.find((x) => x.length >= 4);
+      if (!l) return { operations: [] };
+      const fields: Record<string, string> = {};
+      for (const f of allowed) fields[f] = l;
+      return mk(`${pageId} · ${clip(l, 24)}`, fields, `mock:${pageId}`);
+    }
   }
-  const pitLine = keyLines.find((l) => PITFALL_RE.test(l));
-  if (pitLine) {
-    const clean = clip(pitLine, 200);
-    return {
-      operations: [
-        {
-          op: 'create',
-          category: 'pitfall',
-          title: `避坑 · ${clip(clean, 26)}`,
-          content: clean,
-          triggers: { paths: [], commands: [], keywords: extractKeywords(pitLine), error_fingerprints: [] },
-          reason: 'mock:pitfall-keyline',
-        },
-      ],
-    };
-  }
-  return { operations: [] };
 }
 
 function mockReconcile(prompt: string): { operations: any[] } {
@@ -198,41 +193,24 @@ function mockReconcile(prompt: string): { operations: any[] } {
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) return { operations: parsed };
-    if (parsed && Array.isArray(parsed.operations)) return { operations: parsed.operations };
+    if (parsed && Array.isArray(parsed.operations)) {
+      // Drop exact duplicate titles among creates; keep everything else (deterministic guards still apply downstream).
+      const seen = new Set<string>();
+      const ops = [];
+      for (const o of parsed.operations) {
+        if (o && o.op === 'create') {
+          const k = String(o.title ?? '').toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+        }
+        ops.push(o);
+      }
+      return { operations: ops };
+    }
   } catch {
     /* ignore */
   }
   return { operations: [] };
-}
-
-function mockJudge(prompt: string): { ranked: Array<{ item_id: string; relevance: number }> } {
-  const query = extractTagged(prompt, TAGS.QUERY_OPEN, TAGS.QUERY_CLOSE);
-  const candRaw = extractTagged(prompt, TAGS.CANDIDATES_OPEN, TAGS.CANDIDATES_CLOSE);
-  let candidates: any[] = [];
-  try {
-    candidates = JSON.parse(candRaw);
-  } catch {
-    candidates = [];
-  }
-  const qTokens = tokenize(query);
-  if (!qTokens.length || !Array.isArray(candidates)) return { ranked: [] };
-  const scored = candidates.map((c) => {
-    const trig = c.triggers ?? {};
-    const text = [
-      c.title ?? '',
-      c.content ?? '',
-      ...(trig.keywords ?? []),
-      ...(trig.paths ?? []),
-      ...(trig.commands ?? []),
-    ].join('\n');
-    const cTokens = new Set(tokenize(text));
-    let matched = 0;
-    for (const t of qTokens) if (cTokens.has(t)) matched++;
-    const relevance = Math.round((matched / qTokens.length) * 100) / 100;
-    return { item_id: String(c.item_id ?? c.id ?? ''), relevance };
-  });
-  const ranked = scored.filter((s) => s.item_id && s.relevance > 0).sort((a, b) => b.relevance - a.relevance);
-  return { ranked };
 }
 
 /**
@@ -246,13 +224,10 @@ export class MockRunner implements LLMRunner {
     const started = Date.now();
     let json: unknown;
     if (req.purpose === 'deposit_extract') {
-      const m = /^CATEGORY:\s*(\w+)/m.exec(req.prompt);
-      const category = (m?.[1] ?? 'nav') as Category;
-      json = mockExtract(category, req.prompt);
+      const m = /^PAGE:\s*(\S+)/m.exec(req.prompt);
+      json = mockExtract(m?.[1] ?? 'nav', req.prompt);
     } else if (req.purpose === 'deposit_reconcile') {
       json = mockReconcile(req.prompt);
-    } else if (req.purpose === 'judge_rerank') {
-      json = mockJudge(req.prompt);
     } else {
       json = {};
     }
@@ -264,9 +239,12 @@ export class MockRunner implements LLMRunner {
         input_tokens: estimateTokens(req.system + req.prompt),
         output_tokens: estimateTokens(raw),
       },
-      model: 'mock-heuristic-v1',
+      model: 'mock-heuristic-v2',
       duration_ms: Math.max(1, Date.now() - started),
       channel: 'mock',
     };
   }
 }
+
+// keep unused import referenced for callers relying on error fingerprint helper re-export
+void normalizeErrorText;
