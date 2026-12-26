@@ -5,12 +5,13 @@ import type { AppConfig } from '../config';
 import { collectDoctorChecks } from '../doctor';
 import { callDaemon } from '../daemon/client';
 import { install } from '../installer';
+import { ensureProjectConfig } from '../memory-config';
 import type { BootstrapResult, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
-import type { Category, ItemRecord, RevisionRecord, SearchResult } from '../types';
+import type { ItemRecord, RevisionRecord, SearchResult } from '../types';
 import { atomicWriteFileSync, iso } from '../util';
 import { renderScreen } from './render';
 import { clampIndex, moveIndex, visibleMemoryItems } from './selectors';
-import { emptyForm, initialState, MAINTENANCE_ACTIONS, Tab, UiState } from './types';
+import { DetailState, emptyForm, initialState, MAINTENANCE_ACTIONS, Tab, UiState } from './types';
 
 interface KeyInfo {
   name?: string;
@@ -114,7 +115,7 @@ export class TuiApp {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       process.stderr.write(
         'smarter-memory tui 需要交互式终端（TTY）。\n' +
-          '非交互环境请使用：smarter-memory status / list / search / show / bootstrap，或直接查看 README / docs/tui.md。\n',
+          '非交互环境请使用：smarter-memory status / pages / list / search / show / bootstrap，或直接查看 README / docs/tui.md。\n',
       );
       return 1;
     }
@@ -184,6 +185,15 @@ export class TuiApp {
     try {
       this.state.status = await this.rpc<StatusResult>('status', {}, 15_000);
       this.state.statusError = null;
+      this.state.catalog = this.state.status.catalog || [];
+      const has = this.state.catalog.some((c) => c.page === this.state.search.page);
+      if (!has) {
+        const pick =
+          (this.state.pageFilter !== 'all' && this.state.catalog.find((c) => c.page === this.state.pageFilter)?.page) ||
+          this.state.catalog[0]?.page ||
+          '';
+        this.state.search.page = pick;
+      }
     } catch (e: any) {
       this.state.statusError = String(e?.message ?? e);
     }
@@ -230,8 +240,12 @@ export class TuiApp {
 
   private async loadDetail(itemId: string): Promise<boolean> {
     try {
-      const res = await this.rpc<{ item: ItemRecord; revisions: RevisionRecord[] }>('show_item', { item_id: itemId }, 10_000);
-      this.state.detail = { item: res.item, revisions: res.revisions || [] };
+      const res = await this.rpc<{
+        item: ItemRecord;
+        page: { id: string; title: string; fields: Array<{ name: string; description?: string }> } | null;
+        revisions: RevisionRecord[];
+      }>('show_item', { item_id: itemId }, 10_000);
+      this.state.detail = { item: res.item, page: res.page ?? null, revisions: res.revisions || [] };
       this.state.form = emptyForm();
       return true;
     } catch (e: any) {
@@ -259,7 +273,6 @@ export class TuiApp {
         await this.refreshStatus();
       }
     } catch (e: any) {
-      // daemon unreachable / data dir issues: still show onboarding with an error toast
       this.state.screen = 'onboarding';
       this.state.onboarding.step = 'welcome';
       this.setToast(`无法连接本地 daemon：${String(e?.message ?? e)}`, 'error');
@@ -287,12 +300,7 @@ export class TuiApp {
     this.scheduleDraw();
   }
 
-  private editBuffer(
-    target: 'value' | 'title' | 'content' | 'cwd',
-    str: string | undefined,
-    key: KeyInfo,
-    multiline = false,
-  ): boolean {
+  private editBuffer(target: 'value' | 'title' | 'cwd', str: string | undefined, key: KeyInfo): boolean {
     const name = key.name;
     const ob = this.state.onboarding;
     const form = this.state.form;
@@ -303,9 +311,6 @@ export class TuiApp {
       cursor = form.cursor;
     } else if (target === 'title') {
       value = form.title;
-      cursor = form.cursor;
-    } else if (target === 'content') {
-      value = form.content;
       cursor = form.cursor;
     } else {
       value = ob.cwdInput;
@@ -324,9 +329,7 @@ export class TuiApp {
     } else if (name === 'delete') {
       if (cursor < value.length) value = value.slice(0, cursor) + value.slice(cursor + 1);
     } else if (name === 'return' || name === 'enter') {
-      if (!multiline) return false;
-      value = value.slice(0, cursor) + '\n' + value.slice(cursor);
-      cursor++;
+      return false;
     } else if (name === 'tab' || name === 'escape' || key.ctrl || key.meta) {
       return false;
     } else {
@@ -340,9 +343,6 @@ export class TuiApp {
       form.cursor = cursor;
     } else if (target === 'title') {
       form.title = value;
-      form.cursor = cursor;
-    } else if (target === 'content') {
-      form.content = value;
       form.cursor = cursor;
     } else {
       ob.cwdInput = value;
@@ -372,7 +372,7 @@ export class TuiApp {
         void this.loadOnboardingPlan().then(() => this.draw());
         return;
       }
-      this.editBuffer('cwd', str, key, false);
+      this.editBuffer('cwd', str, key);
       this.draw();
       return;
     }
@@ -404,7 +404,7 @@ export class TuiApp {
         this.draw();
         try {
           const res = install(this.cfg, {});
-          this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
+          this.setToast(`已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
         } catch (e: any) {
           this.setToast(`安装失败：${String(e?.message ?? e)}`, 'error');
         }
@@ -515,11 +515,7 @@ export class TuiApp {
     const ob = this.state.onboarding;
     if (ob.running) return;
     try {
-      const status = await this.rpc<OnboardingStatus>(
-        'onboarding_complete',
-        { cwd: this.state.cwd, summary: { skipped: true } },
-        10_000,
-      );
+      const status = await this.rpc<OnboardingStatus>('onboarding_complete', { cwd: this.state.cwd, summary: { skipped: true } }, 10_000);
       this.state.onboarding.status = status;
       await this.enterMainAfterOnboarding('已跳过冷启；之后每次 Codex 会话结束会自动沉淀记忆', 'info');
     } catch (e: any) {
@@ -596,6 +592,8 @@ export class TuiApp {
       void Promise.all([this.refreshStatus(), this.refreshChecks()]).then(() => this.draw());
     } else if (tab === 'overview') {
       void this.refreshAll();
+    } else if (tab === 'search') {
+      void this.refreshStatus().then(() => this.draw());
     }
     this.draw();
   }
@@ -615,38 +613,43 @@ export class TuiApp {
   private startEdit(): void {
     const detail = this.state.detail;
     if (!detail) return;
+    if (detail.item.status === 'invalidated') {
+      this.setToast('该条目已作废，不能编辑', 'warn');
+      return;
+    }
     const form = this.state.form;
     form.mode = 'edit_title';
     form.title = detail.item.title;
-    form.content = detail.item.content;
     form.value = '';
     form.reason = '';
     form.cursor = form.title.length;
-    form.field = 'title';
+    const pageFields = detail.page?.fields.map((f) => f.name) ?? [];
+    form.editFields = pageFields.length ? pageFields : Object.keys(detail.item.fields);
+    form.editIndex = 0;
+    form.fieldValues = { ...detail.item.fields };
   }
 
-  private async submitMutation(action: 'update' | 'invalidate', reason: string): Promise<void> {
+  private async submitEdit(reason: string): Promise<void> {
     const detail = this.state.detail;
     if (!detail) return;
     const form = this.state.form;
     const itemId = detail.item.id;
-    const payload: Record<string, unknown> = { item_id: itemId, action, reason, actor: 'human', cwd: this.state.cwd };
-    if (action === 'update') {
-      if (form.title.trim()) payload.title = form.title.trim();
-      if (form.content.trim()) payload.content = form.content.trim();
+    const payload: Record<string, unknown> = { id: itemId, title: form.title.trim(), reason: reason || 'manual edit', actor: 'human', cwd: this.state.cwd };
+    // Only send fields that actually changed (keys must be declared on the page).
+    const changed: Record<string, string> = {};
+    for (const f of form.editFields) {
+      const next = form.fieldValues[f] ?? '';
+      const prev = detail.item.fields[f] ?? '';
+      if (next !== prev) changed[f] = next;
     }
+    if (Object.keys(changed).length) payload.fields = changed;
     try {
-      const res = await this.rpc<{ protection: number }>('memory_mutate', payload, 20_000);
+      const res = await this.rpc<{ protection: number }>('memory_edit', payload, 20_000);
       this.state.form = emptyForm();
       await this.refreshItems();
       await this.loadDetail(itemId);
       await this.refreshStatus();
-      this.setToast(
-        action === 'update'
-          ? `已更新并锁定 protection=${res.protection ?? 2}（人工）`
-          : `已作废并锁定 protection=${res.protection ?? 2}（人工）`,
-        'ok',
-      );
+      this.setToast(`已更新并锁定 protection=${res.protection ?? 2}（人工）`, 'ok');
     } catch (e: any) {
       this.setToast(`操作失败：${String(e?.message ?? e)}`, 'error');
     }
@@ -668,7 +671,7 @@ export class TuiApp {
         this.state.form = emptyForm();
         return;
       }
-      this.editBuffer('value', str, key, false);
+      this.editBuffer('value', str, key);
       return;
     }
 
@@ -682,55 +685,56 @@ export class TuiApp {
           this.setToast('标题不能为空', 'warn');
           return;
         }
-        form.mode = 'edit_content';
-        form.field = 'content';
-        form.cursor = form.content.length;
-        return;
-      }
-      this.editBuffer('title', str, key, false);
-      return;
-    }
-
-    if (form.mode === 'edit_content') {
-      if (name === 'escape') {
-        this.state.form = emptyForm();
-        return;
-      }
-      if (key.ctrl && name === 's') {
-        if (!form.content.trim()) {
-          this.setToast('正文不能为空', 'warn');
-          return;
+        if (form.editFields.length) {
+          form.mode = 'edit_field';
+          form.editIndex = 0;
+          form.value = form.fieldValues[form.editFields[0]] ?? '';
+          form.cursor = form.value.length;
+        } else {
+          form.mode = 'edit_reason';
+          form.value = '';
+          form.cursor = 0;
         }
-        form.mode = 'edit_reason';
-        form.field = 'value';
-        form.value = '';
-        form.cursor = 0;
         return;
       }
-      this.editBuffer('content', str, key, true);
+      this.editBuffer('title', str, key);
       return;
     }
 
-    if (form.mode === 'edit_reason' || form.mode === 'invalidate_reason') {
+    if (form.mode === 'edit_field') {
       if (name === 'escape') {
         this.state.form = emptyForm();
         return;
       }
       if (name === 'return' || name === 'enter') {
-        const reason = form.value.trim();
-        if (!reason) {
-          this.setToast('请填写原因（用于审计与溯源）', 'warn');
-          return;
+        const fname = form.editFields[form.editIndex];
+        if (fname !== undefined) form.fieldValues[fname] = form.value;
+        if (form.editIndex + 1 < form.editFields.length) {
+          form.editIndex++;
+          const next = form.editFields[form.editIndex];
+          form.value = form.fieldValues[next] ?? '';
+          form.cursor = form.value.length;
+        } else {
+          form.mode = 'edit_reason';
+          form.value = '';
+          form.cursor = 0;
         }
-        const action = form.mode === 'edit_reason' ? 'update' : 'invalidate';
-        const pending = { ...this.state.form };
-        this.state.form = pending;
-        void (action === 'update' ? this.submitMutation('update', reason) : this.submitMutation('invalidate', reason)).then(
-          () => this.draw(),
-        );
         return;
       }
-      this.editBuffer('value', str, key, false);
+      this.editBuffer('value', str, key);
+      return;
+    }
+
+    if (form.mode === 'edit_reason') {
+      if (name === 'escape') {
+        this.state.form = emptyForm();
+        return;
+      }
+      if (name === 'return' || name === 'enter') {
+        void this.submitEdit(form.value.trim()).then(() => this.draw());
+        return;
+      }
+      this.editBuffer('value', str, key);
       return;
     }
 
@@ -745,20 +749,6 @@ export class TuiApp {
         this.startEdit();
         return;
       }
-      if (name === 'i') {
-        if (detail.item.status === 'invalidated') {
-          this.setToast('该条目已作废，无需重复作废', 'info');
-          return;
-        }
-        form.mode = 'invalidate_reason';
-        form.field = 'value';
-        form.value = '';
-        form.cursor = 0;
-        return;
-      }
-      if (name === 's') {
-        void this.syncMarkdown();
-      }
       return;
     }
 
@@ -768,9 +758,9 @@ export class TuiApp {
       return;
     }
     if (name === 'tab') {
-      const order: Array<Category | 'all'> = ['all', 'nav', 'convention', 'pitfall', 'recent'];
-      const i = order.indexOf(this.state.category);
-      this.state.category = order[(i + 1) % order.length];
+      const order = ['all', ...this.state.catalog.map((c) => c.page)];
+      const i = order.indexOf(this.state.pageFilter);
+      this.state.pageFilter = order[(i + 1) % order.length] ?? 'all';
       this.state.listIndex = 0;
       return;
     }
@@ -791,24 +781,6 @@ export class TuiApp {
       this.state.form = { ...emptyForm(), mode: 'filter', value: this.state.filter, cursor: this.state.filter.length };
       return;
     }
-    if (name === 's') {
-      void this.syncMarkdown();
-    }
-  }
-
-  private async syncMarkdown(): Promise<void> {
-    try {
-      const res = await this.rpc<{ sync?: Record<string, unknown> }>('sync_markdown', { cwd: this.state.cwd }, 15_000);
-      const sync = res.sync || {};
-      const edits = (sync as any).human_edits ?? (sync as any).human_edits_applied ?? 0;
-      this.setToast(`Markdown 已同步（human_edits=${edits}）`, 'ok');
-      await this.refreshItems();
-      if (this.state.detail) await this.loadDetail(this.state.detail.item.id);
-      await this.refreshStatus();
-    } catch (e: any) {
-      this.setToast(`同步失败：${String(e?.message ?? e)}`, 'error');
-    }
-    this.scheduleDraw();
   }
 
   // --------------------------------------------------------------- search
@@ -816,10 +788,15 @@ export class TuiApp {
     this.state.form = { ...emptyForm(), mode: 'search_input', value: prefill, cursor: prefill.length };
   }
 
-  private async runSearch(query: string): Promise<void> {
+  private async runSearch(page: string, query: string): Promise<void> {
     const q = query.trim();
+    if (!page) {
+      this.setToast('请先选择要检索的页（←/→ 或 Tab 切换）', 'warn');
+      return;
+    }
     if (!q) return;
     const s = this.state.search;
+    s.page = page;
     s.query = q;
     s.loading = true;
     s.error = null;
@@ -828,7 +805,7 @@ export class TuiApp {
     this.state.form = emptyForm();
     this.draw();
     try {
-      const res = await this.rpc<SearchResult>('memory_search', { query: q, limit: 5, cwd: this.state.cwd }, 120_000);
+      const res = await this.rpc<SearchResult>('memory_search', { page, query: q, limit: 5, cwd: this.state.cwd }, 120_000);
       s.result = res;
       s.selectedIndex = 0;
     } catch (e: any) {
@@ -838,6 +815,16 @@ export class TuiApp {
       this.state.busy = false;
       this.scheduleDraw();
     }
+  }
+
+  private cycleSearchPage(delta: number): void {
+    const pages = this.state.catalog;
+    if (!pages.length) return;
+    const idx = Math.max(0, pages.findIndex((c) => c.page === this.state.search.page));
+    const next = pages[(idx + delta + pages.length) % pages.length];
+    this.state.search.page = next.page;
+    this.state.search.result = null;
+    this.state.search.query = '';
   }
 
   private onSearchKey(str: string | undefined, key: KeyInfo): void {
@@ -855,14 +842,22 @@ export class TuiApp {
           this.state.form = emptyForm();
           return;
         }
-        void this.runSearch(q);
+        void this.runSearch(s.page, q);
         return;
       }
-      this.editBuffer('value', str, key, false);
+      this.editBuffer('value', str, key);
+      return;
+    }
+    if (name === 'left' || name === 'right' || name === 'tab') {
+      this.cycleSearchPage(name === 'left' ? -1 : 1);
       return;
     }
     if (name === 'return' || name === 'enter') {
       if (!s.result) {
+        if (!s.page) {
+          this.setToast('请先选择要检索的页', 'warn');
+          return;
+        }
         this.openSearchInput(s.query);
         return;
       }
@@ -902,7 +897,7 @@ export class TuiApp {
         void this.executeMaintenance(form.action, true);
         return;
       }
-      this.editBuffer('value', str, key, false);
+      this.editBuffer('value', str, key);
       return;
     }
     if (name === 'up' || name === 'down') {
@@ -926,12 +921,14 @@ export class TuiApp {
     }
     this.state.form = emptyForm();
     try {
-      if (action === 'install') {
+      if (action === 'init_config') {
+        const created = ensureProjectConfig(this.cfg.projectRoot);
+        this.setToast(created ? `已写出 ${this.cfg.configPath}（默认 9 页预设）` : `已存在 ${this.cfg.configPath}，未覆盖你的修改`, created ? 'ok' : 'info');
+        await this.refreshAll();
+      } else if (action === 'install') {
         const res = install(this.cfg, {});
-        this.setToast(`已安装：hooks ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
+        this.setToast(`已安装：hook ${res.hooksAdded.length} 项，MCP ${res.configBlockAdded ? '已写入' : '已更新'}，skill ${res.skillInstalled ? '已写入' : '未找到'}`, 'ok');
         await this.refreshChecks();
-      } else if (action === 'sync') {
-        await this.syncMarkdown();
       } else if (action === 'reonboard') {
         const st = await this.rpc<OnboardingStatus>('onboarding_reset', { cwd: this.state.cwd }, 10_000);
         this.state.onboarding.status = st;
@@ -944,8 +941,8 @@ export class TuiApp {
         this.state.detail = null;
         this.setToast('已重置引导标记（未清空记忆）；可重新对当前项目执行一次冷启', 'info');
       } else if (action === 'clear') {
-        const res = await this.rpc<{ cleared_items: number; cleared_files: number }>('clear_project', { cwd: this.state.cwd }, 15_000);
-        this.setToast(`已清空当前项目记忆：items=${res.cleared_items} files=${res.cleared_files}`, 'ok');
+        const res = await this.rpc<{ cleared_items: number }>('clear_project', { cwd: this.state.cwd }, 15_000);
+        this.setToast(`已清空当前项目记忆：items=${res.cleared_items}`, 'ok');
         this.state.detail = null;
         await this.refreshAll();
       } else if (action === 'toggle_disable') {
