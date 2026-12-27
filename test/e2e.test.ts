@@ -18,6 +18,7 @@ import {
   waitForDaemon,
   writeSession,
 } from './helpers';
+import { isNamedPipe } from '../src/platform';
 import { Store } from '../src/store/store';
 
 // ---------------------------------------------------------------- setup
@@ -657,7 +658,9 @@ test('E2E 15 idle auto-exit in an isolated sandbox: daemon exits after idle time
       stillAlive = false;
     }
     assert.equal(stillAlive, false, 'daemon should have exited after idle timeout');
-    assert.equal(fs.existsSync(sb2.socketPath), false, 'socket file should be cleaned up on idle exit');
+    if (!isNamedPipe(sb2.socketPath)) {
+      assert.equal(fs.existsSync(sb2.socketPath), false, 'socket file should be cleaned up on idle exit');
+    }
     assert.equal(fs.existsSync(path.join(sb2.projectDir, '.smemory', 'runtime', 'daemon.pid')), false);
 
     const st2 = runCliJson(sb2, ['status'], { env: shortEnv });

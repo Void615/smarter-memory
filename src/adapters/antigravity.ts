@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -7,6 +6,7 @@ import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import { AgyRunner, INTERNAL_PROMPT_MARKER } from '../llm/agy-runner';
 import type { LLMRunner } from '../llm/runner';
+import { execCliSync, normalizePathKey } from '../platform';
 import { RULE_MARKER, renderPluginRuleFile } from '../recall-instructions';
 import {
   detectExitCode,
@@ -97,9 +97,9 @@ function buildPluginFiles(): Record<string, string> {
 }
 
 function removeEmptyDirsUpTo(startDir: string, stopAtDir: string): void {
-  const stop = path.resolve(stopAtDir);
+  const stopKey = normalizePathKey(stopAtDir);
   let cur = path.resolve(startDir);
-  while (cur.startsWith(stop) && cur !== stop) {
+  while (isPathWithin(cur, stopAtDir) && normalizePathKey(cur) !== stopKey) {
     try {
       if (fs.existsSync(cur) && fs.readdirSync(cur).length === 0) fs.rmdirSync(cur);
       else break;
@@ -291,7 +291,7 @@ export const antigravityAdapter: HarnessAdapter = {
     const home = path.resolve(opts?.geminiHome || cfg.geminiHome);
     if (fs.existsSync(home)) return true;
     try {
-      return spawnSync(cfg.agyBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+      return execCliSync(cfg.agyBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
     } catch {
       return false;
     }
@@ -513,9 +513,9 @@ export const antigravityAdapter: HarnessAdapter = {
 
   collectDoctorChecks(cfg, opts): DoctorCheck[] {
     const checks: DoctorCheck[] = [];
-    const ver = spawnSync(cfg.agyBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
+    const ver = execCliSync(cfg.agyBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
     const verLine = `${ver.stdout ?? ''}\n${ver.stderr ?? ''}`
-      .split('\n')
+      .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
       .pop();

@@ -1,9 +1,11 @@
 import * as fs from 'node:fs';
 import * as net from 'node:net';
+import * as path from 'node:path';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { depositSessions } from '../deposit/engine';
 import { findPage, loadMemoryConfig } from '../memory-config';
+import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
@@ -64,11 +66,7 @@ export class DaemonServer {
         resolve(false);
       });
       server.listen(this.cfg.socketPath, () => {
-        try {
-          fs.chmodSync(this.cfg.socketPath, 0o600);
-        } catch {
-          /* ignore */
-        }
+        secureIpcPath(this.cfg.socketPath);
         this.server = server;
         this.log(`daemon listening pid=${process.pid} project=${this.cfg.projectRoot} socket=${this.cfg.socketPath}`);
         resolve(true);
@@ -109,11 +107,7 @@ export class DaemonServer {
     } catch {
       /* ignore */
     }
-    try {
-      fs.unlinkSync(this.cfg.socketPath);
-    } catch {
-      /* ignore */
-    }
+    cleanupIpcPath(this.cfg.socketPath);
     try {
       fs.unlinkSync(this.cfg.pidPath);
     } catch {
@@ -611,7 +605,7 @@ export class DaemonServer {
       return;
     }
     for (const f of files) {
-      const full = `${this.cfg.spoolDir}/${f}`;
+      const full = path.join(this.cfg.spoolDir, f);
       const payload = safeJsonParse<Record<string, unknown>>(fs.readFileSync(full, 'utf8'));
       try {
         fs.unlinkSync(full);

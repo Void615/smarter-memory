@@ -1,8 +1,8 @@
-import { spawn, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
+import { execCliSync, killProcessTree, spawnCli } from '../platform';
 import { randomId } from '../util';
 import { extractJsonFromText } from './codex-runner';
 import { LLMRequest, LLMResult, LLMRunner } from './runner';
@@ -87,8 +87,7 @@ export function parseAgyJson(stdout: string): {
 
 export function isAgyRunnable(agyBin: string): boolean {
   try {
-    execFileSync(agyBin, ['--version'], { stdio: 'ignore', timeout: 5000 });
-    return true;
+    return execCliSync(agyBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
   } catch {
     return false;
   }
@@ -120,7 +119,7 @@ export class AgyRunner implements LLMRunner {
     try {
       const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
         (resolve, reject) => {
-          const child = spawn(this.cfg.agyBin, args, {
+          const child = spawnCli(this.cfg.agyBin, args, {
             env: {
               ...process.env,
               SMARTER_MEMORY_INTERNAL: '1',
@@ -133,15 +132,11 @@ export class AgyRunner implements LLMRunner {
           const timer = setTimeout(() => {
             if (settled) return;
             settled = true;
-            try {
-              child.kill('SIGKILL');
-            } catch {
-              /* ignore */
-            }
+            killProcessTree(child);
             reject(new Error(`agy -p timed out after ${timeoutMs}ms`));
           }, timeoutMs);
-          child.stdout.on('data', (d) => (out += d.toString('utf8')));
-          child.stderr.on('data', (d) => (err += d.toString('utf8')));
+          child.stdout!.on('data', (d) => (out += d.toString('utf8')));
+          child.stderr!.on('data', (d) => (err += d.toString('utf8')));
           child.on('error', (e: NodeJS.ErrnoException) => {
             if (settled) return;
             settled = true;

@@ -77,6 +77,12 @@
 
 ### Added
 
+- **Windows 原生支持（见 `docs/decisions.md` D24；不含 `eval/`）**：
+  - 新增 `src/platform.ts` 零依赖跨平台原语层：Windows 使用 Named Pipe（`\\.\pipe\sm-<hash>`），POSIX 维持 Unix Socket；`normalizePathKey` 统一 Windows 盘符/大小写哈希与比较；`resolveCodexBin` 在未将 `codex` 加入 `PATH` 时自动探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`（支持 `Get-AppxPackage` 回退）；`spawnCli` / `execCliSync` 处理 `.cmd`/`.bat` 包装并默认 `windowsHide: true`；`killProcessTree` 使用 `taskkill /PID <pid> /T /F`。
+  - `CodexRunner` 改用 `codex exec ... -` 经 stdin 传递 prompt，规避 Windows 命令行长度限制与转义问题。
+  - `atomicWriteFileSync` 增加 Windows 瞬时文件锁（`EPERM`/`EBUSY`/`EACCES`）重试；`extractFilePaths`、`normalizeErrorText`、`entryIsOurs`、`removeManagedBlock`、`removeAgentsManagedBlock` 兼容 Windows 反斜杠、盘符与 CRLF。
+  - `package.json` `build` 脚本跨平台化（仅非 Windows 执行 `chmodSync`）；新增 `test/unit-platform.test.ts` 与跨平台 `makeFakeCli` 测试辅助；CI 新增 `windows-latest` 测试矩阵。
+
 - **配套 Codex Agent Skill（`skills/smarter-memory/SKILL.md`）**：
   - `install` 幂等写入 `~/.agents/skills/smarter-memory/SKILL.md`（可用 `SMARTER_MEMORY_AGENTS_HOME` 隔离）；manifest 记录 `skillPath/skillExisted/skillBeforeContent/skillInstalledHash`；`uninstall` 对未改动托管版本删除或恢复原用户 skill，用户改过则保留。
   - skill 指导 Codex 读摘要/轻推、按需 `memory_search`、冲突时 `memory_mutate`（`reason` 必填）、真相优先级、不伪造新建条目，以及协助用户跑 `doctor`/`tui` 一次性引导与维护；`doctor` 新增 `skill` 检查（11 项），TUI 引导/维护/toast、`install --dry-run` 同步展示。

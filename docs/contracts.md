@@ -14,7 +14,7 @@
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 Stop 条目）、`config.toml`（MCP 托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
 | `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
-| `<tmp>/sm-<sha1(projectDir).slice(0,12)>.sock` | daemon Unix Socket（`SMARTER_MEMORY_SOCKET` 可覆盖） |
+| POSIX: `<tmp>/sm-<sha1(key).slice(0,12)>.sock` / Windows: `\\.\pipe\sm-<sha1(key).slice(0,12)>` | daemon IPC 端点（`key = normalizePathKey(projectDir)`；`SMARTER_MEMORY_SOCKET` 可覆盖） |
 
 **项目根解析**：从 cwd 向上找已存在的 `.smemory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
 
@@ -115,7 +115,7 @@
 - MCP 进程以启动时 cwd 解析项目根；`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
 - 无新增/删除/作废参数（schema 拒绝额外参数）。
 
-## 7. Daemon RPC（Unix Socket，行分隔 JSON）
+## 7. Daemon RPC（Unix Socket / Windows Named Pipe，行分隔 JSON）
 
 请求 `{id, method, params}` → 响应 `{id, ok, result}` 或 `{id, ok:false, error:{code,message}}`。
 
@@ -171,7 +171,7 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_CODEX_HOME` | `$CODEX_HOME` 或 `~/.codex` | Codex hooks/config/AGENTS.md/sessions 所在 |
 | `SMARTER_MEMORY_GEMINI_HOME` | `~/.gemini` | Antigravity plugin 与会话目录所在 |
 | `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex skill 安装根（`<home>/skills/smarter-memory/SKILL.md`） |
-| `SMARTER_MEMORY_SOCKET` | 派生 | daemon socket 路径覆盖 |
+| `SMARTER_MEMORY_SOCKET` | 派生 | daemon IPC 端点（Unix Socket / Named Pipe）路径覆盖 |
 | `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `auto`（探测 codex → agy）/ `mock` |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | codex 可执行文件 |
 | `SMARTER_MEMORY_CODEX_TIMEOUT_MS` | `180000` | 单次 `codex exec` 超时 |

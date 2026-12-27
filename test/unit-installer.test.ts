@@ -55,14 +55,14 @@ test('installer: incremental install preserves user hooks/config and uninstall r
   {
     const entry = installedHooks.hooks.Stop[0];
     assert.equal(entry.hooks[0].type, 'command');
-    assert.match(entry.hooks[0].command, /shell\/hook\.js/);
+    assert.match(entry.hooks[0].command, /shell[\\/]hook\.js/);
     assert.match(entry.hooks[0].command, /Stop/);
     assert.equal(entry.hooks[0].statusMessage, 'smarter-memory');
   }
   const installedConfig = fs.readFileSync(configPath, 'utf8');
   assert.ok(installedConfig.startsWith(originalConfig.trimEnd()));
   assert.ok(installedConfig.includes('[mcp_servers.smarter-memory]'));
-  assert.ok(installedConfig.includes('shell/mcp.js'));
+  assert.match(installedConfig, /shell[\\/]+mcp\.js/);
   const installedAgents = fs.readFileSync(agentsMdPath, 'utf8');
   assert.ok(installedAgents.startsWith(originalAgents.trimEnd()));
   assert.ok(installedAgents.includes('<!-- >>> smarter-memory (managed) >>> -->'));

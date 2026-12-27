@@ -122,7 +122,7 @@ smarter-memory uninstall                               # 还原 Codex 配置与 
 ```
 Codex Stop hook ──► hook.js（只入队，无输出）─┐
 Codex MCP（stdio，3 工具）──► mcp.js          ─┼─► 单项目 daemon（Unix Socket，懒启动，空闲 60s 退出）
-CLI / TUI ────────────────────────────────────┘        │
+CLI / TUI ────────────────────────────────────┘        ├─► 单项目 daemon（Unix Socket / Windows Named Pipe，懒启动，空闲 60s 退出）
                               <project>/.smemory/ ├─ config.json（页 / 字段 / 规则 / prompt）
                                                          ├─ memory.db（items / revisions / sessions / jobs / metrics）
                                                          └─ runtime/ · spool/
@@ -161,7 +161,7 @@ CLI / TUI ───────────────────────�
 | **L1 → 整合文档形态 memory（dreaming）** | 🔜 后续 | 形态未定；一期不预设、不产出 Markdown 文档记忆 |
 | npm 发布 | ⏸ 暂缓 | 元数据与 `npm pack` 就绪，等待发布凭证 |
 
-**已验证**：`npm test` 51/51 通过（含 Antigravity 适配器 / `AgyRunner` / `AGENTS.md` 托管块 / MCP `instructions`）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35。
+**已验证**：`npm test` 57/57 通过（含 Windows 平台原语单测、Antigravity 适配器 / `AgyRunner` / `AGENTS.md` 托管块 / MCP `instructions`）；`bash scripts/demo.sh` 端到端通过；`npm run eval:smoke` 13/13；`npm run eval:test` 35/35。
 
 ## FAQ
 
@@ -184,7 +184,7 @@ CLI / TUI ───────────────────────�
 一期先让「生成后的第一形态（结构化条目）」稳定：不固化通用字段（不要置信度 / 生效条件之类功能预设），不预设文档整合形态；等上下文结构稳定后再考虑强制注入与整合文档。
 
 **支持 Windows 吗？**
-v0.2.2 不支持（依赖 Unix Socket），面向 macOS / Linux。
+支持：macOS / Linux 使用 Unix Socket，Windows 使用 Named Pipe（`\\.\pipe\sm-<hash>`）；`codex exec` 通过 stdin 传 prompt 避开命令行长度限制，并自动探测 WindowsApps（MSIX）Codex Desktop 内置 `codex.exe`；`eval/` 评测脚本仍主要面向 POSIX。
 
 ## 开发与测试
 

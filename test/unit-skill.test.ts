@@ -29,8 +29,8 @@ test('skill: install writes both bundled Codex skills (usage + ops) with valid f
   assert.deepEqual([...BUNDLED_SKILL_NAMES], ['smarter-memory', 'smarter-memory-ops']);
   const usageSrc = readSkillSource('smarter-memory');
   const opsSrc = readSkillSource('smarter-memory-ops');
-  assert.ok(usageSrc && usageSrc.startsWith('---\nname: smarter-memory\ndescription: '), 'usage skill has required frontmatter');
-  assert.ok(opsSrc && opsSrc.startsWith('---\nname: smarter-memory-ops\ndescription: '), 'ops skill has required frontmatter');
+  assert.match(usageSrc ?? '', /^---\r?\nname: smarter-memory\r?\ndescription: /, 'usage skill has required frontmatter');
+  assert.match(opsSrc ?? '', /^---\r?\nname: smarter-memory-ops\r?\ndescription: /, 'ops skill has required frontmatter');
   // usage skill points to ops skill; ops skill does not duplicate the recall tool workflow
   assert.match(usageSrc!, /smarter-memory-ops/);
   assert.match(opsSrc!, /smarter-memory skill/);

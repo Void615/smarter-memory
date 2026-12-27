@@ -1,6 +1,9 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { canonicalPath, isWindows, normalizePathKey } from './platform';
+
+export { canonicalPath, normalizePathKey };
 
 export function nowMs(): number {
   return Date.now();
@@ -31,12 +34,31 @@ export function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-/** Atomic write: write to a temp file in the same directory, then rename. */
+/** Atomic write: write to a temp file in the same directory, then rename (with Windows lock retry). */
 export function atomicWriteFileSync(file: string, content: string | Buffer): void {
   ensureDir(path.dirname(file));
   const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
   fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, file);
+  const maxAttempts = isWindows ? 4 : 1;
+  const sleepBuf = isWindows ? new Int32Array(new SharedArrayBuffer(4)) : null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (err: any) {
+      const code = err?.code;
+      const retryable = isWindows && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES');
+      if (!retryable || attempt >= maxAttempts) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      }
+      Atomics.wait(sleepBuf!, 0, 0, 25 * attempt);
+    }
+  }
 }
 
 export function readJsonSafe<T>(file: string, fallback: T): T {
@@ -91,6 +113,7 @@ export function normalizeErrorText(s: string): string {
     .replace(/[0-9a-f]{12,}/g, '<hex>')
     .replace(/\d+/g, '<n>')
     .replace(/\/tmp\/[^\s)]+/g, '<path>')
+    .replace(/[a-z]:[\\/][^\s)]*[\\/]temp[\\/][^\s)]+/g, '<path>')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 160);
@@ -128,33 +151,9 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export function canonicalPath(p: string): string {
-  const resolved = path.resolve(p);
-  const real = fs.realpathSync.native ?? fs.realpathSync;
-  try {
-    return real(resolved);
-  } catch {
-    // Walk up to the nearest existing ancestor so non-existent subpaths (e.g. deleted dirs in old
-    // sessions or not-yet-created files) still resolve symlinks like macOS /var -> /private/var.
-    const tail: string[] = [];
-    let cur = resolved;
-    for (;;) {
-      const parent = path.dirname(cur);
-      if (parent === cur) return resolved;
-      tail.push(path.basename(cur));
-      cur = parent;
-      try {
-        return path.join(real(cur), ...tail.reverse());
-      } catch {
-        /* keep walking up */
-      }
-    }
-  }
-}
-
 export function isPathWithin(child: string, parent: string): boolean {
-  const c = canonicalPath(child);
-  const p = canonicalPath(parent);
+  const c = normalizePathKey(child);
+  const p = normalizePathKey(parent);
   if (c === p) return true;
   const rel = path.relative(p, c);
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);

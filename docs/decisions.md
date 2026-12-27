@@ -193,13 +193,21 @@
 - **代价**：`AgyRunner` 依赖 `SMARTER_MEMORY_INTERNAL=1` 与 `[SMARTER_MEMORY_INTERNAL]` 前缀标记做防递归和会话过滤（因 `agy` 无 `--ephemeral`/`--disable hooks` 开关）；`install-manifest.json` 需兼容同时或分别卸载两个宿主。
 - **替代方案**：在 `installer.ts`/`hook.ts`/`session-reader.ts` 中直接堆砌 `if (isAgy)` 分支（耦合高、难扩展）；放弃 Antigravity 原生 Plugin 改写全局 `GEMINI.md`（侵入性更强）。
 
+## D24 · 原生 Windows 支持（Named Pipe IPC、stdin prompt、`src/platform.ts`）
+
+- **背景**：Windows 上没有 Unix Domain Socket（且存在盘符/路径大小写差异、8KB/32KB 命令行长度限制、`.cmd`/`.bat` shim `EINVAL`、`renameSync` 瞬时锁冲突、以及 Microsoft Store/MSIX 版 Codex Desktop 未将 `codex.exe` 加入 `PATH` 等问题）。
+- **决策**：① 新增零依赖薄原语层 `src/platform.ts`，统一 `defaultIpcPath`（POSIX Unix Socket / Windows `\\.\pipe\sm-<hash>`）、`cleanupIpcPath` / `secureIpcPath`、`normalizePathKey`（Windows 小写规范化）、`resolveCodexBin`（Windows 上先 `where.exe`，未命中 `codex` 时探测 `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，支持 `Get-AppxPackage` 回退）、`spawnCli` / `execCliSync`（`.cmd`/`.bat` 安全包装与 `windowsHide: true`）与 `killProcessTree`（`taskkill /T /F`）；② `CodexRunner` 改用 `codex exec ... -` 经 stdin 传递 prompt（消除命令行长度与换行/转义限制）；③ `atomicWriteFileSync` 在 Windows 上对 `EPERM`/`EBUSY`/`EACCES` 增加有限同步重试；④ `FILE_RE`、`entryIsOurs`、`removeManagedBlock`、`removeAgentsManagedBlock` 与 `normalizeErrorText` 兼容反斜杠、盘符与 CRLF；⑤ CI 增加 `windows-latest` 测试矩阵。
+- **理由**：保持零运行时依赖与 POSIX 向后兼容，最小化跨平台差异面，让 Codex Desktop（MSIX）与 Antigravity 在 Windows 上开箱即用。
+- **代价**：`AgyRunner` 仍通过 `-p` 传参（实测 `.exe` 正常，`.cmd` 包装器受限于 `cmd.exe` 不支持字面换行）；`eval/` 与 `scripts/demo.sh` 暂维持 POSIX 范围。
+- **替代方案**：仅依赖 WSL（增加用户环境门槛）；引入 `cross-spawn` / `tree-kill` 等三方依赖（违背零运行时依赖约束）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）
 
 | 限制 | 影响 | 备注 |
 | --- | --- | --- |
-| 仅 macOS / Linux（Unix Socket） | Windows 不可用 | 规划 |
+| `eval/` 与 `scripts/demo.sh` 主要面向 POSIX | Windows 上核心包、daemon、hook、MCP 与测试可用 | `eval/` 后续按需适配 |
 | 单 daemon 串行处理 job | 生成排队，不影响召回（0-LLM 即时返回） | LLM 调用为异步子进程，不阻塞 Node 事件循环 |
 | 项目根按向上查找 `.smemory/` 锚定 | 子目录项目不会再向上合并到父项目；且跳过全局 `SMARTER_MEMORY_HOME` | 首次 `init` 决定归属；删目录即脱离 |
 | v1 数据库不迁移 | 旧四类条目保留在 `legacy_v1_*` 表，不被新结构使用 | 需重新 bootstrap |
@@ -216,5 +224,5 @@
 1. **多宿主**：MCP 部分天然通用；hooks 适配层（Claude Code 等）是否值得做？
 2. **跨项目记忆**：哪些类型的记忆（如工具链避坑）应该跨项目？隐私与污染如何隔离？
 3. **条目治理**：是否需要定期合并/淘汰（以及是否需要 LLM 参与）？
-4. **windows 支持**：命名管道 vs 文件锁兜底。
+4. **windows 支持**：已落地（见 D24：`\\.\pipe\sm-<hash>` Named Pipe + stdin prompt + `src/platform.ts`）。
 5. **npm 发布**：待用户提供 npm token；发布前需更新 README 状态与 quickstart 安装路径。
