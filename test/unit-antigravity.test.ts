@@ -10,7 +10,7 @@ import { install, installStatus, uninstall } from '../src/installer';
 import { AgyRunner, buildAgyArgs, INTERNAL_PROMPT_MARKER, parseAgyJson } from '../src/llm/agy-runner';
 import { listRecentSessions, resolveProject } from '../src/project-resolver';
 import { readTranscript } from '../src/session-reader';
-import { cleanupSandbox, makeSandbox, runHook, writeSession } from './helpers';
+import { cleanupSandbox, makeFakeCli, makeSandbox, runHook, writeSession } from './helpers';
 
 test('antigravity: plugin install (dry-run, real, idempotent), edit preservation, and coexistence with Codex', () => {
   const sb = makeSandbox('agy-install');
@@ -49,7 +49,7 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
 
   const mcpJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'mcp_config.json'), 'utf8'));
   assert.ok(mcpJson.mcpServers['smarter-memory'].command);
-  assert.match(mcpJson.mcpServers['smarter-memory'].args[0], /shell\/mcp\.js$/);
+  assert.match(mcpJson.mcpServers['smarter-memory'].args[0], /shell[\\/]mcp\.js$/);
 
   const rules = fs.readFileSync(path.join(pluginDir, 'rules', 'AGENTS.md'), 'utf8');
   assert.ok(rules.includes('memory_pages'));
@@ -277,17 +277,16 @@ test('agy-runner: builds safe CLI args, parses structured output / fallback, and
 
   // spawn fake agy stub
   const sb = makeSandbox('agy-runner');
-  const stub = path.join(sb.root, 'fake-agy.sh');
   const seenEnv = path.join(sb.root, 'seen-env.txt');
   const seenArgs = path.join(sb.root, 'seen-args.txt');
-  fs.writeFileSync(
-    stub,
-    `#!/usr/bin/env bash
-printf '%s' "$SMARTER_MEMORY_INTERNAL" > "${seenEnv}"
-printf '%s\\n' "$@" > "${seenArgs}"
-printf '%s\\n' '{"status":"SUCCESS","structured_output":{"operations":[]},"usage":{"input_tokens":12,"output_tokens":4}}'
+  const stub = makeFakeCli(
+    sb.root,
+    'fake-agy',
+    `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(seenEnv)}, process.env.SMARTER_MEMORY_INTERNAL || '');
+fs.writeFileSync(${JSON.stringify(seenArgs)}, process.argv.slice(2).join('\\n'));
+console.log(JSON.stringify({ status: 'SUCCESS', structured_output: { operations: [] }, usage: { input_tokens: 12, output_tokens: 4 } }));
 `,
-    { mode: 0o755 },
   );
   const cfg = getConfig({ agyBin: stub, agyTimeoutMs: 10_000 });
   const runner = new AgyRunner(cfg);

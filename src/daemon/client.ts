@@ -18,7 +18,7 @@ function makeClientError(code: string, message: string): ClientError {
   return e;
 }
 
-/** One request/response over the daemon's Unix socket (newline-delimited JSON). */
+/** One request/response over the daemon's IPC endpoint (Unix socket or Windows Named Pipe, NDJSON). */
 export function rawRequest<T = unknown>(
   socketPath: string,
   method: string,
@@ -77,6 +77,7 @@ export function spawnDaemon(cfg: AppConfig): void {
     const child = spawn(process.execPath, [daemonEntryPath()], {
       detached: true,
       stdio: 'ignore',
+      windowsHide: true,
       env: { ...process.env, SMARTER_MEMORY_PROJECT: cfg.projectRoot },
       cwd: cfg.projectRoot,
     });

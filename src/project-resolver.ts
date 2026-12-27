@@ -5,7 +5,7 @@ import { codexAdapter } from './adapters/codex';
 import type { AppConfig } from './config';
 import { PROJECT_DIR_NAME } from './memory-config';
 import { ResolvedProject, ResolvedSession } from './types';
-import { canonicalPath, isPathWithin, safeJsonParse, sha1 } from './util';
+import { canonicalPath, normalizePathKey, safeJsonParse, sha1 } from './util';
 
 /**
  * Project identity = a directory tree anchored by `.smemory/`.
@@ -15,12 +15,12 @@ import { canonicalPath, isPathWithin, safeJsonParse, sha1 } from './util';
  */
 export function findProjectRoot(cwd: string, excludeDir?: string): string {
   const start = canonicalPath(cwd);
-  const excluded = excludeDir ? canonicalPath(excludeDir) : null;
+  const excluded = excludeDir ? normalizePathKey(excludeDir) : null;
   let dir = start;
   for (;;) {
     try {
       const candidate = path.join(dir, PROJECT_DIR_NAME);
-      if ((!excluded || canonicalPath(candidate) !== excluded) && fs.existsSync(candidate)) {
+      if ((!excluded || normalizePathKey(candidate) !== excluded) && fs.existsSync(candidate)) {
         return dir;
       }
     } catch {
@@ -33,7 +33,7 @@ export function findProjectRoot(cwd: string, excludeDir?: string): string {
 }
 
 export function projectKeyForRoot(root: string): string {
-  return `p_${sha1(canonicalPath(root)).slice(0, 10)}`;
+  return `p_${sha1(normalizePathKey(root)).slice(0, 10)}`;
 }
 
 export function resolveProject(input: { cwd?: string } = {}): ResolvedProject {

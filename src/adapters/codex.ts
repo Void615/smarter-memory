@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describeCodexProvider, resolveCodexProvider } from '../codex-config';
@@ -6,6 +5,7 @@ import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import { CodexRunner } from '../llm/codex-runner';
 import type { LLMRunner } from '../llm/runner';
+import { execCliSync, isWindows, normalizePathKey, resolveCodexBin } from '../platform';
 import { readSessionMeta } from '../project-resolver';
 import {
   AGENTS_BLOCK_START,
@@ -172,14 +172,20 @@ function buildHookEntry(nodeBin: string, hookJs: string, event: string): Record<
 export function entryIsOurs(entry: unknown, hookJs?: string): boolean {
   if (!entry || typeof entry !== 'object') return false;
   const hooks = (entry as any).hooks;
+  const norm = (s: string) => {
+    const slashed = s.replace(/\\/g, '/');
+    return isWindows ? slashed.toLowerCase() : slashed;
+  };
+  const targetHookJs = hookJs ? norm(hookJs) : undefined;
   if (Array.isArray(hooks)) {
     for (const h of hooks) {
       if (!h || typeof h !== 'object') continue;
       if ((h as any).statusMessage === 'smarter-memory') return true;
       const cmd = (h as any).command;
       if (typeof cmd === 'string') {
-        if (hookJs && cmd.includes(hookJs)) return true;
-        if (cmd.includes('smarter-memory') && cmd.includes('shell/hook.js')) return true;
+        const normCmd = norm(cmd);
+        if (targetHookJs && normCmd.includes(targetHookJs)) return true;
+        if (normCmd.includes('smarter-memory') && normCmd.includes('shell/hook.js')) return true;
       }
     }
   }
@@ -192,7 +198,8 @@ export function removeManagedBlock(text: string): { text: string; removed: boole
   if (start < 0 || end < 0 || end < start) return { text, removed: false };
   const before = text.slice(0, start);
   const after = text.slice(end + BLOCK_END.length);
-  const merged = (before + after).replace(/\n{3,}/g, '\n\n').trimEnd();
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const merged = (before + after).replace(/(?:\r?\n){3,}/g, eol + eol).trimEnd();
   return { text: merged, removed: true };
 }
 
@@ -285,7 +292,7 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
   const configText = configExisted ? fs.readFileSync(configPath, 'utf8') : '';
 
   const prevManifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
-  const sameHome = hasCodexManifest(prevManifest) && path.resolve(prevManifest!.codexHome) === codexHome;
+  const sameHome = hasCodexManifest(prevManifest) && normalizePathKey(prevManifest!.codexHome) === normalizePathKey(codexHome);
   const provHooksExisted = sameHome ? prevManifest!.hooksExisted : hooksExisted;
   const provHookEventsBefore = sameHome ? prevManifest!.hookEventsBefore : hookEventsBefore;
   const provConfigExisted = sameHome ? prevManifest!.configExisted : configExisted;
@@ -322,7 +329,7 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
     if (!skillContent) continue;
     const skillPath = skillTargetPath(cfg, opts, name);
     const existing = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
-    const prev = prevSkillRecords.find((r) => r.name === name && r.path === skillPath);
+    const prev = prevSkillRecords.find((r) => r.name === name && normalizePathKey(r.path) === normalizePathKey(skillPath));
     let skillExisted = false;
     let skillBeforeContent: string | null = null;
     if (prev) {
@@ -637,7 +644,7 @@ export const codexAdapter: HarnessAdapter = {
     const home = path.resolve(opts?.codexHome || cfg.codexHome);
     if (fs.existsSync(home)) return true;
     try {
-      return spawnSync(cfg.codexBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+      return execCliSync(resolveCodexBin(cfg.codexBin), ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
     } catch {
       return false;
     }
@@ -698,9 +705,10 @@ export const codexAdapter: HarnessAdapter = {
 
   collectDoctorChecks(cfg, opts): DoctorCheck[] {
     const checks: DoctorCheck[] = [];
-    const ver = spawnSync(cfg.codexBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
+    const codexBin = resolveCodexBin(cfg.codexBin);
+    const ver = execCliSync(codexBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
     const verLine = `${ver.stdout ?? ''}\n${ver.stderr ?? ''}`
-      .split('\n')
+      .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('WARNING'))
       .pop();
@@ -710,11 +718,11 @@ export const codexAdapter: HarnessAdapter = {
       status: ver.status === 0 ? 'PASS' : 'WARN',
       detail:
         ver.status === 0
-          ? verLine || 'codex found'
+          ? `${verLine || 'codex found'}${codexBin !== cfg.codexBin ? ` (${codexBin})` : ''}`
           : `codex not runnable (${cfg.codexBin}) — set SMARTER_MEMORY_LLM=agy|mock if not using Codex`,
     });
     if (ver.status === 0) {
-      const login = spawnSync(cfg.codexBin, ['login', 'status'], { encoding: 'utf8', timeout: 8000 });
+      const login = execCliSync(codexBin, ['login', 'status'], { encoding: 'utf8', timeout: 8000 });
       const out = `${login.stdout ?? ''}${login.stderr ?? ''}`;
       const loggedIn = /logged in/i.test(out) && !/not logged in/i.test(out);
       checks.push({

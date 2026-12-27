@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import { getConfig } from '../config';
 import { createRunner } from '../llm';
+import { cleanupIpcPath } from '../platform';
 import { Store } from '../store/store';
 import { rawRequest } from './client';
 import { DaemonServer } from './server';
@@ -22,11 +23,7 @@ async function main(): Promise<void> {
   } catch {
     /* not running → proceed */
   }
-  try {
-    fs.unlinkSync(cfg.socketPath);
-  } catch {
-    /* ignore */
-  }
+  cleanupIpcPath(cfg.socketPath);
 
   const store = new Store(cfg.dbPath);
   const runner = createRunner(cfg);

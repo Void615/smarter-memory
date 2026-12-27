@@ -22,7 +22,7 @@ export interface TranscriptEvents {
 }
 
 const FILE_RE =
-  /(?:^|[\s"'`(=,:：，、])((?:\.\/|\/)?(?:[\w.@-]+\/)+[\w.@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cpp|hpp|json|md|toml|yaml|yml|sql|sh|graphql|proto|css|html|vue|svelte))/g;
+  /(?:^|[\s"'`(=,:：，、])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@-]+[\\/])+[\w.@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cpp|hpp|json|md|toml|yaml|yml|sql|sh|graphql|proto|css|html|vue|svelte))/g;
 
 export function extractFilePaths(text: string): string[] {
   const out: string[] = [];

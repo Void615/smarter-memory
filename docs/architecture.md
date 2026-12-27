@@ -19,7 +19,7 @@
 │ config.toml: [mcp_servers.smarter-memory] ──┐  │ memory.db     SQLite (items, revisions, sessions,     │
 └──────────────────────────────────────┘        │               jobs, projects, metrics, meta)          │
                                                 │ runtime/      daemon.pid · daemon.log · socket 派生    │
-CLI (dist/cli.js) / TUI ── Unix Socket ──┐      │ spool/        daemon 不可达时 Stop 落盘                │
+CLI (dist/cli.js) / TUI ── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 Stop 落盘                │
                                           ├──► 单项目 daemon（懒启动 · 空闲 60s 退出）                    │
 MCP (dist/shell/mcp.js: memory_pages /    ┘      └──────────────────────────────────────────────────────┘
      memory_search / memory_edit)
@@ -35,7 +35,8 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 ## 3. 进程与文件模型
 
 - **项目根**：`findProjectRoot(cwd, excludeDir)` 从 cwd 向上找已存在的 `.smemory/`（跳过全局 `SMARTER_MEMORY_HOME`），否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
-- **daemon 实例**：每个项目根一个；socket = `os.tmpdir()/sm-<sha1(projectDir).slice(0,12)>.sock`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
+- **daemon 实例**：每个项目根一个；POSIX 使用 Unix Socket `os.tmpdir()/sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>.sock`，Windows 使用 Named Pipe `\\.\pipe\sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
+- **跨平台原语**（`src/platform.ts`）：封装 `isWindows`、IPC 端点/清理/权限、`normalizePathKey`（Windows 下小写规范化路径以对齐盘符与大小写差异）、`resolveCodexBin`（Windows 上未在 `PATH` 找到 `codex` 时探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，支持 `Get-AppxPackage` 回退）、`spawnCli`/`execCliSync`（Windows `.cmd`/`.bat` 包装与 `windowsHide: true`）与 `killProcessTree`（Windows 使用 `taskkill /T /F`）。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
 - **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。
 - **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.json` 无需重启 daemon）；缺失 → 内置 9 页预设（`source=default`），非法 → 回退预设（`source=invalid_fallback`，doctor FAIL）。
@@ -79,7 +80,7 @@ bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目�
      - 否则执行并写 revision。
 5. 记录 `sessions`（transcript_hash 幂等）、`deposit` metric（含每页 trace 摘要）；返回 `DepositSummary`（stage1 压缩统计 + 每页 trace：signal/evidence/nodes/applied/guards/tokens + totals）。
 
-MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema` 调用并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。
+MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json ... -` 调用，prompt 经 stdin 传入（避开 Windows 命令行长度限制），并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。
 
 ## 6. 召回链路
 

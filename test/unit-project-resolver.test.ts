@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { cleanupSandbox, makeSandbox, sha1Hex, writeSession } from './helpers';
 import { getConfig } from '../src/config';
+import { defaultIpcPath, normalizePathKey } from '../src/platform';
 import { findProjectRoot, listRecentSessions, projectKeyForRoot, readSessionMeta, resolveProject } from '../src/project-resolver';
 
 test('project-resolver: project root is anchored by .smemory/ and found walking upward', () => {
@@ -17,7 +18,7 @@ test('project-resolver: project root is anchored by .smemory/ and found walking 
   // Without .smemory/ the cwd itself is the project root.
   assert.equal(findProjectRoot(nested), nested);
   const p0 = resolveProject({ cwd: nested });
-  assert.equal(p0.project_key, `p_${sha1Hex(nested).slice(0, 10)}`);
+  assert.equal(p0.project_key, `p_${sha1Hex(normalizePathKey(nested)).slice(0, 10)}`);
   assert.equal(p0.name, 'web');
   assert.deepEqual(p0.roots, [nested]);
 
@@ -57,7 +58,7 @@ test('project-resolver: config derives project-scoped paths from cwd', () => {
   assert.equal(cfg.dbPath, path.join(repo, '.smemory', 'memory.db'));
   assert.equal(cfg.runtimeDir, path.join(repo, '.smemory', 'runtime'));
   assert.equal(cfg.spoolDir, path.join(repo, '.smemory', 'runtime', 'spool'));
-  assert.equal(cfg.socketPath, path.join(require('node:os').tmpdir(), `sm-${sha1Hex(cfg.projectDir).slice(0, 12)}.sock`));
+  assert.equal(cfg.socketPath, defaultIpcPath(cfg.projectDir));
   cleanupSandbox(sb);
 });
 

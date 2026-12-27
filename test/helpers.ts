@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { rawRequest } from '../src/daemon/client';
+import { defaultIpcPath, isWindows, killProcessTree } from '../src/platform';
 
 export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 export const CLI_JS = path.join(REPO_ROOT, 'dist', 'cli.js');
@@ -46,9 +47,27 @@ export function makeSandbox(name: string): Sandbox {
     SMARTER_MEMORY_IDLE_TIMEOUT_MS: '60000',
     SMARTER_MEMORY_START_WAIT_MS: '3000',
   };
-  // Socket is derived from <projectRoot>/.smemory (one daemon per project directory).
-  const socketPath = path.join(os.tmpdir(), `sm-${sha1Hex(path.join(projectDir, '.smemory')).slice(0, 12)}.sock`);
+  // IPC endpoint is derived from <projectRoot>/.smemory (one daemon per project directory).
+  const socketPath = defaultIpcPath(path.join(projectDir, '.smemory'));
   return { root, home, codexHome, geminiHome, projectDir, env, socketPath };
+}
+
+/**
+ * Create a cross-platform fake CLI executable backed by a Node.js script.
+ * On Windows, returns a `.cmd` shim invoking `process.execPath`; on POSIX, returns an executable script.
+ */
+export function makeFakeCli(dir: string, name: string, jsSource: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const jsPath = path.join(dir, `${name}.js`);
+  if (isWindows) {
+    fs.writeFileSync(jsPath, jsSource);
+    const cmdPath = path.join(dir, `${name}.cmd`);
+    fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "%~dp0${name}.js" %*\r\n`);
+    return cmdPath;
+  }
+  const content = jsSource.startsWith('#!') ? jsSource : `#!/usr/bin/env node\n${jsSource}`;
+  fs.writeFileSync(jsPath, content, { mode: 0o755 });
+  return jsPath;
 }
 
 export function cleanupSandbox(sb: Sandbox): void {
@@ -328,11 +347,7 @@ export class McpClient {
     }
     await new Promise<void>((resolve) => {
       const t = setTimeout(() => {
-        try {
-          this.proc.kill('SIGKILL');
-        } catch {
-          /* ignore */
-        }
+        killProcessTree(this.proc);
         resolve();
       }, 1000);
       this.proc.on('exit', () => {

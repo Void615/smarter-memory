@@ -43,6 +43,7 @@ export function removeAgentsManagedBlock(text: string): { text: string; removed:
   if (start < 0 || end < 0 || end < start) return { text, removed: false };
   const before = text.slice(0, start);
   const after = text.slice(end + AGENTS_BLOCK_END.length);
-  const merged = (before + after).replace(/\n{3,}/g, '\n\n').trimEnd();
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const merged = (before + after).replace(/(?:\r?\n){3,}/g, eol + eol).trimEnd();
   return { text: merged, removed: true };
 }

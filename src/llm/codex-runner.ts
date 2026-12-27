@@ -1,8 +1,8 @@
-import { spawn, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
+import { execCliSync, killProcessTree, resolveCodexBin, spawnCli } from '../platform';
 import { randomId } from '../util';
 import { LLMRequest, LLMResult, LLMRunner } from './runner';
 
@@ -14,15 +14,17 @@ export interface CodexCaps {
 const capsCache = new Map<string, CodexCaps>();
 
 export function detectCodexCaps(codexBin: string): CodexCaps {
-  const cached = capsCache.get(codexBin);
+  const resolved = resolveCodexBin(codexBin);
+  const cached = capsCache.get(resolved);
   if (cached) return cached;
   let help = '';
   try {
-    help = execFileSync(codexBin, ['exec', '--help'], {
+    const res = execCliSync(resolved, ['exec', '--help'], {
       encoding: 'utf8',
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
+    help = res.status === 0 ? res.stdout ?? '' : '';
   } catch {
     help = '';
   }
@@ -30,7 +32,7 @@ export function detectCodexCaps(codexBin: string): CodexCaps {
     noReadMemories: /--no-read-memories\b/.test(help),
     skipGitRepoCheck: /--skip-git-repo-check\b/.test(help),
   };
-  capsCache.set(codexBin, caps);
+  capsCache.set(resolved, caps);
   return caps;
 }
 
@@ -38,10 +40,10 @@ export function detectCodexCaps(codexBin: string): CodexCaps {
  * Build the isolated `codex exec` argv.
  * Non-negotiable for recursion safety: --ephemeral, --disable hooks, read-only sandbox,
  * structured output schema, JSONL events, and native memory reads disabled.
+ * The prompt is delivered via stdin (`-`) to avoid Windows command-line length limits.
  */
 export function buildCodexArgs(opts: {
   schemaPath: string;
-  prompt: string;
   caps: CodexCaps;
   model?: string;
 }): string[] {
@@ -60,7 +62,7 @@ export function buildCodexArgs(opts: {
   else args.push('-c', 'features.memories=false');
   if (opts.caps.skipGitRepoCheck) args.push('--skip-git-repo-check');
   if (opts.model) args.push('-m', opts.model);
-  args.push(opts.prompt);
+  args.push('-');
   return args;
 }
 
@@ -133,11 +135,11 @@ export class CodexRunner implements LLMRunner {
     const started = Date.now();
     const schemaPath = path.join(os.tmpdir(), `sm-schema-${randomId('s', 4)}.json`);
     fs.writeFileSync(schemaPath, JSON.stringify(req.outputSchema));
-    const caps = detectCodexCaps(this.cfg.codexBin);
+    const codexBin = resolveCodexBin(this.cfg.codexBin);
+    const caps = detectCodexCaps(codexBin);
     const prompt = `[SYSTEM INSTRUCTIONS]\n${req.system}\n\n[TASK]\n${req.prompt}`;
     const args = buildCodexArgs({
       schemaPath,
-      prompt,
       caps,
       model: process.env.SMARTER_MEMORY_CODEX_MODEL || undefined,
     });
@@ -145,7 +147,7 @@ export class CodexRunner implements LLMRunner {
     try {
       const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
         (resolve, reject) => {
-          const child = spawn(this.cfg.codexBin, args, {
+          const child = spawnCli(codexBin, args, {
             env: {
               ...process.env,
               // Reuse the same local Codex configuration (provider / gateway / auth) that
@@ -153,7 +155,7 @@ export class CodexRunner implements LLMRunner {
               CODEX_HOME: this.cfg.codexHome,
               SMARTER_MEMORY_INTERNAL: '1',
             },
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: ['pipe', 'pipe', 'pipe'],
           });
           let out = '';
           let err = '';
@@ -161,15 +163,15 @@ export class CodexRunner implements LLMRunner {
           const timer = setTimeout(() => {
             if (settled) return;
             settled = true;
-            try {
-              child.kill('SIGKILL');
-            } catch {
-              /* ignore */
-            }
+            killProcessTree(child);
             reject(new Error(`codex exec timed out after ${this.cfg.codexTimeoutMs}ms`));
           }, this.cfg.codexTimeoutMs);
-          child.stdout.on('data', (d) => (out += d.toString('utf8')));
-          child.stderr.on('data', (d) => (err += d.toString('utf8')));
+          child.stdout!.on('data', (d) => (out += d.toString('utf8')));
+          child.stderr!.on('data', (d) => (err += d.toString('utf8')));
+          child.stdin!.on('error', () => {
+            /* ignore EPIPE if child fails to spawn or exits early */
+          });
+          child.stdin!.end(prompt);
           child.on('error', (e: NodeJS.ErrnoException) => {
             if (settled) return;
             settled = true;
@@ -177,7 +179,7 @@ export class CodexRunner implements LLMRunner {
             if (e.code === 'ENOENT') {
               reject(
                 new Error(
-                  `codex binary not found (${this.cfg.codexBin}). Install Codex CLI or set SMARTER_MEMORY_LLM=mock for offline use.`,
+                  `codex binary not found (${codexBin}). Install Codex CLI or set SMARTER_MEMORY_LLM=mock for offline use.`,
                 ),
               );
             } else reject(e);

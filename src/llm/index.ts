@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import { AppConfig } from '../config';
+import { execCliSync, resolveCodexBin } from '../platform';
 import { AgyRunner, isAgyRunnable } from './agy-runner';
 import { CodexRunner } from './codex-runner';
 import { MockRunner } from './mock-runner';
@@ -7,7 +7,7 @@ import { LLMRunner } from './runner';
 
 function isCodexRunnable(codexBin: string): boolean {
   try {
-    return spawnSync(codexBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+    return execCliSync(resolveCodexBin(codexBin), ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
   } catch {
     return false;
   }

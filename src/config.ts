@@ -1,8 +1,8 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { PROJECT_DIR_NAME } from './memory-config';
+import { defaultIpcPath } from './platform';
 import { findProjectRoot } from './project-resolver';
-import { sha1 } from './util';
 
 export interface AppConfig {
   /** Global home: manifest, disable flag (~/.smarter-memory). Project data lives in <projectRoot>/.smemory. */
@@ -68,10 +68,8 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
   );
   const projectRoot = findProjectRoot(startCwd, home);
   const projectDir = path.join(projectRoot, PROJECT_DIR_NAME);
-  // Keep the Unix socket path short (< 108 bytes on Linux) and unique per project directory.
-  const socketPath =
-    process.env.SMARTER_MEMORY_SOCKET ||
-    path.join(os.tmpdir(), `sm-${sha1(projectDir).slice(0, 12)}.sock`);
+  // Unix domain socket on POSIX (< 108 bytes on Linux), Named Pipe on Windows.
+  const socketPath = process.env.SMARTER_MEMORY_SOCKET || defaultIpcPath(projectDir);
   const llmRaw = (process.env.SMARTER_MEMORY_LLM || 'codex').toLowerCase();
 
   const cfg: AppConfig = {
