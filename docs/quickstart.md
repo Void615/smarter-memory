@@ -1,12 +1,12 @@
-# 快速上手（v0.2）
+# 快速上手
 
 三条路径，按需选择：
 
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |
-| A 离线 demo | Node ≥ 22.5 | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
-| B 接入真实 Codex | Codex CLI 已登录 | 5 分钟 | 真实项目里的 Stop 生成 + MCP 召回 + Skill |
-| C TUI 首次引导 | 同 B | 5 分钟 | 图形化引导（冷启一次）+ 日常查看/检索/编辑 |
+| A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
+| B 接入真实 Codex / Antigravity | Codex CLI（含自定义网关/MSIX）或 Antigravity | 3–5 分钟 | 真实项目里的 Stop 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
+| C TUI 首次引导 | 同 B | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
 
@@ -36,14 +36,14 @@ bash scripts/demo.sh
 ## 路径 B：接入真实 Codex
 
 ```bash
-# 1. 仓库根目录构建并暴露命令
-npm install && npm run build
-npm link                                  # 或 alias sm="node $(pwd)/dist/cli.js"
+# 1. 安装命令（二选一）
+npm install -g smarter-memory@alpha       # 方式 A：直接安装 npm 预发版（Windows PowerShell 如禁脚本用 npm.cmd）
+# npm install && npm run build && npm link  # 方式 B：仓库根目录源码构建
 
-# 2. 安装到 Codex（幂等，可反复执行）
+# 2. 安装到 Codex（幂等，可反复执行；不想要用户级 ~/.codex/AGENTS.md 托管块可加 --no-agents-md）
 smarter-memory install --dry-run          # 看会写什么
-smarter-memory install                    # ~/.codex/hooks.json（Stop）+ config.toml MCP 块 + ~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md
-smarter-memory doctor                     # 体检（codex 登录、hooks、mcp、skill、项目配置等）
+smarter-memory install                    # ~/.codex/hooks.json（Stop）+ config.toml MCP 块 + ~/.codex/AGENTS.md 托管块 + 双 skill
+smarter-memory doctor                     # 体检（codex 登录/自定义 provider、hooks、mcp、skill、项目配置等）
 
 # 3. 到你的项目目录
 cd /path/to/your/project
@@ -52,7 +52,7 @@ smarter-memory bootstrap --k 5            # 冷启：最近 5 个会话 → L1 �
 smarter-memory pages && smarter-memory list
 ```
 
-- **信任钩子**：运行一次 `codex`，在 `/hooks` 里信任 smarter-memory 的 `Stop` 钩子（Codex 硬性要求）。
+- **信任钩子**：运行一次 `codex`，在 `/hooks` 里信任 smarter-memory 的 `Stop` 钩子（Codex 硬性要求）；Windows 下安装器会自动使用 PowerShell 语法（`& '...'`），并自动探测 MSIX Codex Desktop 内置的 `codex.exe`。
 - **模型通道**：生成默认走 `codex exec`，复用 `~/.codex/config.toml`（含自定义 `[model_providers.*]` / `openai_base_url`）与 `auth.json`；`doctor` / `status` 显示解析结果；`SMARTER_MEMORY_LLM=mock` 可离线。
 - **验收**：
   1. 新会话里让 Codex「用 `memory_pages` 看看项目记忆」→ 返回 9 页目录（用途 / 字段 / 条数）。
@@ -117,6 +117,6 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 ## 卸载清单
 
-1. `smarter-memory uninstall`：移除受管 Stop hook、MCP 块与 2 个 skill，按 manifest 还原 `hooks.json` / `config.toml`。
+1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity`）：移除受管 Stop hook、MCP 块、用户级 `~/.codex/AGENTS.md` 托管块、双 skill 与 Antigravity 原生 Plugin，按 manifest 精确还原。
 2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）。
-3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；`npm unlink -g smarter-memory`。
+3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；如全局安装则 `npm uninstall -g smarter-memory`（或 `npm unlink -g smarter-memory`）。

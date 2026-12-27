@@ -211,7 +211,7 @@
 | 单 daemon 串行处理 job | 生成排队，不影响召回（0-LLM 即时返回） | LLM 调用为异步子进程，不阻塞 Node 事件循环 |
 | 项目根按向上查找 `.smemory/` 锚定 | 子目录项目不会再向上合并到父项目；且跳过全局 `SMARTER_MEMORY_HOME` | 首次 `init` 决定归属；删目录即脱离 |
 | v1 数据库不迁移 | 旧四类条目保留在 `legacy_v1_*` 表，不被新结构使用 | 需重新 bootstrap |
-| 无「记忆整理器 / 整合层」 | L1 条目长期会积累；dreaming/文档形态 memory 未做 | 规划 |
+| 无「记忆整理器 / 整合层」 | L1 条目长期会积累；规划中的 L2 `wiki/*.md` / L3 `MEMORY.md` 与 Dreaming 尚未实现 | 见 `PRD.md §4` 与 `TECH_SPEC.md §4` |
 | 无单条作废入口 | 人只能编辑或清空项目；作废来自生成侧 reconcile | 见 D19；后续可议 |
 | 页内检索为词法打分 | 同义改写召回弱，依赖标题/字段用词 | 由 agent 选页 + 可多次查询缓解 |
 | `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
@@ -221,8 +221,8 @@
 
 ## 未决问题（Open Questions）
 
-1. **多宿主**：MCP 部分天然通用；hooks 适配层（Claude Code 等）是否值得做？
+1. **多宿主扩展**：已落地 Codex + Antigravity（见 D23）；后续是否继续接入 Claude Code 等其他宿主？
 2. **跨项目记忆**：哪些类型的记忆（如工具链避坑）应该跨项目？隐私与污染如何隔离？
-3. **条目治理**：是否需要定期合并/淘汰（以及是否需要 LLM 参与）？
-4. **windows 支持**：已落地（见 D24：`\\.\pipe\sm-<hash>` Named Pipe + stdin prompt + `src/platform.ts`）。
-5. **npm 发布**：待用户提供 npm token；发布前需更新 README 状态与 quickstart 安装路径。
+3. **L2/L3 Dreaming 细节**：`MEMORY.md` 的硬预算上限、触发阈值、主题拆分粒度以及 L1 护栏后校验如何设计？
+4. **Windows 支持**：已落地（见 D24：`\\.\pipe\sm-<hash>` Named Pipe + PowerShell Hook + stdin prompt + `src/platform.ts`）。
+5. **npm 发布**：已发布 `@alpha` 预发版 `0.1.0-alpha.2`；转正 `0.1.0` 节奏视实测与 Dreaming 进展而定。
