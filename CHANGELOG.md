@@ -73,9 +73,17 @@
 
 ## [Unreleased]
 
-> 规划：L1 条目之后的整合层（dreaming → 文档形态 memory，类 AGENTS.md / CLAUDE.md），形态未定，一期不预设。
+> L2 `wiki/*.md` 主题知识表征与自动阈值触发仍属 Phase 2 规划。
 
 ### Added
+
+- **Phase 1 L2/L3 Dreaming（手动生成有界 L3 `<project>/.smemory/MEMORY.md`）**：
+  - 新增 `src/dream/{prompts,guard,engine}.ts`：从 L1 SQLite 条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序）与可选人类只写 `<project>/.smemory/PINNED.md` 单向提炼有界 `MEMORY.md`（默认 `max_lines=120` 夹取 `[30, 300]`、`max_chars=6000` 夹取 `[1000, 20000]`）。
+  - 确定性后置护栏（`applyDreamGuards`）：CRLF 归一化、已作废条目反复活检测并移除直接引用已作废 ID 的行、`protection=2` 人工锁定覆盖率兜底追加、行数与字符数硬上限截断（优先保留兜底块）。
+  - `config.json` 新增可选 `dream` 预算配置；`StatusResult` 新增可选 `dream` 状态；`Store` 新增 `latestRevisionId` 与 `recordCompletedJob`（复用 `jobs` / `metrics` / `meta`，无 SQLite schema 迁移，保持 `SCHEMA_VERSION = 2`）。
+  - Daemon 新增 `dream` RPC；`clear_project` 同步删除 `dream_last_*` meta 与派生 `MEMORY.md`（绝不删除人工维护的 `PINNED.md`）。
+  - CLI 新增 `smarter-memory dream [--dry-run] [--force] [--cwd DIR] [--json]`；`status` 展示 L3 `MEMORY.md` 与 `PINNED.md` 状态。
+  - `MockRunner` 支持 `purpose: 'dream_l3'` 确定性离线生成；新增 `test/unit-dream.test.ts` 与 `test/e2e.test.ts` E2E 12b 覆盖（`npm test` 68/68 通过）。
 
 - **Windows 原生支持（见 `docs/decisions.md` D24；不含 `eval/`）**：
   - 新增 `src/platform.ts` 零依赖跨平台原语层：Windows 使用 Named Pipe（`\\.\pipe\sm-<hash>`），POSIX 维持 Unix Socket；`normalizePathKey` 统一 Windows 盘符/大小写哈希与比较；`resolveCodexBin` 在未将 `codex` 加入 `PATH` 时自动探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`（支持 `Get-AppxPackage` 回退）；`spawnCli` / `execCliSync` 处理 `.cmd`/`.bat` 包装并默认 `windowsHide: true`；`killProcessTree` 使用 `taskkill /PID <pid> /T /F`。

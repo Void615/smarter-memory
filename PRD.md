@@ -41,7 +41,7 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主原生日志（Codex `sessions/*.jsonl`、Antigravity `transcript.jsonl`） | 完整会话、命令与工具调用；抽象度最低 | 只读溯源、冷启扫描、离线复盘 | 宿主产生；Smarter Memory 只读消费 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `Stop` 钩子异步增量沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
 | **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**不按 9 页 1:1 投影**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（累计变化达阈值 / 手动触发） | 🔜 **规划** |
-| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，例如 ≤100–150 行） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 由 Dreaming 依据 L1 热度/保护级别/时效做**晋升与沉降**维护 | 🔜 **规划** |
+| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | Phase 1 手动 `smarter-memory dream`（自动阈值触发属 Phase 2 规划） | 🧪 **Phase 1 已实现** |
 
 ### 层间流动与相比 Native Memory 的核心护栏
 
@@ -108,10 +108,10 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ## 4. 下一阶段演进规划：L2 / L3 Markdown 表征与 Dreaming（规划中）
 
-> 本节描述已确立的产品方向，**尚未在 `0.1.0-alpha.2` 代码中实现**；落地前不对外宣称为已有功能。
+> 本节描述 L2/L3 Dreaming 的产品方向：**Phase 1（L3 `MEMORY.md` 手动 `smarter-memory dream` 与 `PINNED.md` 权威输入及确定性护栏）已在本分支实现**，L2 `wiki/*.md` 与自动低频触发仍属 **Phase 2 规划**。
 
 ### 4.1 产物定位与边界
-1. **L3 顶层工作雷达：`<project>/.smemory/MEMORY.md`（规划）**
+1. **L3 顶层工作雷达：`<project>/.smemory/MEMORY.md`（Phase 1 已实现）**
    - 严格篇幅上限（如 ≤100–150 行），避免超载稀释注意力。
    - 固定承载四类高密信息：**项目一句话脉络**、**必守红线**（优先晋升 `protection >= 1` 的核心约定）、**当前主线与待续**、**向下索引**（指向 L2 主题文档路径与 L1 高价值页）。
 2. **L2 主题知识表征：`<project>/.smemory/wiki/*.md`（规划）**

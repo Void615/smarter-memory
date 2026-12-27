@@ -59,8 +59,18 @@ export type StatusResult = {
     agy_bin?: string;
     provider?: CodexProviderInfo;
   };
+  dream?: DreamStatus;
   onboarding?: OnboardingStatus;
 };
+
+export interface DreamStatus {
+  memory_md_exists: boolean;
+  memory_md_path: string;
+  pinned_md_exists: boolean;
+  last_run_at: string | null;
+  last_revision_id: number | null;
+  last_summary: string | null;
+}
 
 export interface OnboardingStatus {
   completed: boolean;

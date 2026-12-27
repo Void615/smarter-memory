@@ -9,6 +9,8 @@
 | --- | --- |
 | `<projectRoot>/.smemory/config.json` | 项目级生成配置（页 / 字段 / 规则 / prompt / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化 |
 | `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
+| `<projectRoot>/.smemory/MEMORY.md` | L3 顶层工作雷达（由 `smarter-memory dream` 单向派生，严格受行数/字符数硬上限约束） |
+| `<projectRoot>/.smemory/PINNED.md` | 可选：人类只写、机器只读的永久置顶背景/红线（作为 Dreaming 最高权威输入，`clear` 绝不删除） |
 | `<projectRoot>/.smemory/runtime/` | `daemon.pid`、`daemon.log` |
 | `<projectRoot>/.smemory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
@@ -24,6 +26,7 @@
 {
   "version": 1,                         // 可选，规范化后恒为 1
   "limits": { "title_max": 60, "field_max": 400 },   // 可选；夹取：title_max 8..200，field_max 20..4000
+  "dream": { "max_lines": 120, "max_chars": 6000 },  // 可选；夹取：max_lines 30..300，max_chars 1000..20000
   "prompts": {                          // 可选，全局 prompt 模板覆盖
     "extract":   "…… {{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}",
     "reconcile": "…… {{ops}} ……"
@@ -77,6 +80,7 @@
 | --- | --- | --- |
 | `init` | 写默认 9 页配置（已存在不覆盖） | `{project_root, config_path, created, source, pages:[id]}` |
 | `bootstrap [--k N] [--session ID]` | 冷启：取最近 N 个会话（默认 `SMARTER_MEMORY_K=5`）逐页生成 | `BootstrapResult`（见 §7） |
+| `dream [--dry-run] [--force]` | Phase 1 离线整合：从 L1 条目与可选 `PINNED.md` 单向生成有界 L3 `.smemory/MEMORY.md`（`--dry-run` 仅预览不落盘；`--force` 忽略 `up_to_date` 跳过） | `DreamResult`（见 §7） |
 | `status` | daemon + 项目 + 页目录 + 计量 | `StatusResult` |
 | `pages` | 页目录 | `{project_key, config_source, pages:[{page,title,description,fields,count}]}` |
 | `list [--page ID] [--all]` | 列条目（默认 active；`--all` 含 invalidated；未知页退出≠0） | `{project, count, items:[ItemRecord]}` |
@@ -124,14 +128,15 @@
 | --- | --- | --- |
 | `ping` | — | `{pong:true, pid, uptime_ms}` |
 | `hook` | Stop payload | `{event, project_key, hit:false, note, server_ms}` |
-| `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, onboarding}` |
+| `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, dream?:DreamStatus, onboarding}` |
+| `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, written, memory_md, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `{project_key, config_source, pages:[PageCatalogEntry]}` |
 | `memory_search` | `{page, query, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误） |
 | `memory_edit` | `{id, title?, fields?, reason?, actor?}`（`actor='human'` 为 CLI；否则 agent） | `{item, protection}` |
 | `list_items` | `{page?, all?}` | `{project, count, items}` |
 | `show_item` | `{item_id}` | `{item, page: PageDef\|null, latest_source, revisions}` |
 | `recent_jobs` | `{limit?}`（默认 20，上限 100） | `{project, jobs:[{id,kind,session_id,status,created_at,finished_at,error,result}]}`；按 id 倒序；`result` 为 `jobs.payload.result`（完成时才有，否则 null） |
-| `clear_project` | — | `{project_key, cleared_items}` |
+| `clear_project` | — | `{project_key, cleared_items}`（同时清理 `dream_last_*` meta 并删除派生 `MEMORY.md`，绝不删除 `PINNED.md`） |
 | `bootstrap` | `{k?, cwd?}` | `BootstrapResult`（`DepositSummary` + `project:{project_key,name}`）：`{project_key, kind, sessions_selected, sessions_processed, sessions_skipped:[{session_id,reason}], stage1:[{session_id,original_chars,kept_chars,reduction_ratio}], pages:[PageTrace], totals:{created,updated,invalidated,skipped,guards,llm_calls,tokens_in,tokens_out}, note?}` |
 | `metrics` | — | `MetricsSummary` |
 | `drain` | — | 等待当前 queued/running job 完成 → `{drained:true}` |

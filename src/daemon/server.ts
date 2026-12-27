@@ -4,12 +4,13 @@ import * as path from 'node:path';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { depositSessions } from '../deposit/engine';
+import { runDream } from '../dream/engine';
 import { findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
-import { JobRecord, Store } from '../store/store';
+import { fileExists, JobRecord, Store } from '../store/store';
 import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
 import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
 import { VERSION } from '../version';
@@ -183,6 +184,8 @@ export class DaemonServer {
         return this.handleOnboardingReset(params);
       case 'bootstrap':
         return this.handleBootstrap(params);
+      case 'dream':
+        return this.handleDream(params);
       case 'pages':
         return this.handlePages();
       case 'memory_search':
@@ -294,6 +297,17 @@ export class DaemonServer {
         agy_bin: this.cfg.agyBin,
         provider: resolveCodexProvider(this.cfg.codexHome, process.env),
       },
+      dream: (() => {
+        const rawRev = this.store.getMeta('dream_last_revision_id');
+        return {
+          memory_md_exists: fileExists(this.cfg.memoryMdPath),
+          memory_md_path: this.cfg.memoryMdPath,
+          pinned_md_exists: fileExists(this.cfg.pinnedMdPath),
+          last_run_at: this.store.getMeta('dream_last_run_at'),
+          last_revision_id: rawRev !== null && rawRev !== '' ? Number(rawRev) : null,
+          last_summary: this.store.getMeta('dream_last_summary'),
+        };
+      })(),
       onboarding: this.handleOnboardingStatus({}),
     };
   }
@@ -401,6 +415,19 @@ export class DaemonServer {
       kind: 'bootstrap',
     });
     return { ...summary, project: { project_key: project.project_key, name: project.name } };
+  }
+
+  // ----------------------------------------------------------------- dream
+  private async handleDream(params: Record<string, unknown>): Promise<unknown> {
+    const project = this.resolveProjectFromParams(params);
+    return runDream({
+      cfg: this.cfg,
+      store: this.store,
+      runner: this.runner,
+      project,
+      dryRun: params.dry_run === true,
+      force: params.force === true,
+    });
   }
 
   // ---------------------------------------------------------------- pages
@@ -513,6 +540,12 @@ export class DaemonServer {
   private handleClearProject(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
     const counts = this.store.deleteProjectData(project.project_key);
+    // Remove Dream-derived MEMORY.md, while NEVER deleting human-authored PINNED.md.
+    try {
+      if (fs.existsSync(this.cfg.memoryMdPath)) fs.unlinkSync(this.cfg.memoryMdPath);
+    } catch {
+      /* ignore */
+    }
     this.store.addMetric('clear_project', { project_key: project.project_key, detail: { ...counts } });
     return { project_key: project.project_key, cleared_items: counts.items };
   }

@@ -35,15 +35,60 @@ export interface MemoryConfigLimits {
   field_max?: number;
 }
 
+export interface DreamConfig {
+  /** Hard line budget for L3 MEMORY.md (default 120, clamped [30, 300]). */
+  max_lines?: number;
+  /** Hard character budget for L3 MEMORY.md (default 6000, clamped [1000, 20000]). */
+  max_chars?: number;
+}
+
 /** `.smemory/config.json` (project-level generation config). */
 export interface MemoryConfig {
   version?: number;
   limits?: MemoryConfigLimits;
+  dream?: DreamConfig;
   prompts?: {
     extract?: string;
     reconcile?: string;
   };
   pages: PageDef[];
+}
+
+export interface DreamGuardReport {
+  truncated_lines: boolean;
+  truncated_chars: boolean;
+  line_count: number;
+  char_count: number;
+  missing_protected_ids: string[];
+  appended_protected_fallback: boolean;
+  resurrected_invalidated_ids: string[];
+  warnings: string[];
+}
+
+export interface DreamResult {
+  project_key: string;
+  project_name: string;
+  dry_run: boolean;
+  skipped: boolean;
+  skip_reason?: 'no_items' | 'up_to_date';
+  memory_md_path: string;
+  written: boolean;
+  memory_md: string;
+  summary: string;
+  cited_item_ids: string[];
+  input_counts: {
+    active: number;
+    protected_human: number;
+    protected_agent: number;
+    invalidated: number;
+    has_pinned: boolean;
+    had_previous: boolean;
+  };
+  guard: DreamGuardReport;
+  last_revision_id: number;
+  tokens_in: number;
+  tokens_out: number;
+  duration_ms: number;
 }
 
 /** 控制字段 follows engine invariants; 业务字段 = fields (declared by page config). */

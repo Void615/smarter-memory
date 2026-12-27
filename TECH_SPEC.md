@@ -106,7 +106,7 @@ flowchart TB
 
 ## 4. 下一阶段技术蓝图：L2 / L3 Dreaming 整合层（规划中）
 
-> 本节为面向下一迭代的高层设计方案，当前代码尚未实现。
+> 本节中 **Phase 1（`src/dream/` + `dream` RPC + CLI `smarter-memory dream [--dry-run] [--force]` 生成有界 L3 `MEMORY.md`、读取可选 `PINNED.md` 与确定性护栏）已在本分支实现**；L2 `wiki/*.md` 与自动阈值触发属 **Phase 2 规划**。
 
 ### 4.1 产物目录布局（规划）
 在 `<project>/.smemory/` 内扩展 Markdown 表征资产，保持与 L1 数据库清晰解耦：
@@ -115,10 +115,10 @@ flowchart TB
 <project>/.smemory/
 ├── config.json          # L1 结构与门控配置（已有）
 ├── memory.db            # L1 事实账本、溯源与计量真源（已有）
-├── MEMORY.md            # [规划] L3 顶层工作雷达（单向派生，硬上限 ≤100–150 行）
-├── wiki/                # [规划] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）
+├── MEMORY.md            # [Phase 1] L3 顶层工作雷达（单向派生，默认 ≤120 行 / 6000 字）
+├── wiki/                # [Phase 2 规划] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）
 │   └── <topic>.md
-├── PINNED.md            # [规划] 可选：人类只写、机器只读的永久置顶背景/红线
+├── PINNED.md            # [Phase 1] 可选：人类只写、机器只读的永久置顶背景/红线
 ├── runtime/             # Daemon pid / log（已有）
 └── spool/               # Stop 兜底队列（已有）
 ```
@@ -154,6 +154,6 @@ flowchart TB
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 58 项全绿（11 个单测文件 43 项 + 15 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 68 项全绿（12 个单测文件 52 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。

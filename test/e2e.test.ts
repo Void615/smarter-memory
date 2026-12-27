@@ -598,6 +598,52 @@ test('E2E 12 status metrics & pages: counts by page, metering, config source', (
   assert.ok(proj.counts.pitfall.invalidated >= 1, 'invalidated item is counted separately');
   assert.equal(proj.roots[0], sb.projectDir);
   assert.ok(proj.active >= 4 && proj.invalidated >= 1);
+  assert.equal(status.dream.memory_md_exists, false);
+});
+
+test('E2E 12b dream: CLI dry-run previews, dream writes L3 MEMORY.md, status & up_to_date work', async () => {
+  const memoryMdPath = path.join(projectMemoryDir, 'MEMORY.md');
+  const pinnedMdPath = path.join(projectMemoryDir, 'PINNED.md');
+  fs.writeFileSync(pinnedMdPath, '# 置顶规则\n- 严禁绕过确定性护栏\n', 'utf8');
+
+  // dry-run previews without writing MEMORY.md
+  const dry = runCliJson(sb, ['dream', '--dry-run']);
+  assert.equal(dry.dry_run, true);
+  assert.equal(dry.written, false);
+  assert.equal(dry.skipped, false);
+  assert.equal(dry.input_counts.has_pinned, true);
+  assert.ok(dry.memory_md.includes(convId), 'human-locked item should appear in preview');
+  assert.equal(fs.existsSync(memoryMdPath), false);
+
+  // human-readable dry-run shows preview block
+  const dryText = runCli(sb, ['dream', '--dry-run']);
+  assert.equal(dryText.status, 0);
+  assert.match(dryText.stdout, /--- MEMORY\.md preview ---/);
+
+  // real dream writes MEMORY.md and updates status
+  const real = runCliJson(sb, ['dream']);
+  assert.equal(real.dry_run, false);
+  assert.equal(real.written, true);
+  assert.equal(real.skipped, false);
+  assert.ok(fs.existsSync(memoryMdPath));
+  const disk = fs.readFileSync(memoryMdPath, 'utf8');
+  assert.ok(disk.includes('严禁绕过确定性护栏'));
+  assert.ok(disk.includes(convId));
+
+  const status = runCliJson(sb, ['status']);
+  assert.equal(status.dream.memory_md_exists, true);
+  assert.equal(status.dream.pinned_md_exists, true);
+  assert.ok(status.dream.last_run_at);
+  assert.ok(typeof status.dream.last_revision_id === 'number' && status.dream.last_revision_id > 0);
+
+  // second run is skipped as up_to_date
+  const again = runCliJson(sb, ['dream']);
+  assert.equal(again.skipped, true);
+  assert.equal(again.skip_reason, 'up_to_date');
+
+  // Daemon RPC clear_project behavior is covered in unit test; here just verify recent_jobs includes dream
+  const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 10 });
+  assert.ok(recent.jobs.some((j: any) => j.kind === 'dream' && j.status === 'done'));
 });
 
 test('E2E 13 doctor: reports project config and Stop-only hooks', () => {
