@@ -281,3 +281,26 @@ export function killProcessTree(child: ChildProcess): void {
     }
   }
 }
+
+function escapePowerShellSingle(s: string): string {
+  return s.replace(/'/g, "''");
+}
+
+/**
+ * Format a hook `command` string for hooks.json:
+ * - POSIX: `"<nodeBin>" "<hookJs>" <args...>`
+ * - Windows: `& '<nodeBin>' '<hookJs>' <args...>` (Codex/Antigravity run Windows hooks via PowerShell,
+ *   where a quoted executable path without `&` is a syntax error, and single quotes protect `$` and spaces).
+ */
+export function formatHookCommand(
+  nodeBin: string,
+  hookJs: string,
+  args: string[],
+  win32 = isWindows,
+): string {
+  const tail = args.length > 0 ? ` ${args.join(' ')}` : '';
+  if (win32) {
+    return `& '${escapePowerShellSingle(nodeBin)}' '${escapePowerShellSingle(hookJs)}'${tail}`;
+  }
+  return `"${nodeBin}" "${hookJs}"${tail}`;
+}

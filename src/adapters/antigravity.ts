@@ -6,7 +6,7 @@ import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import { AgyRunner, INTERNAL_PROMPT_MARKER } from '../llm/agy-runner';
 import type { LLMRunner } from '../llm/runner';
-import { execCliSync, normalizePathKey } from '../platform';
+import { execCliSync, formatHookCommand, normalizePathKey } from '../platform';
 import { RULE_MARKER, renderPluginRuleFile } from '../recall-instructions';
 import {
   detectExitCode,
@@ -65,7 +65,7 @@ function buildPluginFiles(): Record<string, string> {
             Stop: [
               {
                 type: 'command',
-                command: `"${nodeBin}" "${hookJs}" Stop --harness antigravity`,
+                command: formatHookCommand(nodeBin, hookJs, ['Stop', '--harness', 'antigravity']),
                 timeout: 10,
               },
             ],
