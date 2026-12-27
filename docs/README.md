@@ -7,31 +7,31 @@
 
 | 你想…… | 看这篇 | 读完能得到 |
 | --- | --- | --- |
-| 3 分钟看懂这个产品是什么、凭什么不一样 | [README](../README.md) → [product.md](./product.md) §1–§4 | 一句话定位、F1–F6 特征、边界与非目标 |
-| 马上把它跑起来 | [quickstart.md](./quickstart.md) 路径 A / B | 离线 demo（5 分钟）或接入真实 Codex 的完整步骤与预期输出 |
-| 用 TUI 第一次引导、管理和检索记忆 | [tui.md](./tui.md) | 四步一次性引导冷启、左树右内容四入口、统一键位、行内编辑、数据边界 |
-| 知道它「不做什么」、对外该怎么讲 | [product.md](./product.md) §5、§12–§13 | 功能边界、术语表、表述红线 |
-| 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、读写路径、守卫、Markdown 回填、成本杠杆 |
-| 查命令/环境变量/Hook/MCP/SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、schema、env 全表 |
-| 做评测或验收 | [evaluation.md](./evaluation.md) + [eval/README.md](../eval/README.md) | 产品侧口径（3×3 矩阵、指标定义、埋点映射、SOP）+ `eval/` 运行手册（SWE-Bench-CL 数据与 pin、provider 配置、判分、CL 指标） |
-| 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | 12 条 ADR、已知限制、未决问题 |
-| 维护文档 / 发版 | [maintenance.md](./maintenance.md)、[CHANGELOG](../CHANGELOG.md) | 改动→文档映射表、发版检查单、文档体检清单 |
-| 看 5 分钟 demo 怎么跑的 | [scripts/demo.sh](../scripts/demo.sh) | 可执行的路径 A（MockRunner，不碰真实环境） |
+| 3 分钟看懂这个产品是什么、主打什么、分层思想是什么 | [README](../README.md) → [PRD.md](../PRD.md) | 一句话定位、核心主打、L0–L3 分层记忆模型、已落地与规划边界 |
+| 快速核对产品口径与表述红线 | [product.md](./product.md) | 9 页预设、F1–F7 特征、术语表、边界与表述红线 |
+| 马上把它跑起来（Codex / Antigravity / 离线 demo） | [quickstart.md](./quickstart.md) | 离线 demo、接入真实 Codex / Antigravity 与排障/卸载清单 |
+| 用 TUI 第一次引导、管理和检索记忆 | [tui.md](./tui.md) | 四步一次性引导冷启、左树右内容四入口、统一键位、行内编辑 |
+| 了解高层技术架构与 L2/L3 Dreaming 蓝图 | [TECH_SPEC.md](../TECH_SPEC.md) | 多宿主/跨平台架构、L1 底座与 L2/L3 Dreaming 设计方案 |
+| 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、生成/召回/反馈链路、守卫与成本杠杆 |
+| 查命令 / 环境变量 / Hook / MCP / SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、config.json、schema、env 全表 |
+| 做评测或验收 | [evaluation.md](./evaluation.md) + [eval/README.md](../eval/README.md) | 产品侧口径（3×3 矩阵、指标定义、SOP）+ `eval/` 运行手册（SWE-Bench-CL） |
+| 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | ADR（D1–D24）、已知限制、未决问题 |
+| 维护文档 / 发版 | [maintenance.md](./maintenance.md)、[CHANGELOG](../CHANGELOG.md) | 改动→文档映射表、发版规则与检查单、文档体检清单 |
+| 看 5 分钟 demo 怎么跑的 | [scripts/demo.sh](../scripts/demo.sh) | 可执行的 POSIX 离线演示（MockRunner，不碰真实环境） |
 
 ## 文档体检记录
 
 | 日期 | 结论 |
 | --- | --- |
-| 2026-12-26 | **v0.2 口径重构**：按「配置驱动 9 页结构 + 控制/业务字段 + 项目内 `.smarter-memory/` + Stop-only 生成 + 页目录→页内检索 + 只编辑反馈」全量重写 README / product / architecture / contracts / quickstart / tui / maintenance / demo.sh，decisions 追加 D16–D20（Supersedes D1/D3/D4/D6/D11），CHANGELOG 记 0.2.0，eval hooks 断言与 README 同步。测试数字：`npm test` 41、`eval:test` 35、`eval:smoke` 13。 |
-| 2026-12-26 | **v0.2.1 双 skill**：Skill 拆为使用（`smarter-memory`）与运维（`smarter-memory-ops`）两个，安装器/manifest/doctor/测试同步，decisions 追加 D21，CHANGELOG 记 0.2.1。测试数字：`npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
+| 2026-12-27 | **分层记忆口径与 `0.1.0-alpha.2` 全量对齐**：重写根目录 [PRD.md](../PRD.md)、[TECH_SPEC.md](../TECH_SPEC.md)、[README.md](../README.md)，同步 [product.md](./product.md) / [contracts.md](./contracts.md) / [maintenance.md](./maintenance.md) / [decisions.md](./decisions.md) / 本文件。引入 **L0–L3 分层记忆模型**（明确 L1 SQLite 已落地 vs L2/L3 Markdown & Dreaming 规划分工与 L1 护栏）；重排主打功能（跨宿主共享、分层架构、配置驱动 L1、零注入 0-LLM 召回与浅引导、防回滚溯源、跨平台零密钥）；修复 README 中 npm 状态、AGENTS.md 口径、架构图错位与测试数自相矛盾。测试数字：`npm test` 58 项（11 个单测文件 43 项 + E2E 15 步）、`eval:test` 35 项、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2.2 TUI 重做**：左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维），统一键位、行内编辑、`/` 页内与跨页检索，daemon 新增 `recent_jobs`；`docs/tui.md` 重写，decisions 追加 D22。测试数字：`npm test` 44、`eval:test` 35、`eval:smoke` 13。 |
-| 2026-12-25 | **首次体检**：此前仓库只有单文件 `README.md`（35 KB），无 `docs/`。问题：① 缺独立的产品口径（定位、边界、F1–F6、术语、表述红线）；② 缺「按角色/步骤」的快速上手（只有大段说明，没有可一键跑的离线路径）；③ 缺契约速查表与维护约定（CLI/env/schema 混在 README 里）；④ 缺 CHANGELOG 与 ADR。**已补**：拆分为本目录 7 篇专题 + 索引（本文件）+ CHANGELOG + `scripts/demo.sh`（已在干净临时目录实测通过）；README 重写为入口页；修正 3 处与代码不符的表述（未发布的 npm 安装命令被当作主路径、`LLM=auto` 语义、`SMARTER_MEMORY_DEBUG` 实际未消费）。 |
-| 2026-12-25 | **第四轮（Codex Skill 配套）**：新增 `skills/smarter-memory/SKILL.md`（随 install 写到 `~/.agents/skills/smarter-memory/SKILL.md`，可逆）；同步 README / contracts / product / quickstart / tui / architecture / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 45、`eval:test` 35、`eval:smoke` 13。 |
-| 2026-12-25 | **第三轮（TUI 与本地 Codex provider 同步）**：新增 `docs/tui.md`；同步 README / product / quickstart / architecture / contracts / evaluation / eval README / decisions / maintenance / CHANGELOG；测试数字更新为 `npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
-| 2026-12-25 | **第二轮（M4 评测落地同步）**：新增 `eval/`（SWE-Bench-CL 评测基础设施）与 `eval/README.md` 运行手册。同步：README 状态行 / 文档导航 / 路线图 / 已验证 / 开发与测试；`docs/evaluation.md` 状态行、SWE-Bench-CL pin、§7 当前状态；`docs/README.md` 与 `maintenance.md` 文档地图/映射表/发版清单；`CHANGELOG.md`；`.gitignore` 增加 `eval/.cache/`、`eval/runs/` 与 Python 缓存；`package.json` 增加 `eval:smoke / eval:test / eval:doctor` 脚本（`eval/` 不进 npm `files`）。 |
+| 2026-12-26 | **v0.2.1 双 skill**：Skill 拆为使用（`smarter-memory`）与运维（`smarter-memory-ops`）两个，安装器/manifest/doctor/测试同步，decisions 追加 D21，CHANGELOG 记 0.2.1。测试数字：`npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
+| 2026-12-26 | **v0.2 口径重构**：按「配置驱动 9 页结构 + 控制/业务字段 + 项目内目录 + Stop-only 生成 + 页目录→页内检索 + 只编辑反馈」全量重写文档，decisions 追加 D16–D20（Supersedes D1/D3/D4/D6/D11）。 |
+| 2026-12-25 | 首次体检、M4 评测、TUI/本地 Codex provider、Codex Skill 四轮文档同步。 |
 
 ## 文档结构约定
 
 - `docs/` 下文件名固定，不改名、不移动；新增文档需同时更新本文件与 [maintenance.md](./maintenance.md) §1/§2。
+- 根目录 `PRD.md` 与 `TECH_SPEC.md` 动态迭代，不再背负历史 v0.1 兼容负担。
 - 事实（默认值、字段名、权重、命令输出）只在 `contracts.md` / `architecture.md` 写一次，其它文档链接引用。
-- 产品口径只在 `product.md` 改；对外文案（README、分享、Issue 模板）以它为准。
+- 区分已落地事实与规划内容：L2/L3 Markdown 表征与 Dreaming 落地前须明确标注「规划」。

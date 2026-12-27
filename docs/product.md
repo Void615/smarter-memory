@@ -1,34 +1,36 @@
-# 产品口径（v0.2）
+# 产品口径
 
-> 适用版本：**v0.2.2 原型**。本文件是产品口径的唯一来源；README 是入口摘要，其余文档是技术展开，不得与本文冲突。
-> 接口细节见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
+> 适用版本：**`0.1.0-alpha.2`**。本文件是日常开发与对外表述的精炼产品口径；完整需求与演进设计见 [PRD.md](../PRD.md)，高层技术蓝图见 [TECH_SPEC.md](../TECH_SPEC.md)，接口契约见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
 
 ## 1. 一句话定位
 
-**给 Codex 的项目级结构化记忆层**：会话结束时把值得留下的项目事实按可配置的「页」结构生成成结构化条目存进项目自己的 SQLite；之后 agent 先看页目录、再在页内检索；agent 或人编辑过的内容永不被自动沉淀回滚。数据、配置、产物都留在项目目录。
+**面向 Codex / Antigravity 的跨平台、项目级分层记忆系统**：会话结束时把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex 与 Antigravity 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；未来通过离线 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
 
 ## 2. 目标用户与场景
 
-- 用 Codex 在**同一个项目**里长期开发的人（不限是否 git 仓库）。
-- 跨会话续做、不想反复交代项目约定/踩过的坑/上次做到哪；希望记忆「看得见、改得动、不会被模型回滚」。
-- 不在目标内：团队共享知识库、跨项目记忆市场、云同步、向量检索服务。
+- 在**同一个项目**里长期使用 Codex 或 Antigravity（或两者切换）的个人开发者（支持 macOS / Linux / Windows，不限是否 git 仓库）。
+- 跨会话续做、不想反复交代项目约定 / 踩过的坑 / 上次做到哪；希望记忆「看得见、改得动、不会被模型回滚、不污染项目代码仓」。
+- 不在目标内：团队共享知识库、跨项目记忆市场、云同步、重型向量检索服务。
 
-## 3. 核心概念（一期口径）
+## 3. 分层记忆模型与核心概念
 
-| 概念 | 定义 |
-| --- | --- |
-| **生成（generate）** | agent 从 session 到**第一级（L1）memory 结果**的过程。L1 保留原始粒度；后续整合（dreaming 等）消费 L1，不在一期范围。 |
-| **页（page）** | 一种 memory 结构：`id / title / description / fields / include / exclude / signals / prompt`。由项目内 `.smemory/config.json` 定义，默认 9 页预设。 |
-| **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（系统维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，内容本身，字段名与说明由页声明）。 |
-| **控制字段** | 引擎不变量，不进配置：身份、归属、状态（active/invalidated）、保护级别（0 自动 / 1 agent 纠偏 / 2 人工）、版本、使用计数、时间戳。 |
-| **业务字段** | 描述这条记忆内容本身的字段，因页而异（如约定页 `rule/scope/why`）。不做「置信度 / 生效条件 / 过期时间」之类功能预设。 |
-| **生成侧配置** | 页、业务字段、收录/排除、信号正则、prompt、长度上限——可以改；引擎不变量（守卫、状态机、溯源）不进配置。 |
-| **整合文档形态 memory** | 如 `AGENTS.md` / `CLAUDE.md` 一类的文档形态记忆。**一期不做**：Markdown 不是条目的投影，具体形态与用途后续再定。 |
-| **召回** | agent 主动通过 MCP 工具使用记忆：先页目录，再页内检索。一期取消 hook 强制注入。 |
-| **反馈** | `memory_edit`：只编辑已有 active 条目；不新增、不直删、不直接作废。 |
-| **项目级** | 项目根 = 含 `.smemory/` 的目录（向上查找），否则为 cwd；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 |
+L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与服务对象各司其职：
 
-## 4. 默认 9 页结构
+| 概念 | 定义 | 状态 |
+| --- | --- | --- |
+| **L0 · 原始轨迹** | 宿主本地日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl`），只读底材与溯源依据。 | ✅ 已接入 |
+| **L1 · 结构化事实账本** | `<project>/.smemory/memory.db` 中的原子级结构化条目（控制字段 + 业务字段），负责高精度检索、单条纠偏、热度统计与防回滚护栏。 | ✅ 已落地 |
+| **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`（规划）：由离线 Dreaming 跨页综合产出的模块/主题级连贯文档（**不按 9 页 1:1 投影**），面向人类审阅与 Agent 复杂任务深度参考。 | 🔜 规划 |
+| **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`（规划）：严格有界篇幅（如 ≤100–150 行）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🔜 规划 |
+| **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🔜 规划 |
+| **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`Stop` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
+| **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals / prompt`。定义在 `<project>/.smemory/config.json`，默认 9 页预设。 | ✅ 已落地 |
+| **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
+| **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
+| **反馈（edit）** | `memory_edit`：只编辑已有 `active` 条目的标题/字段；不新增、不删除、不直接作废。 | ✅ 已落地 |
+| **项目级目录** | 项目根 = 向上查找到含 `.smemory/` 的目录（跳过全局 `SMARTER_MEMORY_HOME`），否则为 `cwd`；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 | ✅ 已落地 |
+
+## 4. L1 默认 9 页结构
 
 | 页 | id | 用途 | 业务字段 | 信号（0-LLM 门控，节选） |
 | --- | --- | --- | --- | --- |
@@ -42,59 +44,61 @@
 | 指针 | `pointer` | 去哪儿看 | `name` 名称·`loc` URL/路径/ID·`when` 何时去 | URL / 文档 / 看板 / 链接 / 入口 / … |
 | 术语 | `term` | 术语、缩写、内部系统名 | `term` 术语·`meaning` 含义·`alias` 别称 | 术语/简称/缩写/别名/指的是/含义/… |
 
-每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smemory/config.json`，可增删页、改字段、改 prompt。字段与信号的精确值以 `src/memory-config.ts` 的默认预设为准，见 [contracts.md](./contracts.md#configjson)。
+每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smemory/config.json`，可增删页、改字段、改 prompt。精确默认值以 `src/memory-config.ts` 为准，见 [contracts.md](./contracts.md#2-configjson)。
 
 ## 5. 核心特征（F1–F7）
 
-- **F1 配置驱动结构**：页、字段、规则、prompt 单一来源派生；改配置即改生成与校验，不改引擎。
-- **F2 生成只在会话结束**：`Stop` 钩子只入队；后台去抖后按页执行 DAG；daemon 不可达时 spool 兜底并懒启动。
-- **F3 召回先目录后页内**：`memory_pages` 让 agent 知道「有哪些页、每页做什么、有哪些字段」；`memory_search` 只搜指定页，0-LLM 词法打分。
-- **F4 反馈只编辑**：`memory_edit` 只能改已有 active 条目的 title/fields；不新增、不删除、不直接作废。
-- **F5 防回滚**：agent 编辑 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀 update/invalidate；已作废条目不复活；守卫命中记入 trace。
-- **F6 可控与可逆**：CLI / TUI 可查看、编辑、清空、停用；`uninstall` 精确还原 Codex 配置与 skill；记忆与配置留在项目目录。
-- **F7 全本地**：无云端、无遥测；LLM 通道复用本地 Codex 登录或 Mock。
+- **F1 配置驱动结构**：L1 页、字段、规则、prompt 单一来源派生；改配置按请求即时生效，不改引擎。
+- **F2 生成只在会话结束**：`Stop` 钩子只入队、不输出；后台去抖后按页执行 DAG；daemon 不可达时 spool 兜底并懒启动。
+- **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
+- **F4 反馈只编辑**：`memory_edit` 只能改已有 `active` 条目的 title/fields；不新增、不删除、不直接作废。
+- **F5 防回滚**：Agent 编辑 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
+- **F6 多宿主可控与可逆**：支持 Codex 与 Antigravity 原生 Plugin 共享 `.smemory/memory.db`；配套双 Skill（使用 + 运维闭环 SOP）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
+- **F7 全本地与跨平台**：无云端、无遥测；复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地 provider）或 `agy -p`（离线可用 `mock`）；原生支持 macOS / Linux / Windows。
 
-## 6. 边界与非目标（一期）
+## 6. 边界与非目标
 
-- 不写 `AGENTS.md` / `CLAUDE.md`，不修改 `.gitignore`；默认不侵入用户项目（只建 `.smemory/`）。
-- 不做 hook 强制注入 / 会话摘要 / 关键词轻推（等上下文结构稳定后再议）。
-- 不产出 Markdown 文档形态 memory；不做条目→Markdown 投影与手改回填。
-- 不做跨项目共享、团队协作、向量检索、复杂语义路由（页内词法检索 + 人工/agent 选择页）。
-- 不做删除条目的工具；条目作废只来自生成侧 reconcile op（并受守卫保护）。
-- 不新增「新增条目」类反馈；`memory_edit` 不能改 id / page / 控制字段。
+- 绝不修改项目内源码、Git 历史、`.gitignore` 或项目级 `AGENTS.md` / `CLAUDE.md`（仅在项目内创建 `.smemory/`；安装 Codex 时默认在**用户级** `~/.codex/AGENTS.md` 写入可逆托管块，可 `--no-agents-md` 关闭；Antigravity 写入独立 Plugin 内 `rules/AGENTS.md`）。
+- 当前不做重型 Hook 强制注入 / 会话摘要 / 关键词轻推（L3 `MEMORY.md` 未来也优先走 Pull / 文件读取验证）。
+- 不做 L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填；规划中的 L2/L3 Markdown 均为 Dreaming 单向派生（人工固化规则走独立 `PINNED.md` 或 `memory_edit`）。
+- 不做跨项目共享、团队协作、云同步、向量检索服务。
+- 不做删除或直接作废单条记忆的工具；作废只来自生成侧 reconcile op（并受守卫保护）。
 - 不预设通用功能字段（置信度、生效条件、过期时间等）。
 
 ## 7. 交互契约（摘要）
 
-- **Codex → 记忆**：MCP 3 工具 `memory_pages` → `memory_search(page, query)` → `memory_edit(id, title?, fields?, reason?)`。
-- **记忆 → 自动生成**：唯一入口 Stop 钩子入队；`bootstrap` 用于一次性冷启。
-- **人 → 记忆**：CLI `list/show/search/edit/clear` 与 TUI；`edit` 固定 `actor=human`（`protection=2`）。
-- **人对自动生成的否决**：当前只能编辑；直接作废入口留待后续（可清空整个项目数据或等待生成侧 invalidate）。
+- **Codex / Antigravity → 记忆**：MCP 3 工具 `memory_pages` → `memory_search(page, query)` → `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与双 Skill。
+- **记忆 → 自动生成**：唯一入口 `Stop` 钩子异步入队；`bootstrap` 用于一次性冷启。
+- **人 → 记忆**：CLI `pages/list/show/search/edit/clear` 与 TUI（左树右内容 + 行内编辑）；`edit` 固定 `actor=human`（`protection=2`）。
+- **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。
 
 ## 8. 术语表
 
 | 术语 | 含义 |
 | --- | --- |
-| L1 memory | 生成后的第一级结构化条目（SQLite `items`） |
-| page / 页 | 一种记忆结构（配置定义） |
-| 控制字段 / 业务字段 | 系统维护字段 / 页声明的业务字段（`fields`） |
-| protection | 0 自动生成；1 agent 纠偏；2 人工编辑（CLI/TUI） |
-| invalidated | 已作废，不再被召回，不可被编辑或复活 |
+| L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（规划）· L3 有界 `MEMORY.md` 顶层雷达（规划） |
+| page / 页 | L1 的一种结构化记忆分类（`.smemory/config.json` 定义） |
+| 控制字段 / 业务字段 | 引擎维护的系统字段 / 页声明的内容字段（`fields`） |
+| protection | `0` 自动生成；`1` Agent 纠偏；`2` 人工编辑（CLI/TUI）；只升不降 |
+| invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
-| deposit | 把 session 生成成 L1 条目的过程（bootstrap 或 Stop 触发的 job） |
-| dreaming | 未来对 L1 做整合的层（一期未做） |
-| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `runtime/` / `spool/` |
+| deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `Stop` 触发） |
+| dreaming | 规划中的离线异步整合过程：以 L1 护栏为约束，单向生成/更新 L2 专题 Markdown 与 L3 顶层雷达 |
+| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `runtime/` / `spool/`（规划扩展 `MEMORY.md` / `wiki/` / `PINNED.md`） |
 
 ## 9. 表述红线
 
-- 不说「自动注入」「轻推」「hook 摘要」——一期没有注入，召回靠 agent 调工具。
-- 不说「Markdown 是记忆真源/视图」——一期只有 SQLite 结构化条目；文档形态 memory 是后续话题。
-- 不说「会新增/删除记忆条目」——反馈工具只编辑；作废来自生成侧。
+- 不把**规划中**的 L2/L3 Markdown 表征或 Dreaming 写成当前 `0.1.0-alpha.2` 已实现功能。
+- 不说「自动注入」「轻推」「hook 摘要」——当前没有 Hook 注入，召回靠浅引导 + Agent 主动调工具。
+- 不说「Markdown 双向同步 / 1:1 视图投影」——已下线且不再采用；未来 Markdown 属于 L2/L3 单向整合表征。
+- 不说「完全不写任何 `AGENTS.md`」——应精确表述为「绝不修改项目内 `AGENTS.md`；Codex 安装默认在用户级 `~/.codex/AGENTS.md` 写入可逆托管块（支持 `--no-agents-md`）」。
+- 不说「会新增/删除记忆条目」——`memory_edit` 只编辑已有 active 条目。
 - 不说「跨项目」「团队共享」「云同步」。
-- 不把「置信度/生效条件/过期时间」当作已有字段描述。
+- 不把「置信度 / 生效条件 / 过期时间」当作已有字段描述。
 
 ## 10. 成功标准
 
-- 新项目 `init` → `bootstrap` 后，agent 仅凭 `memory_pages` + `memory_search` 能在正确页找到相关条目。
-- 任意 agent / 人工编辑后的条目，在重复沉淀同一会话时保持不变（守卫命中可观测）。
-- 配置新增一页后（配置按请求重新加载，daemon 无需重启），新页即可被生成与检索。
+- 新项目 `init` → `bootstrap` 后，Codex 与 Antigravity 仅凭 `memory_pages` + `memory_search` 能在正确页找到共享条目。
+- 任意 Agent / 人工编辑后的条目，在重复沉淀同一会话时保持不变（守卫命中可观测）。
+- 配置新增一页后（按请求重新加载，daemon 无需重启），新页即可被生成与检索。
+- macOS / Linux / Windows 三平台自动化测试与真机核心链路闭环通过。

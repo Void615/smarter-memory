@@ -7,15 +7,17 @@
 
 | 文档 | 角色 | 权威范围 | 主要读者 |
 | --- | --- | --- | --- |
-| [README.md](../README.md) | 入口摘要 | 一句话定位、特征速览、快速上手入口、文档导航、FAQ | 第一次来的人 |
-| [docs/product.md](./product.md) | **产品口径权威** | 定位、9 页结构、控制/业务字段、F1–F7、边界/非目标、交互契约、术语、表述红线 | 产品/文档/评测/对外沟通 |
-| [docs/architecture.md](./architecture.md) | 技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、配置派生、成本杠杆、TUI、可观测 | 维护者、二次开发者 |
+| [README.md](../README.md) | 入口摘要 | 一句话定位、核心主打、L0–L3 分层概览、快速上手入口、文档导航、FAQ | 第一次来的人 |
+| [PRD.md](../PRD.md) | **产品需求文档（动态迭代）** | 问题洞察、L0–L3 分层记忆模型、当前已落地能力与 L2/L3 Dreaming 规划、范围与验收 | 产品/研发/对外沟通 |
+| [TECH_SPEC.md](../TECH_SPEC.md) | 高层技术架构方案（动态迭代） | 多宿主与跨平台架构、L1 底座总结、L2/L3 Dreaming 蓝图与验证现状 | 架构师、维护者 |
+| [docs/product.md](./product.md) | 产品口径速查 | 精炼定位、L0–L3 概念表、9 页结构、F1–F7、边界/非目标、术语、表述红线 | 产品/文档/评测/对外沟通 |
+| [docs/architecture.md](./architecture.md) | 实现级技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、配置派生、成本杠杆、TUI、可观测 | 维护者、二次开发者 |
 | [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Stop Hook、MCP、Daemon RPC、config.json、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
-| [docs/quickstart.md](./quickstart.md) | 上手与排障 | 3 条路径、可复制命令、预期输出、排障表、卸载清单 | 首次使用者、遇到问题的人 |
+| [docs/quickstart.md](./quickstart.md) | 上手与排障 | 离线 demo / Codex / Antigravity / TUI 路径、可复制命令、排障表、卸载清单 | 首次使用者、遇到问题的人 |
 | [docs/tui.md](./tui.md) | TUI 与首次引导 | 四步首次引导、左树右内容四入口、统一键位、行内编辑、数据边界 | 使用者、维护者 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
 | [eval/README.md](../eval/README.md) | 评测运行手册（权威） | `eval/` CLI、配置字段、SWE-Bench-CL pin、三种条件、判分、指标、已验证/未验证 | 跑评测、接 provider、验收 M4 的人 |
-| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D21，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
+| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D24，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
 | [docs/maintenance.md](./maintenance.md) | 维护约定 | 本文件：改代码同步映射、口径词表、发版与体检清单 | 维护者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更日志 | 按版本记录 Added/Changed/Removed | 使用者、维护者 |
 | [scripts/demo.sh](../scripts/demo.sh) | 可执行快速上手 | 路径 A 的自动化实现（改 CLI/输出格式时需同步验证） | 首次使用者、CI |
@@ -61,11 +63,12 @@
 | 首次引导（onboarding） | 「新手教程」 | `tui` 四步引导；完成态存 `meta.onboarding_*` |
 | 本地 Codex provider | 「自带模型通道」 | `~/.codex/config.toml` 声明的模型通道 |
 | 项目内目录 | 「全局库」 | `<project>/.smemory/`：config.json / memory.db / runtime / spool |
-| 文档形态 memory（整合后） | 「Markdown 视图」「投影」 | 一期不做；dreaming 是后续层 |
+| L0 / L1 / L2 / L3 | 把各层混为一谈或说互相替代 | L0 原始日志 · L1 SQLite 事实账本（已落地）· L2 主题 Markdown 表征（规划）· L3 有界 `MEMORY.md` 顶层雷达（规划） |
+| Dreaming（离线整合） | 「Markdown 视图」「1:1 投影」「手改回填」 | 规划中：以 L1 护栏为约束单向提炼 L2/L3 Markdown |
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
-| 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找），否则 cwd；`project_key = p_<sha1[:10]>` |
+| 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「v0.2.2 原型（配置驱动 9 页结构、Stop-only 生成、页目录→页内检索、只编辑反馈、双 skill、左树右内容 TUI）」。测试数字统一写「`npm test` 44 项（9 单测 29 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；L2/L3 Markdown 表征与 Dreaming 规划中）」。测试数字统一写「`npm test` 58 项（11 个单测文件 43 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 
@@ -85,7 +88,7 @@
 3. **仅在明确发版时递进版本**：只有维护者显式决定向 npm 发布新包时，才单独在发版 PR（打 `release` 标签）中升版并在合并后打 tag。
 
 ### 5.2 版本号递进规则
-- **预发迭代期（当前基线 `0.1.0-alpha.1`）**：
+- **预发迭代期（当前基线 `0.1.0-alpha.2`）**：
   - 每次向 npm 发布新的测试迭代包，递增预发序号：`0.1.0-alpha.1 → 0.1.0-alpha.2 → 0.1.0-alpha.3`（命令：`npm version prerelease --preid=alpha`，发布：`npm publish --tag alpha --registry=https://registry.npmjs.org`）。
   - 达到稳定里程碑结束预发时，去后缀转正：`0.1.0-alpha.N → 0.1.0`（发布：`npm publish --registry=https://registry.npmjs.org`）。
 - **正式版后遵循 SemVer**：
@@ -95,7 +98,7 @@
 
 ### 5.3 发版检查单
 
-- [ ] `npm test` 全绿（44 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
+- [ ] `npm test` 全绿（58 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
 - [ ] `package.json`、`package-lock.json` 版本号与 `CHANGELOG.md` 发版条目一致
 - [ ] `npm pack --dry-run` 包含 `dist/`、`docs/`、`scripts/`、`skills/`、`README.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] README 状态行、quickstart 的安装方式与事实一致
@@ -115,6 +118,7 @@
 
 | 日期 | 结论 / 主要改动 |
 | --- | --- |
+| 2026-12-27 | **分层记忆架构与 `0.1.0-alpha.2` 全量同步**：动态重写 `PRD.md`、`TECH_SPEC.md`、`README.md`，同步 `docs/product.md`、`docs/contracts.md`、`docs/README.md`、`docs/decisions.md`、`docs/maintenance.md`；确立 L0–L3 分层记忆定位（L1 SQLite 已落地；L2 `wiki/*.md` 与 L3 `MEMORY.md` 规划中，由离线 Dreaming 以 L1 护栏单向生成）；重排主打功能并消除 README 中 npm 状态、AGENTS.md 口径、架构图与测试项数矛盾。测试：`npm test` 58 项（11 个单测文件 43 项 + E2E 15 步）、`eval:test` 35 项、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2 口径重构体检**：全量重写 README / product / architecture / contracts / quickstart / tui / decisions（新增 D16–D20 并标注 Supersedes D1/D3/D4/D6/D11）/ maintenance / demo.sh；CHANGELOG 记 0.2.0；eval hooks 断言与 README 同步。测试：`npm test` 41 项（9 单测 26 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2.1 双 skill**：拆出 `smarter-memory`（使用）与 `smarter-memory-ops`（运维）；安装器多 skill 清单（`skills[]`，兼容旧 manifest）；doctor `skill` 要求两个都在；README/docs/decisions 追加 D21、CHANGELOG 记 0.2.1、版本号 0.2.1。测试：`npm test` 42 项（9 单测 27 项 + E2E 15 步）。 |
 | 2026-12-26 | **v0.2.2 TUI 重做**：左导航树 + 右内容四入口（记忆 / 生成记录 / 状态 / 运维），统一键位、行内编辑、`/` 页内与跨页检索，`recent_jobs` RPC；`docs/tui.md` 重写，README / architecture / contracts / decisions D22 / product 同步。测试：`npm test` 44 项（9 单测 29 项 + E2E 15 步）。 |

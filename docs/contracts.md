@@ -1,7 +1,7 @@
 # 接口契约（CLI / Hook / MCP / Daemon RPC / 配置 / 存储 / 环境变量）
 
 > 面向：调用方与维护者。字段名与默认值以 `src/` 为准；改实现必须同步改本文（见 [maintenance.md](./maintenance.md)）。
-> 版本：v0.2.2。
+> 版本：`0.1.0-alpha.2`。
 
 ## 1. 文件布局
 
@@ -85,9 +85,9 @@
 | `edit <item_id> [--title T] [--fields JSON] [--reason R]` | 人工编辑（`actor=human` → protection 2） | `{item, protection}` |
 | `clear --yes` | 清空当前项目 items/revisions/sessions/jobs | `{project_key, cleared_items}` |
 | `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 Stop Hook 与 MCP 工具静默/报错 | `{disabled}` |
-| `install [--dry-run]` | 幂等写 Stop hook（1 个）+ MCP 块 + 2 个 skill；manifest 记录首次快照 | `InstallResult`（含 `skills[]`） |
-| `uninstall` | 移除受管 Stop hook / MCP 块 / 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`=1，`skills[]`） |
-| `doctor` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`daemon`、`llm_mode` 等） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
+| `install [--target codex\|antigravity\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--no-agents-md] [--dry-run]` | 幂等写宿主 Stop hook + MCP + 浅召回规则 + 2 个 skill（Antigravity 为原生 Plugin）；manifest 记录首次快照 | `InstallResult`（含 `skills[]` / `antigravity`） |
+| `uninstall [--target codex\|antigravity\|all\|auto] [--codex-home DIR] [--gemini-home DIR]` | 移除受管配置/Plugin 与 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
+| `doctor [--target codex\|antigravity\|all\|auto] [--gemini-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_mode` 等；自定义 provider 就绪时 `codex_login` 报 PASS） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
 | `tui [--cwd DIR] [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1）：四步引导 + 左树右内容（记忆 / 生成记录 / 状态 / 运维） | — |
 | `version` / `help` | 版本 / 帮助 | — |
@@ -99,12 +99,13 @@
 - stdin：Codex 事件 JSON，读取 `session_id`、`cwd`、`transcript_path`（兼容 `sessionId/transcriptPath` 与 `hook_event_name`）。
 - 只处理 `Stop`（大小写/分隔符归一化）；其它事件名直接静默退出 0（不发起 RPC、不计数）。
 - 行为：`disabled` 存在 → 退出；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`。
-- **输出：无**（不写 stdout）；退出码恒 0（fail-open）。
+- **输出**：Codex 静默无 stdout；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open）。
+- **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
 - daemon 侧 `handleHook`：只认 `Stop` → `enqueueJob('deposit', project_key, session_id, {session_id, transcript_path, cwd})`（同 session 已有 queued/running 则去重）→ `kickWorker()`；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
 
 ## 6. MCP（stdio，`dist/shell/mcp.js`）
 
-协议：JSON-RPC 2.0 行协议；方法 `initialize`（返回 `serverInfo {name:"smarter-memory", version}`、`capabilities.tools`）、`ping`、`tools/list`、`tools/call`；未知工具 → `-32602`，未知方法 → `-32601`。工具错误以 `{content:[{type:"text",text}], isError:true}` 返回。
+协议：JSON-RPC 2.0 行协议；方法 `initialize`（返回 `serverInfo {name:"smarter-memory", version}`、`capabilities.tools` 与同源 `instructions: RECALL_INSTRUCTIONS`）、`ping`、`tools/list`、`tools/call`；未知工具 → `-32602`，未知方法 → `-32601`。工具错误以 `{content:[{type:"text",text}], isError:true}` 返回。三个工具均声明标准 MCP `annotations`（`memory_pages` / `memory_search` 为 `readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false`；`memory_edit` 为 `readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false`）。
 
 | 工具 | 入参（`additionalProperties:false`） | 返回 |
 | --- | --- | --- |
