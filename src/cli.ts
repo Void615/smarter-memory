@@ -8,7 +8,7 @@ import { install, uninstall } from './installer';
 import type { InstallTarget } from './adapters/types';
 import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { BootstrapResult, StatusResult } from './protocol';
-import { ItemRecord, SearchResult } from './types';
+import { DreamResult, ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
 import { runTui } from './tui/app';
 import { VERSION } from './version';
@@ -72,6 +72,8 @@ Setup
 Memory
   init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.json
   bootstrap [--k N] [--cwd DIR]               Cold start: generate L1 memory from the N most recent Codex sessions
+  dream [--dry-run] [--force] [--cwd DIR] [--json]
+                                              Synthesize bounded L3 <project>/.smemory/MEMORY.md from L1 items + optional PINNED.md
   status [--cwd DIR] [--json]                 Daemon status, per-page counts, metering
   pages [--cwd DIR] [--json]                  Page catalog (what each page is for + fields + active count)
   list [--page ID] [--all] [--cwd DIR] [--json]   List items (optionally one page / include invalidated)
@@ -100,6 +102,13 @@ function printStatus(s: StatusResult): void {
   console.log(`Project: ${s.project.name} (${s.project.project_key}) → ${s.project.roots.join(', ')}`);
   console.log(`Config: ${s.config_source}`);
   console.log(`Totals: active=${s.totals.active} invalidated=${s.totals.invalidated} revisions=${s.totals.revisions}`);
+  if (s.dream) {
+    const mdState = s.dream.memory_md_exists
+      ? `${s.dream.memory_md_path}${s.dream.last_run_at ? ` (last_run=${s.dream.last_run_at}, rev=${s.dream.last_revision_id ?? '?'})` : ''}`
+      : 'not generated';
+    const pinnedState = s.dream.pinned_md_exists ? 'yes' : 'no';
+    console.log(`L3 MEMORY.md: ${mdState}  PINNED.md=${pinnedState}`);
+  }
   console.log('\nPages:');
   for (const c of s.catalog) {
     console.log(`  ${c.page.padEnd(12)} ${c.title}  active=${c.count}  fields=[${c.fields.join(', ')}]`);
@@ -301,6 +310,49 @@ async function cmdBootstrap(cfg: AppConfig, p: Parsed): Promise<void> {
   else printBootstrap(r);
 }
 
+function printDream(r: DreamResult): void {
+  const state = r.skipped
+    ? `skipped (${r.skip_reason ?? 'unknown'})`
+    : r.dry_run
+      ? 'dry-run (not written)'
+      : r.written
+        ? 'written'
+        : 'not written';
+  console.log(`Project: ${r.project_name} (${r.project_key})`);
+  console.log(`Dream L3 MEMORY.md: ${state}`);
+  console.log(`Path: ${r.memory_md_path}`);
+  console.log(`Size: ${r.guard.line_count} lines, ${r.guard.char_count} chars (rev=${r.last_revision_id})`);
+  console.log(
+    `Inputs: active=${r.input_counts.active} (human=${r.input_counts.protected_human}, agent=${r.input_counts.protected_agent}) invalidated=${r.input_counts.invalidated} pinned=${r.input_counts.has_pinned ? 'yes' : 'no'} previous=${r.input_counts.had_previous ? 'yes' : 'no'}`,
+  );
+  console.log(`Tokens: in=${r.tokens_in} out=${r.tokens_out} duration=${r.duration_ms}ms`);
+  if (r.summary) console.log(`Summary: ${r.summary}`);
+  if (r.guard.warnings.length > 0) {
+    console.log(`Guard warnings (${r.guard.warnings.length}):`);
+    for (const w of r.guard.warnings) console.log(`  - ${w}`);
+  }
+  if (r.dry_run && r.memory_md) {
+    console.log('\n--- MEMORY.md preview ---');
+    console.log(r.memory_md);
+    console.log('--- end preview ---');
+  }
+}
+
+async function cmdDream(cfg: AppConfig, p: Parsed): Promise<void> {
+  const r = await callDaemon<DreamResult>(
+    cfg,
+    'dream',
+    {
+      cwd: cfg.projectRoot,
+      dry_run: flagBool(p, 'dry-run'),
+      force: flagBool(p, 'force'),
+    },
+    { timeoutMs: 300_000 },
+  );
+  if (flagBool(p, 'json')) printJson(r);
+  else printDream(r);
+}
+
 async function cmdSearch(cfg: AppConfig, p: Parsed): Promise<void> {
   const page = (p.pos[1] ?? flagStr(p, 'page') ?? '').trim();
   const query = p.pos.slice(2).join(' ').trim() || flagStr(p, 'q') || '';
@@ -472,6 +524,9 @@ async function main(): Promise<void> {
       return;
     case 'bootstrap':
       await cmdBootstrap(cfg, p);
+      return;
+    case 'dream':
+      await cmdDream(cfg, p);
       return;
     case 'search':
       await cmdSearch(cfg, p);

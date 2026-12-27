@@ -305,7 +305,17 @@ export class Store {
     this.db.prepare('DELETE FROM sessions WHERE project_key = ?').run(projectKey);
     this.db.prepare('DELETE FROM items WHERE project_key = ?').run(projectKey);
     this.db.prepare('DELETE FROM jobs WHERE project_key = ?').run(projectKey);
+    for (const key of ['dream_last_run_at', 'dream_last_revision_id', 'dream_last_pinned_hash', 'dream_last_summary']) {
+      this.deleteMeta(key);
+    }
     return { items };
+  }
+
+  latestRevisionId(projectKey: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM revisions WHERE project_key = ?')
+      .get(projectKey) as { max_id: number } | undefined;
+    return Number(row?.max_id ?? 0);
   }
 
   // ----------------------------------------------------------- revisions
@@ -485,6 +495,24 @@ export class Store {
     return this.db
       .prepare('SELECT * FROM jobs WHERE project_key = ? ORDER BY id DESC LIMIT ?')
       .all(projectKey, n) as unknown as JobRecord[];
+  }
+
+  recordCompletedJob(
+    kind: string,
+    projectKey: string,
+    payload: Record<string, unknown>,
+    result: Record<string, unknown>,
+    error: string | null = null,
+  ): number {
+    const now = nowMs();
+    const status = error ? 'failed' : 'done';
+    const info = this.db
+      .prepare(
+        `INSERT INTO jobs(kind, project_key, session_id, payload, status, attempts, error, created_at, started_at, finished_at)
+         VALUES (?, ?, NULL, ?, ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(kind, projectKey, JSON.stringify({ ...payload, result }), status, error, now, now, now);
+    return Number(info.lastInsertRowid);
   }
 
   // ------------------------------------------------------------- metrics

@@ -1,10 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { FieldDef, MemoryConfig, MemoryConfigLimits, PageDef } from './types';
+import { DreamConfig, FieldDef, MemoryConfig, MemoryConfigLimits, PageDef } from './types';
 import { atomicWriteFileSync, readJsonSafe } from './util';
 
 export const DEFAULT_TITLE_MAX = 60;
 export const DEFAULT_FIELD_MAX = 400;
+export const DEFAULT_DREAM_MAX_LINES = 120;
+export const DEFAULT_DREAM_MAX_CHARS = 6000;
 
 export const PROJECT_DIR_NAME = '.smemory';
 export const PROJECT_CONFIG_NAME = 'config.json';
@@ -202,6 +204,18 @@ export function normalizeMemoryConfig(raw: any): MemoryConfig | null {
     if (Number.isFinite(Number(raw.limits.field_max))) limits.field_max = Math.max(20, Math.min(4000, Number(raw.limits.field_max)));
   }
   const out: MemoryConfig = { version: 1, limits, pages };
+  if (raw.dream && typeof raw.dream === 'object') {
+    const dream: DreamConfig = {};
+    if (raw.dream.max_lines !== undefined && Number.isFinite(Number(raw.dream.max_lines))) {
+      dream.max_lines = Math.max(30, Math.min(300, Math.floor(Number(raw.dream.max_lines))));
+    }
+    if (raw.dream.max_chars !== undefined && Number.isFinite(Number(raw.dream.max_chars))) {
+      dream.max_chars = Math.max(1000, Math.min(20000, Math.floor(Number(raw.dream.max_chars))));
+    }
+    if (dream.max_lines !== undefined || dream.max_chars !== undefined) {
+      out.dream = dream;
+    }
+  }
   if (raw.prompts && typeof raw.prompts === 'object') {
     out.prompts = {};
     if (typeof raw.prompts.extract === 'string' && raw.prompts.extract.trim()) out.prompts.extract = raw.prompts.extract;
@@ -214,6 +228,21 @@ export function configLimits(cfg: MemoryConfig | null | undefined): { title_max:
   return {
     title_max: cfg?.limits?.title_max ?? DEFAULT_TITLE_MAX,
     field_max: cfg?.limits?.field_max ?? DEFAULT_FIELD_MAX,
+  };
+}
+
+export function dreamLimits(cfg: MemoryConfig | null | undefined): { max_lines: number; max_chars: number } {
+  const rawLines = cfg?.dream?.max_lines;
+  const rawChars = cfg?.dream?.max_chars;
+  return {
+    max_lines:
+      rawLines !== undefined && Number.isFinite(rawLines)
+        ? Math.max(30, Math.min(300, Math.floor(rawLines)))
+        : DEFAULT_DREAM_MAX_LINES,
+    max_chars:
+      rawChars !== undefined && Number.isFinite(rawChars)
+        ? Math.max(1000, Math.min(20000, Math.floor(rawChars)))
+        : DEFAULT_DREAM_MAX_CHARS,
   };
 }
 

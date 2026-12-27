@@ -13,6 +13,10 @@ export interface AppConfig {
   projectDir: string;
   /** <projectRoot>/.smemory/config.json */
   configPath: string;
+  /** <projectRoot>/.smemory/MEMORY.md (L3 top-level project radar, Dream-derived) */
+  memoryMdPath: string;
+  /** <projectRoot>/.smemory/PINNED.md (optional human-authored authority input for Dream) */
+  pinnedMdPath: string;
   codexHome: string;
   geminiHome: string;
   dbPath: string;
@@ -77,6 +81,8 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     projectRoot,
     projectDir,
     configPath: path.join(projectDir, 'config.json'),
+    memoryMdPath: path.join(projectDir, 'MEMORY.md'),
+    pinnedMdPath: path.join(projectDir, 'PINNED.md'),
     codexHome,
     geminiHome,
     dbPath: path.join(projectDir, 'memory.db'),

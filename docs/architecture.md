@@ -47,10 +47,10 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - `items`：`id (itm_<8hex>)`, `project_key`, `page`, `title`, `fields`(JSON `{field: string}`), `status`(active|invalidated), `protection`(0/1/2), `version`, `use_count`, `last_used_at`, `created_at`, `updated_at`, `invalidated_at`, `invalidated_reason`。
 - `revisions`：每次变更一行（`action`: `create|merge|update|invalidate|agent_edit|human_edit`；`source`: `bootstrap|deposit|agent|human|...`；`session_id`；`before_json/after_json`；`reason`）。
 - `sessions`：已沉淀会话（`transcript_hash` 幂等，`deposit_count`）。
-- `jobs`：生成任务队列（kind=deposit；queued/running/done/failed；payload 含 session_id/transcript_path/cwd 与 result 摘要）。
+- `jobs`：生成与整合任务队列（kind=`deposit` / `dream`；queued/running/done/failed；payload 含参数与 result 摘要）。
 - `projects`：`project_key/name/roots`。
-- `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|job_error|mutation|onboarding|clear_project`）+ tokens/latency/detail。
-- `meta`：`schema_version`、`onboarding_*`。
+- `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|dream|job_error|mutation|onboarding|clear_project`）+ tokens/latency/detail。
+- `meta`：`schema_version`、`onboarding_*`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_summary`）。
 - **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 2，把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files）后按 v2 新建；v1 数据不自动转换（旧四类内容 != 新结构）。
 
 ## 5. 生成链路（L1）
@@ -132,7 +132,16 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 11. 评测与可观测
 
-- `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`markdown_human_edits` 恒 0 兼容旧口径）。
-- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm.provider`、`onboarding`。
-- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards），e2e 用它断言守卫。
+- `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。
+- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm.provider`、`dream`（`memory_md_exists` / `pinned_md_exists` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
+- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）以及手动 `dream` 的行数/字符数/护栏警告摘要，e2e 用它断言守卫。
 - 评测基础设施 `eval/` 见 [evaluation.md](./evaluation.md) 与 [eval/README.md](../eval/README.md)。
+
+## 12. L3 Dreaming（`src/dream/`，Phase 1）
+
+- **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）。
+- **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）与上一版 `MEMORY.md`（≤6000 字）。
+- **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId` 与 `PINNED.md` SHA-256 均未变化 → `up_to_date`。
+- **确定性护栏**（`src/dream/guard.ts`）：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ `max_lines`（默认 120，夹取 `[30, 300]`）与 `max_chars`（默认 6000，夹取 `[1000, 20000]`）硬截断（优先保留兜底块）。
+- **落盘与清理**：非 `dry_run` 时通过 `atomicWriteFileSync` 原子写入 `.smemory/MEMORY.md`，更新 `dream_last_*` meta，记录 `metrics(kind='dream')` 与 `jobs(kind='dream')`；`clear_project` 删除 `MEMORY.md` 与 `dream_last_*` meta，绝不删除人工维护的 `PINNED.md`。
+- **后续规划（Phase 2）**：L2 主题文档 `wiki/*.md` 与低频自动触发阈值。

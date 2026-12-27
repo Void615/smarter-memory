@@ -1,5 +1,5 @@
 export interface LLMRequest {
-  purpose: 'deposit_extract' | 'deposit_reconcile' | 'judge_rerank' | string;
+  purpose: 'deposit_extract' | 'deposit_reconcile' | 'judge_rerank' | 'dream_l3' | string;
   system: string;
   prompt: string;
   outputSchema: Record<string, unknown>;

@@ -1,4 +1,5 @@
 import { clip, estimateTokens, normalizeErrorText, uniq } from '../util';
+import { DREAM_TAGS } from '../dream/prompts';
 import { extractTagged, TAGS } from './prompts';
 import { LLMRequest, LLMResult, LLMRunner } from './runner';
 
@@ -213,6 +214,114 @@ function mockReconcile(prompt: string): { operations: any[] } {
   return { operations: [] };
 }
 
+interface ParsedDreamItem {
+  id: string;
+  page: string;
+  protection: number;
+  title: string;
+  summary: string;
+}
+
+function parseDreamItems(block: string): ParsedDreamItem[] {
+  if (!block || block === '（无）') return [];
+  const out: ParsedDreamItem[] = [];
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.trim();
+    const m = /^-\s*\[(itm_[a-zA-Z0-9]+)\]\s*\(([^)]*)\)\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const id = m[1];
+    const meta = m[2];
+    const rest = m[3];
+    const page = /page=([a-zA-Z0-9_-]+)/.exec(meta)?.[1] ?? 'nav';
+    const protection = Number(/protection=(\d+)/.exec(meta)?.[1] ?? 0);
+    const sep = rest.indexOf(' :: ');
+    const title = (sep >= 0 ? rest.slice(0, sep) : rest).trim();
+    const summary = sep >= 0 ? rest.slice(sep + 4).trim() : '';
+    out.push({ id, page, protection, title, summary });
+  }
+  return out;
+}
+
+function mockDream(prompt: string): { memory_md: string; cited_item_ids: string[]; summary: string } {
+  const projectLine = /^PROJECT:\s*(.+)$/m.exec(prompt)?.[1]?.trim() ?? 'project';
+  const pinnedBlock = extractTagged(prompt, DREAM_TAGS.PINNED_OPEN, DREAM_TAGS.PINNED_CLOSE);
+  const pagesBlock = extractTagged(prompt, DREAM_TAGS.PAGES_OPEN, DREAM_TAGS.PAGES_CLOSE);
+  const itemsBlock = extractTagged(prompt, DREAM_TAGS.L1_ITEMS_OPEN, DREAM_TAGS.L1_ITEMS_CLOSE);
+
+  const items = parseDreamItems(itemsBlock);
+  const hasPinned = Boolean(pinnedBlock && pinnedBlock !== '（无）');
+  const cited: string[] = [];
+  const cite = (it: ParsedDreamItem): string => {
+    if (!cited.includes(it.id)) cited.push(it.id);
+    const tag = it.protection >= 2 ? '（人工锁定）' : it.protection === 1 ? '（Agent 纠偏）' : '';
+    const detail = it.summary ? `：${clip(it.summary, 90)}` : '';
+    return `- [${it.id}] ${it.title}${tag}${detail}`;
+  };
+
+  const navItems = items.filter((i) => i.page === 'nav');
+  const coreItems = items.filter((i) => i.protection >= 1 || i.page === 'convention');
+  const pitfallEnvItems = items.filter((i) => i.page === 'pitfall' || i.page === 'environment');
+  const recentItems = items.filter((i) => i.page === 'recent' || i.page === 'experience');
+
+  const lines: string[] = [`# ${projectLine} · MEMORY.md`, ''];
+
+  lines.push('## 项目脉络');
+  if (navItems.length > 0) {
+    for (const it of navItems.slice(0, 6)) lines.push(cite(it));
+  } else {
+    lines.push('- 项目核心事实已收录于 `.smemory/memory.db`，可通过 MCP 工具按页查阅。');
+  }
+  lines.push('');
+
+  if (hasPinned || coreItems.length > 0) {
+    lines.push('## 核心红线与约定');
+    if (hasPinned) {
+      for (const pl of pinnedBlock.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12)) {
+        lines.push(pl.startsWith('-') ? pl : `- ${pl}`);
+      }
+    }
+    for (const it of coreItems.slice(0, 16)) {
+      lines.push(cite(it));
+    }
+    lines.push('');
+  }
+
+  if (pitfallEnvItems.length > 0) {
+    lines.push('## 高频避坑与环境');
+    for (const it of pitfallEnvItems.slice(0, 10)) {
+      lines.push(cite(it));
+    }
+    lines.push('');
+  }
+
+  if (recentItems.length > 0) {
+    lines.push('## 近期主线');
+    for (const it of recentItems.slice(0, 8)) {
+      lines.push(cite(it));
+    }
+    lines.push('');
+  }
+
+  lines.push('## L1 页目录速查');
+  if (pagesBlock && pagesBlock !== '（无）') {
+    const activePages = pagesBlock
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('-') && !/active=0\b/.test(l));
+    if (activePages.length > 0) {
+      for (const p of activePages.slice(0, 12)) lines.push(p);
+    } else {
+      lines.push('- 暂无活跃 L1 页面。');
+    }
+  } else {
+    lines.push('- 细节请先调用 `memory_pages` 查看目录，再调用 `memory_search` 页内检索。');
+  }
+  lines.push('- 细节下钻：先 `memory_pages` 看目录，再 `memory_search(page, query)` 精确检索。');
+
+  const summary = `已整合 ${items.length} 条 L1 活跃条目${hasPinned ? '与 PINNED.md' : ''}，引用 ${cited.length} 条核心记录`;
+  return { memory_md: lines.join('\n').trim(), cited_item_ids: cited, summary };
+}
+
 /**
  * Deterministic offline runner used for tests and for environments without a logged-in Codex.
  * It never calls the network: outputs are derived purely from the prompt content.
@@ -228,6 +337,8 @@ export class MockRunner implements LLMRunner {
       json = mockExtract(m?.[1] ?? 'nav', req.prompt);
     } else if (req.purpose === 'deposit_reconcile') {
       json = mockReconcile(req.prompt);
+    } else if (req.purpose === 'dream_l3') {
+      json = mockDream(req.prompt);
     } else {
       json = {};
     }
