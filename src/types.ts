@@ -36,10 +36,39 @@ export interface MemoryConfigLimits {
 }
 
 export interface DreamConfig {
+  /** Whether low-frequency background auto-triggering is enabled (default true). */
+  enabled?: boolean;
+  /** Minimum revision delta since last dream before deposit auto-triggers (default 5, clamped [1, 100]). */
+  min_changes?: number;
+  /** Minimum cooldown ms between auto-triggered dream runs on deposit (default 1_800_000, clamped [0, 86_400_000]). */
+  cooldown_ms?: number;
   /** Hard line budget for L3 MEMORY.md (default 120, clamped [30, 300]). */
   max_lines?: number;
   /** Hard character budget for L3 MEMORY.md (default 6000, clamped [1000, 20000]). */
   max_chars?: number;
+  /** Maximum active L2 topic wiki pages under .smemory/wiki/ (default 6, clamped [0, 20]). */
+  max_wiki_pages?: number;
+  /** Hard line budget per L2 topic wiki page (default 160, clamped [30, 400]). */
+  wiki_max_lines?: number;
+  /** Hard character budget per L2 topic wiki page (default 8000, clamped [1000, 30000]). */
+  wiki_max_chars?: number;
+}
+
+export interface WikiPageSummary {
+  slug: string;
+  title: string;
+  path: string;
+}
+
+export interface DreamWikiOpResult {
+  slug: string;
+  action: 'upsert' | 'archive';
+  title: string;
+  summary: string;
+  line_count: number;
+  char_count: number;
+  applied: boolean;
+  content?: string;
 }
 
 /** `.smemory/config.json` (project-level generation config). */
@@ -62,6 +91,8 @@ export interface DreamGuardReport {
   missing_protected_ids: string[];
   appended_protected_fallback: boolean;
   resurrected_invalidated_ids: string[];
+  dropped_wiki_ops: string[];
+  appended_wiki_index: boolean;
   warnings: string[];
 }
 
@@ -72,8 +103,11 @@ export interface DreamResult {
   skipped: boolean;
   skip_reason?: 'no_items' | 'up_to_date';
   memory_md_path: string;
+  wiki_dir: string;
   written: boolean;
   memory_md: string;
+  wiki_ops: DreamWikiOpResult[];
+  active_wiki_pages: WikiPageSummary[];
   summary: string;
   cited_item_ids: string[];
   input_counts: {

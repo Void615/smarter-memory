@@ -178,7 +178,7 @@ test('E2E 03 Stop hook before daemon exists: fail-open, silent, spools + lazily 
   assert.ok(deposited >= 1, 'spooled Stop session should be deposited');
 });
 
-test('E2E 04 bootstrap: cold start generates structured items page by page from config', () => {
+test('E2E 04 bootstrap: cold start generates structured items page by page from config and triggers auto-dream', async () => {
   const r = runCliJson(sb, ['bootstrap', '--k', '3']);
   assert.equal(r.project.name, path.basename(sb.projectDir));
   assert.equal(r.sessions_selected, 3);
@@ -193,6 +193,15 @@ test('E2E 04 bootstrap: cold start generates structured items page by page from 
   assert.equal(fs.existsSync(path.join(projectMemoryDir, 'runtime')), true);
   // no markdown projection anymore
   assert.equal(fs.existsSync(path.join(sb.home, 'projects')), false);
+
+  // Wait for background auto-dream triggered by bootstrap
+  await daemonCall(sb, 'drain', {}, 20_000);
+  assert.equal(fs.existsSync(path.join(projectMemoryDir, 'MEMORY.md')), true, 'bootstrap should auto-trigger L3 MEMORY.md');
+  assert.equal(
+    fs.existsSync(path.join(projectMemoryDir, 'wiki', 'project-architecture.md')),
+    true,
+    'dense multi-page bootstrap should synthesize L2 wiki',
+  );
 
   const list = runCliJson(sb, ['list']);
   const items = list.items as any[];
@@ -298,6 +307,8 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
     assert.ok(init.instructions.includes('memory_pages'));
     assert.ok(init.instructions.includes('memory_search'));
     assert.ok(init.instructions.includes('memory_edit'));
+    assert.ok(init.instructions.includes('.smemory/MEMORY.md'));
+    assert.ok(init.instructions.includes('.smemory/wiki/*.md'));
     const tools = await client.request('tools/list', {});
     assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_edit', 'memory_pages', 'memory_search']);
     const pagesTool = tools.result.tools.find((t: any) => t.name === 'memory_pages');
@@ -598,41 +609,50 @@ test('E2E 12 status metrics & pages: counts by page, metering, config source', (
   assert.ok(proj.counts.pitfall.invalidated >= 1, 'invalidated item is counted separately');
   assert.equal(proj.roots[0], sb.projectDir);
   assert.ok(proj.active >= 4 && proj.invalidated >= 1);
-  assert.equal(status.dream.memory_md_exists, false);
+  assert.equal(status.dream.auto_enabled, true);
+  assert.equal(status.dream.memory_md_exists, true);
+  assert.ok(status.dream.wiki_pages.some((w: any) => w.slug === 'project-architecture'));
 });
 
-test('E2E 12b dream: CLI dry-run previews, dream writes L3 MEMORY.md, status & up_to_date work', async () => {
+test('E2E 12b dream: CLI dry-run previews L2+L3, PINNED.md triggers regen, status & up_to_date work', async () => {
   const memoryMdPath = path.join(projectMemoryDir, 'MEMORY.md');
+  const wikiPath = path.join(projectMemoryDir, 'wiki', 'project-architecture.md');
   const pinnedMdPath = path.join(projectMemoryDir, 'PINNED.md');
   fs.writeFileSync(pinnedMdPath, '# 置顶规则\n- 严禁绕过确定性护栏\n', 'utf8');
 
-  // dry-run previews without writing MEMORY.md
+  // dry-run previews both MEMORY.md and L2 wiki without overwriting disk with PINNED content
   const dry = runCliJson(sb, ['dream', '--dry-run']);
   assert.equal(dry.dry_run, true);
   assert.equal(dry.written, false);
   assert.equal(dry.skipped, false);
   assert.equal(dry.input_counts.has_pinned, true);
   assert.ok(dry.memory_md.includes(convId), 'human-locked item should appear in preview');
-  assert.equal(fs.existsSync(memoryMdPath), false);
+  assert.ok(dry.wiki_ops.some((o: any) => o.slug === 'project-architecture' && o.action === 'upsert' && o.content));
+  assert.equal(fs.readFileSync(memoryMdPath, 'utf8').includes('严禁绕过确定性护栏'), false);
 
-  // human-readable dry-run shows preview block
+  // human-readable dry-run shows preview blocks
   const dryText = runCli(sb, ['dream', '--dry-run']);
   assert.equal(dryText.status, 0);
   assert.match(dryText.stdout, /--- MEMORY\.md preview ---/);
+  assert.match(dryText.stdout, /--- wiki\/project-architecture\.md preview ---/);
 
-  // real dream writes MEMORY.md and updates status
+  // real dream regenerates MEMORY.md + L2 wiki and updates status
   const real = runCliJson(sb, ['dream']);
   assert.equal(real.dry_run, false);
   assert.equal(real.written, true);
   assert.equal(real.skipped, false);
   assert.ok(fs.existsSync(memoryMdPath));
+  assert.ok(fs.existsSync(wikiPath));
   const disk = fs.readFileSync(memoryMdPath, 'utf8');
   assert.ok(disk.includes('严禁绕过确定性护栏'));
   assert.ok(disk.includes(convId));
+  assert.ok(disk.includes('.smemory/wiki/project-architecture.md'));
 
   const status = runCliJson(sb, ['status']);
+  assert.equal(status.dream.auto_enabled, true);
   assert.equal(status.dream.memory_md_exists, true);
   assert.equal(status.dream.pinned_md_exists, true);
+  assert.ok(status.dream.wiki_pages.some((w: any) => w.slug === 'project-architecture'));
   assert.ok(status.dream.last_run_at);
   assert.ok(typeof status.dream.last_revision_id === 'number' && status.dream.last_revision_id > 0);
 
@@ -642,7 +662,7 @@ test('E2E 12b dream: CLI dry-run previews, dream writes L3 MEMORY.md, status & u
   assert.equal(again.skip_reason, 'up_to_date');
 
   // Daemon RPC clear_project behavior is covered in unit test; here just verify recent_jobs includes dream
-  const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 10 });
+  const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 15 });
   assert.ok(recent.jobs.some((j: any) => j.kind === 'dream' && j.status === 'done'));
 });
 

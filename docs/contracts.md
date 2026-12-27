@@ -9,7 +9,8 @@
 | --- | --- |
 | `<projectRoot>/.smemory/config.json` | 项目级生成配置（页 / 字段 / 规则 / prompt / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化 |
 | `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
-| `<projectRoot>/.smemory/MEMORY.md` | L3 顶层工作雷达（由 `smarter-memory dream` 单向派生，严格受行数/字符数硬上限约束） |
+| `<projectRoot>/.smemory/MEMORY.md` | L3 顶层工作雷达（由 `smarter-memory dream` 或后台自动触发单向派生，严格受行数/字符数硬上限约束） |
+| `<projectRoot>/.smemory/wiki/*.md` | L2 主题知识表征（按真实模块/问题域自然涌现，禁止镜像 L1 页 ID，单向派生） |
 | `<projectRoot>/.smemory/PINNED.md` | 可选：人类只写、机器只读的永久置顶背景/红线（作为 Dreaming 最高权威输入，`clear` 绝不删除） |
 | `<projectRoot>/.smemory/runtime/` | `daemon.pid`、`daemon.log` |
 | `<projectRoot>/.smemory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
@@ -26,7 +27,16 @@
 {
   "version": 1,                         // 可选，规范化后恒为 1
   "limits": { "title_max": 60, "field_max": 400 },   // 可选；夹取：title_max 8..200，field_max 20..4000
-  "dream": { "max_lines": 120, "max_chars": 6000 },  // 可选；夹取：max_lines 30..300，max_chars 1000..20000
+  "dream": {                            // 可选，均为缺省默认与夹取上限
+    "enabled": true,                    // 后台低频自动触发开关（SMARTER_MEMORY_DREAM_AUTO=0 可全局关闭）
+    "min_changes": 5,                   // deposit 后触发最小修订增量，夹取 1..100
+    "cooldown_ms": 1800000,             // deposit 后触发冷却时间 ms，夹取 0..86400000
+    "max_lines": 120,                   // L3 MEMORY.md 最大行数，夹取 30..300
+    "max_chars": 6000,                  // L3 MEMORY.md 最大字符数，夹取 1000..20000
+    "max_wiki_pages": 6,                // L2 wiki/*.md 最大活跃篇数，夹取 0..20
+    "wiki_max_lines": 160,              // 单篇 wiki 最大行数，夹取 30..400
+    "wiki_max_chars": 8000              // 单篇 wiki 最大字符数，夹取 1000..30000
+  },
   "prompts": {                          // 可选，全局 prompt 模板覆盖
     "extract":   "…… {{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}",
     "reconcile": "…… {{ops}} ……"
@@ -80,7 +90,7 @@
 | --- | --- | --- |
 | `init` | 写默认 9 页配置（已存在不覆盖） | `{project_root, config_path, created, source, pages:[id]}` |
 | `bootstrap [--k N] [--session ID]` | 冷启：取最近 N 个会话（默认 `SMARTER_MEMORY_K=5`）逐页生成 | `BootstrapResult`（见 §7） |
-| `dream [--dry-run] [--force]` | Phase 1 离线整合：从 L1 条目与可选 `PINNED.md` 单向生成有界 L3 `.smemory/MEMORY.md`（`--dry-run` 仅预览不落盘；`--force` 忽略 `up_to_date` 跳过） | `DreamResult`（见 §7） |
+| `dream [--dry-run] [--force]` | L2/L3 离线整合：从 L1 条目与可选 `PINNED.md` 单向生成有界 L3 `.smemory/MEMORY.md` 与 L2 `.smemory/wiki/*.md`（`--dry-run` 仅预览不落盘；`--force` 忽略 `up_to_date` 跳过） | `DreamResult`（见 §7） |
 | `status` | daemon + 项目 + 页目录 + 计量 | `StatusResult` |
 | `pages` | 页目录 | `{project_key, config_source, pages:[{page,title,description,fields,count}]}` |
 | `list [--page ID] [--all]` | 列条目（默认 active；`--all` 含 invalidated；未知页退出≠0） | `{project, count, items:[ItemRecord]}` |
@@ -129,14 +139,14 @@
 | `ping` | — | `{pong:true, pid, uptime_ms}` |
 | `hook` | Stop payload | `{event, project_key, hit:false, note, server_ms}` |
 | `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, dream?:DreamStatus, onboarding}` |
-| `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, written, memory_md, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
+| `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `{project_key, config_source, pages:[PageCatalogEntry]}` |
 | `memory_search` | `{page, query, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误） |
 | `memory_edit` | `{id, title?, fields?, reason?, actor?}`（`actor='human'` 为 CLI；否则 agent） | `{item, protection}` |
 | `list_items` | `{page?, all?}` | `{project, count, items}` |
 | `show_item` | `{item_id}` | `{item, page: PageDef\|null, latest_source, revisions}` |
 | `recent_jobs` | `{limit?}`（默认 20，上限 100） | `{project, jobs:[{id,kind,session_id,status,created_at,finished_at,error,result}]}`；按 id 倒序；`result` 为 `jobs.payload.result`（完成时才有，否则 null） |
-| `clear_project` | — | `{project_key, cleared_items}`（同时清理 `dream_last_*` meta 并删除派生 `MEMORY.md`，绝不删除 `PINNED.md`） |
+| `clear_project` | — | `{project_key, cleared_items}`（同时清理 `dream_last_*` meta 并删除派生 `MEMORY.md` 与 `wiki/*.md` 及空 `wiki/` 目录，绝不删除 `PINNED.md`） |
 | `bootstrap` | `{k?, cwd?}` | `BootstrapResult`（`DepositSummary` + `project:{project_key,name}`）：`{project_key, kind, sessions_selected, sessions_processed, sessions_skipped:[{session_id,reason}], stage1:[{session_id,original_chars,kept_chars,reduction_ratio}], pages:[PageTrace], totals:{created,updated,invalidated,skipped,guards,llm_calls,tokens_in,tokens_out}, note?}` |
 | `metrics` | — | `MetricsSummary` |
 | `drain` | — | 等待当前 queued/running job 完成 → `{drained:true}` |
@@ -189,6 +199,7 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_START_WAIT_MS` | `2500` | 懒启动 daemon 等待上限 |
 | `SMARTER_MEMORY_K` | `5` | bootstrap 默认会话数 |
 | `SMARTER_MEMORY_SEARCH_LIMIT` | `5` | memory_search 默认 limit |
+| `SMARTER_MEMORY_DREAM_AUTO` | `1` | 后台低频自动 Dreaming 开关（`0` / `false` 关闭） |
 | `SMARTER_MEMORY_INTERNAL` | — | 内部子进程防递归标记（`codex exec` 子进程内设为 1） |
 | `SMARTER_MEMORY_DEBUG` | — | 仅透传（未接线） |
 

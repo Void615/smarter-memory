@@ -10,6 +10,7 @@ export const RULE_MARKER = 'smarter-memory-managed-rule';
  */
 export const RECALL_INSTRUCTIONS = [
   '使用 Smarter Memory（项目本地 `.smemory/`）时遵守以下流程：',
+  '- 若项目内存在 `.smemory/MEMORY.md`（以及 `.smemory/wiki/*.md`），优先用原生读文件工具快速建立项目整体上下文，再按需下钻到结构化条目。',
   '- 开始或续做任务遇到不熟悉的模块/入口、项目约定、历史避坑、近期决策或环境限制时，先调用 `memory_pages` 查看页目录（跳过 `count=0` 的页），再按页调用 `memory_search(page, query)` 检索；引用条目时带上 `id`。',
   '- 真相优先级：当前代码与测试 > 用户明确指令 > 记忆；行动前先用当前代码/命令核对记忆是否仍然成立。',
   '- 发现条目过时或与当前代码/用户指令冲突时，调用 `memory_edit` 就地纠偏并填写 `reason`（说明依据），不要默默忽略。',

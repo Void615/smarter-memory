@@ -6,7 +6,7 @@
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · macOS / Linux / Windows · 单 npm 包 · 全本地
 
-> **当前版本**：`0.1.0-alpha.2`（npm `@alpha` 预发版）——已完成 **L1 结构化事实层**、**Codex + Antigravity 双宿主适配**、**Windows 原生支持**、**同源浅召回引导 + 双 Skill** 与 **交互式 TUI**；未发版分支（`[Unreleased]`）已落地 **Phase 1 L3 `MEMORY.md` Dreaming**（`smarter-memory dream` 预览），L2 `wiki/*.md` 与自动触发属 Phase 2 规划。
+> **当前版本**：`0.1.0-alpha.2`（npm `@alpha` 预发版）——已完成 **L1 结构化事实层**、**Codex + Antigravity 双宿主适配**、**Windows 原生支持**、**同源浅召回引导 + 双 Skill** 与 **交互式 TUI**；未发版分支（`[Unreleased]`）已落地 **Phase 1–2 L2/L3 Dreaming**（`.smemory/MEMORY.md` + `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）。
 > **安装**：`npm install -g smarter-memory@alpha`（或从源码 `npm install && npm run build && npm link`）。
 
 ---
@@ -16,7 +16,7 @@
 | 主打能力 | 对你意味着什么 |
 | --- | --- |
 | **跨宿主共享项目记忆（Codex + Antigravity）** | 一份 `<project>/.smemory/` 由 Codex 和 Antigravity 共用：在 Codex 里沉淀的约定和避坑，切到 Antigravity 里直接可查可改；Codex 增量安装（可逆），Antigravity 走原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`），绝不碰项目仓库代码与 `.gitignore` |
-| **分层记忆架构（L1 账本已落地 · L2/L3 Dreaming 规划中）** | 不同层级角色、形态、粒度各司其职：L1 SQLite 负责高保真、长尾检索、热度统计与防回滚锁；规划中的 L2 专题 Markdown 与 L3 有界 `MEMORY.md` 由离线 Dreaming 单向整合，以 L1 锁与作废黑名单作护栏，兼顾“全局心智”与“长尾不丢” |
+| **分层记忆架构（L1 账本 + L2/L3 Dreaming 已落地）** | 不同层级角色、形态、粒度各司其职：L1 SQLite 负责高保真、长尾检索、热度统计与防回滚锁；L2 专题 Markdown（`.smemory/wiki/*.md`）与 L3 有界 `MEMORY.md` 由低频后台 Dreaming 单向整合，以 L1 锁与作废黑名单作护栏，兼顾“全局心智”与“长尾不丢” |
 | **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.json`，生成 prompt、JSON Schema、字段校验、0-LLM 信号门控全部单一来源派生；改配置即时生效，无需重启 daemon |
 | **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `Stop` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
 | **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
@@ -32,8 +32,8 @@ Smarter Memory 的核心观点是：**不同层级的记忆不是谁替代谁，
 | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl`） | 完整会话事件流；只读冷启与溯源 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | 高精度、可锁定的原子事实库 | `<project>/.smemory/memory.db`（可配页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实；供 Agent 精准召回与单条纠偏，同时作为上层 Dreaming 的**防回滚护栏与热度真源** | ✅ **已落地** |
-| **L2 · 主题知识表征** | 跨会话、跨页的连贯心智模型 | `<project>/.smemory/wiki/*.md`（按真实模块/问题域涌现，不按 9 页 1:1 投影） | 主题/模块级抽象；供人类直接阅读与 Agent 复杂任务深度参考 | 🔜 **规划** |
-| **L3 · 顶层工作雷达** | 极薄的开场全局地图与向下指针 | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 项目骨架 + 硬红线 + 当前主线 + 指向 L2/L1 的索引；供新会话开场快速建立视野 | 🧪 **Phase 1 已实现（手动 `dream` 预览）** |
+| **L2 · 主题知识表征** | 跨会话、跨页的连贯心智模型 | `<project>/.smemory/wiki/*.md`（按真实模块/问题域涌现，禁止 1:1 镜像 9 页） | 主题/模块级抽象；供人类直接阅读与 Agent 复杂任务深度参考 | 🧪 **Phase 2 已实现（[Unreleased]）** |
+| **L3 · 顶层工作雷达** | 极薄的开场全局地图与向下指针 | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 项目骨架 + 硬红线 + 当前主线 + 指向 L2/L1 的索引；供新会话开场快速建立视野 | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
 
 > 相比纯文本型 Native Memory，**L1 确定性账本**保证了两件关键事：**① 长尾细节永不因文档压缩而丢失**（淡出上层摘要的条目仍可由 `memory_search` 精准捞回）；**② 离线 Dreaming 有硬护栏**（L1 的 `protection=1/2` 锁与 `invalidated` 黑名单约束整合过程，不回滚人工意图、不复活过期结论）。
 
@@ -102,7 +102,7 @@ smarter-memory list [--page convention] [--all]        # 列条目（--all 含 i
 smarter-memory search <page> "关键词"                  # 页内检索（与 MCP memory_search 同源）
 smarter-memory show <item_id>                          # 条目 + 页字段定义 + 完整 revisions
 smarter-memory edit <item_id> --fields '{"rule":"…"}'  # 人工编辑 → protection=2
-smarter-memory dream [--dry-run] [--force]            # Phase 1：生成/预览 L3 .smemory/MEMORY.md
+smarter-memory dream [--dry-run] [--force]            # 整合/预览 L2 wiki/*.md + L3 MEMORY.md
 smarter-memory status | disable | enable
 smarter-memory clear --yes                             # 仅清空当前项目数据
 smarter-memory uninstall [--target all]                # 精确还原宿主配置与 Skill，保留项目记忆数据
@@ -137,9 +137,9 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
     ├── config.json          L1 页 / 字段 / 规则 / prompt（单一来源）
     ├── memory.db            L1 SQLite 真源（items / revisions / sessions / jobs / metrics）
     ├── runtime/ · spool/    Daemon pid / log 与断连兜底队列
-    ├── MEMORY.md   [Phase 1] L3 顶层工作雷达（`dream` 单向派生，严格有界）
-    ├── PINNED.md   [可选]    人类只写置顶红线（Dreaming 最高权威输入）
-    └── wiki/*.md   [Phase 2] L2 主题知识表征（Dreaming 跨页综合，规划中）
+    ├── MEMORY.md   [Unreleased] L3 顶层工作雷达（Dreaming 单向派生，严格有界）
+    ├── PINNED.md   [可选]       人类只写置顶红线（Dreaming 最高权威输入）
+    └── wiki/*.md   [Unreleased] L2 主题知识表征（Dreaming 跨页综合，禁止镜像 L1 页）
 
   L1 生成：Stop 入队 → Stage1 压缩 → 按页信号门控 → extract(→reconcile) → applyOps 防回滚守卫
   L1 召回：同源浅引导 → memory_pages（页目录）→ memory_search（页内 0-LLM 词法）→ memory_edit（只编辑）
@@ -176,10 +176,10 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 | **Windows 原生支持** | ✅ 已落地 | Named Pipe IPC、`src/platform.ts`、PowerShell Hook 语法、`codex exec` stdin 传参、MSIX Codex Desktop 自动探测、MCP annotations 与 `windows-latest` CI |
 | **评测基础设施（`eval/`）** | ✅ 已落地 | SWE-Bench-CL 序列 + 本地 Codex provider 复用 + `none / native / smarter-memory` 三条件 + 离线 smoke 与单测 |
 | **npm `@alpha` 发布** | ✅ `0.1.0-alpha.2` | 可通过 `npm install -g smarter-memory@alpha` 安装体验 |
-| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1 已实现 / Phase 2 规划 | Phase 1 已落地手动 `smarter-memory dream [--dry-run] [--force]` 生成有界 L3 `MEMORY.md`（支持 `PINNED.md` 与确定性护栏）；L2 `wiki/*.md` 与自动触发属 Phase 2 规划 |
+| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值且过冷却期）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
-- `npm test` **68/68 通过**（12 个单测文件 52 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
+- `npm test` **72/72 通过**（12 个单测文件 56 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
 - Windows 11 真机实测通过（MSIX `codex.exe` + 自定义本地网关全链路多轮沉淀、召回、编辑与防回滚）；
 - POSIX 离线演示 `bash scripts/demo.sh`、评测烟测 `npm run eval:smoke`（13/13）与评测单测 `npm run eval:test`（35/35）通过。
 
@@ -211,7 +211,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 ```bash
 npm install
 npm run build
-npm test            # 68 项：12 个单测文件（52 项）+ e2e.test.ts（16 步），约 6–15s
+npm test            # 72 项：12 个单测文件（56 项）+ e2e.test.ts（16 步），约 6–15s
 bash scripts/demo.sh # POSIX 离线演示
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

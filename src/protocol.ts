@@ -1,5 +1,5 @@
 import type { CodexProviderInfo } from './codex-config';
-import type { DepositSummary, MetricsSummary, PageCatalogEntry, SearchResult } from './types';
+import type { DepositSummary, MetricsSummary, PageCatalogEntry, SearchResult, WikiPageSummary } from './types';
 
 export interface DaemonRequest {
   id: number;
@@ -64,9 +64,11 @@ export type StatusResult = {
 };
 
 export interface DreamStatus {
+  auto_enabled: boolean;
   memory_md_exists: boolean;
   memory_md_path: string;
   pinned_md_exists: boolean;
+  wiki_pages: WikiPageSummary[];
   last_run_at: string | null;
   last_revision_id: number | null;
   last_summary: string | null;

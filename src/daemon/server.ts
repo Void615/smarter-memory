@@ -4,8 +4,8 @@ import * as path from 'node:path';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { depositSessions } from '../deposit/engine';
-import { runDream } from '../dream/engine';
-import { findPage, loadMemoryConfig } from '../memory-config';
+import { listWikiPages, runDream } from '../dream/engine';
+import { dreamLimits, findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
@@ -299,10 +299,13 @@ export class DaemonServer {
       },
       dream: (() => {
         const rawRev = this.store.getMeta('dream_last_revision_id');
+        const limits = dreamLimits(loaded.config);
         return {
+          auto_enabled: this.cfg.dreamAuto && limits.enabled,
           memory_md_exists: fileExists(this.cfg.memoryMdPath),
           memory_md_path: this.cfg.memoryMdPath,
           pinned_md_exists: fileExists(this.cfg.pinnedMdPath),
+          wiki_pages: listWikiPages(this.cfg.wikiDir),
           last_run_at: this.store.getMeta('dream_last_run_at'),
           last_revision_id: rawRev !== null && rawRev !== '' ? Number(rawRev) : null,
           last_summary: this.store.getMeta('dream_last_summary'),
@@ -414,10 +417,42 @@ export class DaemonServer {
       sessions,
       kind: 'bootstrap',
     });
+    const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
+    if (summary.sessions_processed > 0 && changed > 0) {
+      this.maybeEnqueueAutoDream(project.project_key, 'bootstrap', changed);
+    }
     return { ...summary, project: { project_key: project.project_key, name: project.name } };
   }
 
   // ----------------------------------------------------------------- dream
+  /** Enqueue a deduplicated background dream job when auto-trigger guards pass. */
+  maybeEnqueueAutoDream(projectKey: string, trigger: 'bootstrap' | 'deposit', changedCount: number): boolean {
+    if (!this.cfg.dreamAuto) return false;
+    const loaded = this.config();
+    const limits = dreamLimits(loaded.config);
+    if (!limits.enabled) return false;
+    if (changedCount <= 0) return false;
+
+    if (trigger === 'deposit') {
+      const latestRev = this.store.latestRevisionId(projectKey);
+      const lastDreamRev = Number(this.store.getMeta('dream_last_revision_id') ?? '0');
+      const delta = latestRev - lastDreamRev;
+      if (delta < limits.min_changes) return false;
+
+      const lastRunAt = this.store.getMeta('dream_last_run_at');
+      if (lastRunAt) {
+        const parsed = Date.parse(lastRunAt);
+        if (Number.isFinite(parsed) && nowMs() - parsed < limits.cooldown_ms) return false;
+      }
+    }
+
+    const enq = this.store.enqueueJob('dream', projectKey, null, { trigger, force: false });
+    if (!enq) return false;
+    this.lastEnqueueAt = nowMs();
+    this.kickWorker();
+    this.log(`auto-dream enqueued job=${enq.id} trigger=${trigger} project=${projectKey}`);
+    return true;
+  }
   private async handleDream(params: Record<string, unknown>): Promise<unknown> {
     const project = this.resolveProjectFromParams(params);
     return runDream({
@@ -540,9 +575,26 @@ export class DaemonServer {
   private handleClearProject(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
     const counts = this.store.deleteProjectData(project.project_key);
-    // Remove Dream-derived MEMORY.md, while NEVER deleting human-authored PINNED.md.
+    // Remove Dream-derived MEMORY.md and wiki/*.md, while NEVER deleting human-authored PINNED.md.
     try {
       if (fs.existsSync(this.cfg.memoryMdPath)) fs.unlinkSync(this.cfg.memoryMdPath);
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (fs.existsSync(this.cfg.wikiDir)) {
+        for (const entry of fs.readdirSync(this.cfg.wikiDir)) {
+          if (!entry.endsWith('.md')) continue;
+          try {
+            fs.unlinkSync(path.join(this.cfg.wikiDir, entry));
+          } catch {
+            /* ignore */
+          }
+        }
+        if (fs.readdirSync(this.cfg.wikiDir).length === 0) {
+          fs.rmdirSync(this.cfg.wikiDir);
+        }
+      }
     } catch {
       /* ignore */
     }
@@ -578,6 +630,44 @@ export class DaemonServer {
     const started = nowMs();
     try {
       const payload = safeJsonParse<Record<string, unknown>>(job.payload) ?? {};
+      if (job.kind === 'dream') {
+        const project = job.project_key ? this.resolveProjectFromParams({ cwd: this.cfg.projectRoot }) : this.project;
+        const res = await runDream({
+          cfg: this.cfg,
+          store: this.store,
+          runner: this.runner,
+          project,
+          dryRun: false,
+          force: Boolean(payload.force),
+          recordJob: false,
+        });
+        const wikiUpserted = res.wiki_ops.filter((o) => o.action === 'upsert' && o.applied).length;
+        const wikiArchived = res.wiki_ops.filter((o) => o.action === 'archive' && o.applied).length;
+        this.store.updateJob(job.id, {
+          status: 'done',
+          finished_at: nowMs(),
+          payload: JSON.stringify({
+            ...payload,
+            result: {
+              summary: res.summary,
+              line_count: res.guard.line_count,
+              char_count: res.guard.char_count,
+              wiki_upserted: wikiUpserted,
+              wiki_archived: wikiArchived,
+              active_wiki_count: res.active_wiki_pages.length,
+              warnings: res.guard.warnings,
+              tokens_in: res.tokens_in,
+              tokens_out: res.tokens_out,
+              skipped: res.skipped,
+              skip_reason: res.skip_reason ?? null,
+            },
+          }),
+        });
+        this.log(
+          `job ${job.id} dream done in ${nowMs() - started}ms: skipped=${res.skipped} lines=${res.guard.line_count} wiki=${res.active_wiki_pages.length}`,
+        );
+        return;
+      }
       if (job.kind !== 'deposit') throw new Error(`unsupported job kind: ${job.kind}`);
       const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
       const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : undefined;
@@ -611,6 +701,10 @@ export class DaemonServer {
           },
         }),
       });
+      const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
+      if (changed > 0) {
+        this.maybeEnqueueAutoDream(project.project_key, 'deposit', changed);
+      }
       this.log(
         `job ${job.id} deposit done in ${nowMs() - started}ms: created=${summary.totals.created} updated=${summary.totals.updated} skipped=${summary.sessions_skipped.length}`,
       );

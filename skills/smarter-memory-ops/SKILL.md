@@ -5,7 +5,7 @@ description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm
 
 # Smarter Memory（运维 · 从零到 Ready / CLI / 配置 / 排障）
 
-Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（SQLite 条目）、`runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
+Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（L1 SQLite 条目）、`wiki/*.md`（Dream 按需综合的 L2 专题文档）、`MEMORY.md`（Dream 提炼的 L3 顶层雷达）、可选人工维护的 `PINNED.md`（置顶规则，最高权威），以及 `runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
 - **Codex**：`~/.codex/hooks.json`（仅 Stop）、`~/.codex/config.toml` 的 MCP 托管块、`~/.codex/AGENTS.md` 浅召回指令托管块（可用 `--no-agents-md` 跳过），以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
 - **Antigravity**：原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（内含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`、`skills/`），不改用户已有配置。
 
@@ -119,13 +119,14 @@ smarter-memory bootstrap [--k N] [--session ID] [--cwd DIR]   # 非 TTY 的幂�
 ## 3. 查询、人工编辑与清理 CLI
 
 ```bash
-smarter-memory status [--json]                         # daemon 状态、每页计数、计量、config 来源
-smarter-memory pages [--json]                          # 页目录：id / 标题 / 用途 / 业务字段 / active 条数
+smarter-memory status [--json]                         # daemon 状态、每页计数、L2 wiki / L3 MEMORY.md 状态、计量、config 来源
+smarter-memory pages [--json]                          # 页目录：id / 标题 / 用途 / 业务字段 / active 条目数
 smarter-memory list [--page ID] [--all] [--json]       # 列条目；--all 含已作废
 smarter-memory show <item_id> [--json]                 # 条目 + 页字段定义 + revisions 全量修订
 smarter-memory search <page> "<query>" [--limit N] [--json]   # 页内检索（与 MCP memory_search 同实现）
 smarter-memory edit <item_id> [--title T] [--fields '{"字段":"值"}'] [--reason R] [--json]   # 人工编辑，protection=2
-smarter-memory clear --yes                             # 清空当前项目记忆（必须 --yes）
+smarter-memory dream [--dry-run] [--force] [--cwd DIR] [--json]  # 手动触发 L2 wiki/*.md 与 L3 MEMORY.md 整合（--dry-run 仅预览）
+smarter-memory clear --yes                             # 清空当前项目记忆与派生 MEMORY.md / wiki/*.md（保留 PINNED.md，必须 --yes）
 ```
 
 - 查询与编辑走同一个项目 daemon（每个项目根一个，空闲 60s 自动退出，首次访问懒启动）。
@@ -144,6 +145,10 @@ smarter-memory clear --yes                             # 清空当前项目记�
 | `pages[].signals[]` | 0-LLM 页门控的正则数组（JS `RegExp(..., 'i')`） | Stage1 事实包整段匹配（支持 `\n` 多行锚点）；全不命中 → 该页不调 LLM；**不写或全非法 → 该页恒运行** |
 | `pages[].prompt` | 页级提取提示词覆盖 | 优先级：页级 `prompt` > 全局 `prompts.extract` > 内置默认模板 |
 | `limits.title_max` / `limits.field_max` | 标题 / 单字段长度上限 | 默认 60 / 400；范围 8–200 / 20–4000；写入时截断 |
+| `dream.enabled` | 后台低频自动触发 Dream 开关 | 默认 `true`；`SMARTER_MEMORY_DREAM_AUTO=0` 可全局覆盖关闭 |
+| `dream.min_changes` / `dream.cooldown_ms` | `deposit` 后自动触发门槛与冷却期 | 默认 `5` 条修订 / `1800000` ms（30 分钟）；范围 1–100 / 0–86400000 |
+| `dream.max_lines` / `dream.max_chars` | L3 `MEMORY.md` 篇幅硬上限 | 默认 120 行 / 6000 字；范围 30–300 / 1000–20000 |
+| `dream.max_wiki_pages` / `wiki_max_lines` / `wiki_max_chars` | L2 `wiki/*.md` 数量与单篇上限 | 默认 6 篇 / 160 行 / 8000 字；范围 0–20 / 30–400 / 1000–30000 |
 | `prompts.extract` / `prompts.reconcile` | 全局提取 / 冲突消解模板 | 占位符：`{{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}`，reconcile 另有 `{{ops}}` |
 
 生效与回退规则：
@@ -164,7 +169,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 
 ## 6. 环境变量（按需）
 
-`SMARTER_MEMORY_HOME`（默认 `~/.smarter-memory`）、`SMARTER_MEMORY_AGENTS_HOME`（默认 `~/.agents`，Codex skill 安装根）、`SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME`、`SMARTER_MEMORY_CODEX_BIN`、`SMARTER_MEMORY_GEMINI_HOME`（默认 `~/.gemini`）、`SMARTER_MEMORY_AGY_BIN`（默认 `agy`）、`SMARTER_MEMORY_AGY_TIMEOUT_MS`（默认 180000）、`SMARTER_MEMORY_LLM=codex|agy|mock|auto`、`SMARTER_MEMORY_K`（默认 5）、`SMARTER_MEMORY_SEARCH_LIMIT`（默认 5）、`SMARTER_MEMORY_IDLE_TIMEOUT_MS`（默认 60000）、`SMARTER_MEMORY_SOCKET`、`SMARTER_MEMORY_DEBUG=1`。
+`SMARTER_MEMORY_HOME`（默认 `~/.smarter-memory`）、`SMARTER_MEMORY_AGENTS_HOME`（默认 `~/.agents`，Codex skill 安装根）、`SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME`、`SMARTER_MEMORY_CODEX_BIN`、`SMARTER_MEMORY_GEMINI_HOME`（默认 `~/.gemini`）、`SMARTER_MEMORY_AGY_BIN`（默认 `agy`）、`SMARTER_MEMORY_AGY_TIMEOUT_MS`（默认 180000）、`SMARTER_MEMORY_LLM=codex|agy|mock|auto`、`SMARTER_MEMORY_DREAM_AUTO=1|0`、`SMARTER_MEMORY_K`（默认 5）、`SMARTER_MEMORY_SEARCH_LIMIT`（默认 5）、`SMARTER_MEMORY_IDLE_TIMEOUT_MS`（默认 60000）、`SMARTER_MEMORY_SOCKET`、`SMARTER_MEMORY_DEBUG=1`。
 
 ## 7. 安全边界（必须遵守）
 

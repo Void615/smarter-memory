@@ -242,17 +242,28 @@ function parseDreamItems(block: string): ParsedDreamItem[] {
   return out;
 }
 
-function mockDream(prompt: string): { memory_md: string; cited_item_ids: string[]; summary: string } {
+interface MockWikiOp {
+  slug: string;
+  action: 'upsert' | 'archive';
+  title: string;
+  summary: string;
+  content: string;
+  cited_item_ids: string[];
+}
+
+function mockDream(prompt: string): { memory_md: string; wiki_ops: MockWikiOp[]; cited_item_ids: string[]; summary: string } {
   const projectLine = /^PROJECT:\s*(.+)$/m.exec(prompt)?.[1]?.trim() ?? 'project';
+  const maxWikiPages = Number(/max_wiki_pages=(\d+)/.exec(prompt)?.[1] ?? 6);
   const pinnedBlock = extractTagged(prompt, DREAM_TAGS.PINNED_OPEN, DREAM_TAGS.PINNED_CLOSE);
   const pagesBlock = extractTagged(prompt, DREAM_TAGS.PAGES_OPEN, DREAM_TAGS.PAGES_CLOSE);
   const itemsBlock = extractTagged(prompt, DREAM_TAGS.L1_ITEMS_OPEN, DREAM_TAGS.L1_ITEMS_CLOSE);
 
   const items = parseDreamItems(itemsBlock);
+  const uniquePages = new Set(items.map((i) => i.page));
   const hasPinned = Boolean(pinnedBlock && pinnedBlock !== '（无）');
   const cited: string[] = [];
-  const cite = (it: ParsedDreamItem): string => {
-    if (!cited.includes(it.id)) cited.push(it.id);
+  const cite = (it: ParsedDreamItem, list = cited): string => {
+    if (!list.includes(it.id)) list.push(it.id);
     const tag = it.protection >= 2 ? '（人工锁定）' : it.protection === 1 ? '（Agent 纠偏）' : '';
     const detail = it.summary ? `：${clip(it.summary, 90)}` : '';
     return `- [${it.id}] ${it.title}${tag}${detail}`;
@@ -262,6 +273,38 @@ function mockDream(prompt: string): { memory_md: string; cited_item_ids: string[
   const coreItems = items.filter((i) => i.protection >= 1 || i.page === 'convention');
   const pitfallEnvItems = items.filter((i) => i.page === 'pitfall' || i.page === 'environment');
   const recentItems = items.filter((i) => i.page === 'recent' || i.page === 'experience');
+
+  const wikiOps: MockWikiOp[] = [];
+  if (items.length >= 4 && uniquePages.size >= 2 && maxWikiPages > 0) {
+    const wikiCited: string[] = [];
+    const wikiLines: string[] = ['# 项目架构与工程约束', ''];
+    wikiLines.push('## 核心模块与入口');
+    if (navItems.length > 0) {
+      for (const it of navItems.slice(0, 6)) wikiLines.push(cite(it, wikiCited));
+    } else {
+      wikiLines.push('- 入口详情请通过 `memory_pages` + `memory_search` 按页下钻。');
+    }
+    if (coreItems.length > 0) {
+      wikiLines.push('', '## 工程约束与红线');
+      for (const it of coreItems.slice(0, 10)) wikiLines.push(cite(it, wikiCited));
+    }
+    if (pitfallEnvItems.length > 0) {
+      wikiLines.push('', '## 关键避坑与环境脉络');
+      for (const it of pitfallEnvItems.slice(0, 8)) wikiLines.push(cite(it, wikiCited));
+    }
+    if (recentItems.length > 0) {
+      wikiLines.push('', '## 演进决策');
+      for (const it of recentItems.slice(0, 6)) wikiLines.push(cite(it, wikiCited));
+    }
+    wikiOps.push({
+      slug: 'project-architecture',
+      action: 'upsert',
+      title: '项目架构与工程约束',
+      summary: '综合导航、约定与避坑的专题脉络',
+      content: wikiLines.join('\n').trim(),
+      cited_item_ids: wikiCited,
+    });
+  }
 
   const lines: string[] = [`# ${projectLine} · MEMORY.md`, ''];
 
@@ -302,6 +345,14 @@ function mockDream(prompt: string): { memory_md: string; cited_item_ids: string[
     lines.push('');
   }
 
+  if (wikiOps.length > 0) {
+    lines.push('## L2 专题文档');
+    for (const op of wikiOps) {
+      lines.push(`- .smemory/wiki/${op.slug}.md — ${op.title}`);
+    }
+    lines.push('');
+  }
+
   lines.push('## L1 页目录速查');
   if (pagesBlock && pagesBlock !== '（无）') {
     const activePages = pagesBlock
@@ -318,8 +369,8 @@ function mockDream(prompt: string): { memory_md: string; cited_item_ids: string[
   }
   lines.push('- 细节下钻：先 `memory_pages` 看目录，再 `memory_search(page, query)` 精确检索。');
 
-  const summary = `已整合 ${items.length} 条 L1 活跃条目${hasPinned ? '与 PINNED.md' : ''}，引用 ${cited.length} 条核心记录`;
-  return { memory_md: lines.join('\n').trim(), cited_item_ids: cited, summary };
+  const summary = `已整合 ${items.length} 条 L1 活跃条目${hasPinned ? '与 PINNED.md' : ''}，引用 ${cited.length} 条核心记录${wikiOps.length ? `，更新 ${wikiOps.length} 篇 L2 专题` : ''}`;
+  return { memory_md: lines.join('\n').trim(), wiki_ops: wikiOps, cited_item_ids: cited, summary };
 }
 
 /**

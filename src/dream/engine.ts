@@ -1,13 +1,14 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { AppConfig } from '../config';
 import { LLMRunner } from '../llm/runner';
-import { dreamLimits, loadMemoryConfig } from '../memory-config';
+import { DEFAULT_PAGES, dreamLimits, loadMemoryConfig } from '../memory-config';
 import { listPageCatalog } from '../recall';
 import { Store } from '../store/store';
-import { DreamGuardReport, DreamResult, ResolvedProject } from '../types';
-import { atomicWriteFileSync, nowMs, safeJsonParse, sha256 } from '../util';
-import { applyDreamGuards } from './guard';
-import { buildDreamPrompt, DREAM_OUTPUT_SCHEMA } from './prompts';
+import { DreamGuardReport, DreamResult, DreamWikiOpResult, ResolvedProject, WikiPageSummary } from '../types';
+import { atomicWriteFileSync, ensureDir, isPathWithin, nowMs, safeJsonParse, sha256 } from '../util';
+import { applyDreamGuards, applyWikiGuards, RawDreamWikiOp } from './guard';
+import { buildDreamPrompt, DREAM_OUTPUT_SCHEMA, ExistingWikiPage } from './prompts';
 
 export interface RunDreamOptions {
   cfg: AppConfig;
@@ -16,6 +17,7 @@ export interface RunDreamOptions {
   project: ResolvedProject;
   dryRun?: boolean;
   force?: boolean;
+  recordJob?: boolean;
 }
 
 function readTextIfExists(filePath: string): { exists: boolean; content: string } {
@@ -25,6 +27,61 @@ function readTextIfExists(filePath: string): { exists: boolean; content: string 
   } catch {
     return { exists: false, content: '' };
   }
+}
+
+function extractWikiTitle(slug: string, content: string): string {
+  const m = /^#\s+(.+)$/m.exec(content);
+  return m?.[1]?.trim() || slug;
+}
+
+export function listWikiPages(wikiDir: string): WikiPageSummary[] {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(wikiDir);
+  } catch {
+    return [];
+  }
+  const pages: WikiPageSummary[] = [];
+  for (const name of entries) {
+    if (!name.endsWith('.md')) continue;
+    const slug = name.slice(0, -3);
+    const fullPath = path.join(wikiDir, name);
+    try {
+      const st = fs.statSync(fullPath);
+      if (!st.isFile()) continue;
+      const content = fs.readFileSync(fullPath, 'utf8').replace(/\r\n/g, '\n');
+      pages.push({ slug, title: extractWikiTitle(slug, content), path: fullPath });
+    } catch {
+      /* ignore unreadable entries */
+    }
+  }
+  return pages.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
+function readExistingWikiWithContent(wikiDir: string): Array<ExistingWikiPage & { path: string; content: string }> {
+  const summaries = listWikiPages(wikiDir);
+  const out: Array<ExistingWikiPage & { path: string; content: string }> = [];
+  for (const s of summaries) {
+    const res = readTextIfExists(s.path);
+    if (!res.exists) continue;
+    const trimmed = res.content.trimEnd();
+    out.push({
+      slug: s.slug,
+      title: s.title,
+      path: s.path,
+      content: trimmed,
+      line_count: trimmed.length === 0 ? 0 : trimmed.split('\n').length,
+      char_count: trimmed.length,
+      excerpt: trimmed,
+    });
+  }
+  return out;
+}
+
+function computeWikiStateHash(pages: Array<{ slug: string; content: string }>): string {
+  if (!pages.length) return '';
+  const sorted = [...pages].sort((a, b) => a.slug.localeCompare(b.slug));
+  return sha256(sorted.map((p) => `${p.slug}:${sha256(p.content)}`).join('\n'));
 }
 
 function emptyGuardReport(md: string): DreamGuardReport {
@@ -37,11 +94,16 @@ function emptyGuardReport(md: string): DreamGuardReport {
     missing_protected_ids: [],
     appended_protected_fallback: false,
     resurrected_invalidated_ids: [],
+    dropped_wiki_ops: [],
+    appended_wiki_index: false,
     warnings: [],
   };
 }
 
-function parseDreamOutput(json: unknown, raw: string): { memory_md: string; cited_item_ids: string[]; summary: string } {
+function parseDreamOutput(
+  json: unknown,
+  raw: string,
+): { memory_md: string; wiki_ops: RawDreamWikiOp[]; cited_item_ids: string[]; summary: string } {
   let obj: Record<string, unknown> | undefined;
   if (json && typeof json === 'object' && !Array.isArray(json)) {
     obj = json as Record<string, unknown>;
@@ -54,6 +116,9 @@ function parseDreamOutput(json: unknown, raw: string): { memory_md: string; cite
 
   const memoryMd =
     typeof obj?.memory_md === 'string' && obj.memory_md.trim().length > 0 ? obj.memory_md : raw.trim();
+  const wikiOps: RawDreamWikiOp[] = Array.isArray(obj?.wiki_ops)
+    ? obj.wiki_ops.filter((x): x is RawDreamWikiOp => Boolean(x && typeof x === 'object' && !Array.isArray(x)))
+    : [];
   const citedItemIds = Array.isArray(obj?.cited_item_ids)
     ? Array.from(new Set(obj.cited_item_ids.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
     : [];
@@ -62,17 +127,19 @@ function parseDreamOutput(json: unknown, raw: string): { memory_md: string; cite
       ? obj.summary.trim()
       : '已生成 L3 项目工作雷达 MEMORY.md';
 
-  return { memory_md: memoryMd, cited_item_ids: citedItemIds, summary };
+  return { memory_md: memoryMd, wiki_ops: wikiOps, cited_item_ids: citedItemIds, summary };
 }
 
 /**
- * Phase 1 Dreaming: synthesize bounded L3 `<project>/.smemory/MEMORY.md`
+ * Phase 2 Dreaming: synthesize bounded L3 `<project>/.smemory/MEMORY.md`
+ * and organically emerging L2 `<project>/.smemory/wiki/<slug>.md` topic documents
  * from L1 SQLite items and optional `<project>/.smemory/PINNED.md`.
  */
 export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   const started = nowMs();
   const dryRun = Boolean(opts.dryRun);
   const force = Boolean(opts.force);
+  const recordJob = opts.recordJob !== false;
   const { cfg, store, runner, project } = opts;
 
   const loaded = loadMemoryConfig(cfg.projectRoot);
@@ -93,6 +160,14 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   const previous = readTextIfExists(cfg.memoryMdPath);
   const hadPrevious = previous.exists;
 
+  const existingWiki = readExistingWikiWithContent(cfg.wikiDir);
+  const existingWikiSummaries: WikiPageSummary[] = existingWiki.map((w) => ({
+    slug: w.slug,
+    title: w.title,
+    path: w.path,
+  }));
+  const wikiStateHash = computeWikiStateHash(existingWiki);
+
   const inputCounts = {
     active: activeItems.length,
     protected_human: protectedHumanItems.length,
@@ -110,8 +185,11 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
       skipped: true,
       skip_reason: 'no_items',
       memory_md_path: cfg.memoryMdPath,
+      wiki_dir: cfg.wikiDir,
       written: false,
       memory_md: '',
+      wiki_ops: [],
+      active_wiki_pages: existingWikiSummaries,
       summary: '无可用 L1 条目且无 PINNED.md，跳过生成',
       cited_item_ids: [],
       input_counts: inputCounts,
@@ -125,6 +203,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
 
   const lastRevStr = store.getMeta('dream_last_revision_id');
   const lastPinnedHash = store.getMeta('dream_last_pinned_hash') ?? '';
+  const lastWikiHash = store.getMeta('dream_last_wiki_hash') ?? '';
   const isUpToDate =
     !force &&
     !dryRun &&
@@ -132,7 +211,8 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     lastRevStr !== null &&
     lastRevStr !== '' &&
     Number(lastRevStr) === latestRevisionId &&
-    lastPinnedHash === pinnedHash;
+    lastPinnedHash === pinnedHash &&
+    lastWikiHash === wikiStateHash;
 
   if (isUpToDate) {
     const existingMd = previous.content.trimEnd();
@@ -143,8 +223,11 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
       skipped: true,
       skip_reason: 'up_to_date',
       memory_md_path: cfg.memoryMdPath,
+      wiki_dir: cfg.wikiDir,
       written: false,
       memory_md: existingMd,
+      wiki_ops: [],
+      active_wiki_pages: existingWikiSummaries,
       summary: store.getMeta('dream_last_summary') ?? 'MEMORY.md 已是最新，跳过重新生成',
       cited_item_ids: [],
       input_counts: inputCounts,
@@ -157,6 +240,11 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   }
 
   const catalog = listPageCatalog(store, loaded.config, project.project_key);
+  const disallowedSlugs = new Set<string>([
+    ...DEFAULT_PAGES.map((p) => p.id.toLowerCase()),
+    ...loaded.config.pages.map((p) => p.id.toLowerCase()),
+  ]);
+
   const { system, prompt } = buildDreamPrompt({
     projectName: project.name,
     projectKey: project.project_key,
@@ -165,8 +253,13 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     catalog,
     pinnedMd: hasPinned ? pinned.content : '',
     previousMemoryMd: hadPrevious ? previous.content : '',
+    existingWikiPages: existingWiki,
     maxLines: limits.max_lines,
     maxChars: limits.max_chars,
+    maxWikiPages: limits.max_wiki_pages,
+    wikiMaxLines: limits.wiki_max_lines,
+    wikiMaxChars: limits.wiki_max_chars,
+    disallowedWikiSlugs: Array.from(disallowedSlugs).sort(),
   });
 
   const llmRes = await runner.run({
@@ -186,24 +279,112 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   });
 
   const parsed = parseDreamOutput(llmRes.json, llmRes.raw);
+  const wikiGuarded = applyWikiGuards(parsed.wiki_ops, {
+    existingPages: existingWiki.map((w) => ({ slug: w.slug, title: w.title })),
+    disallowedSlugs,
+    invalidatedItems,
+    maxWikiPages: limits.max_wiki_pages,
+    wikiMaxLines: limits.wiki_max_lines,
+    wikiMaxChars: limits.wiki_max_chars,
+  });
+
   const guarded = applyDreamGuards(parsed.memory_md, {
     protectedHumanItems,
     invalidatedItems,
+    activeWikiPages: wikiGuarded.finalActivePages,
     maxLines: limits.max_lines,
     maxChars: limits.max_chars,
   });
 
-  const activeIdSet = new Set(activeItems.map((i) => i.id));
-  const citedItemIds = parsed.cited_item_ids.filter((id) => activeIdSet.has(id));
-  const durationMs = Math.max(0, nowMs() - started);
+  // Merge wiki guard findings into the unified DreamGuardReport.
+  const combinedResurrected = Array.from(
+    new Set([...guarded.report.resurrected_invalidated_ids, ...wikiGuarded.resurrectedInvalidatedIds]),
+  );
+  const combinedReport: DreamGuardReport = {
+    ...guarded.report,
+    resurrected_invalidated_ids: combinedResurrected,
+    dropped_wiki_ops: wikiGuarded.droppedWikiOps,
+    warnings: [...wikiGuarded.warnings, ...guarded.report.warnings],
+  };
 
+  const activeIdSet = new Set(activeItems.map((i) => i.id));
+  const citedItemIds = Array.from(
+    new Set([
+      ...parsed.cited_item_ids,
+      ...wikiGuarded.upserts.flatMap((u) => u.cited_item_ids),
+    ]),
+  ).filter((id) => activeIdSet.has(id));
+
+  const durationMs = Math.max(0, nowMs() - started);
+  const wikiOpResults: DreamWikiOpResult[] = [];
   let written = false;
+
   if (!dryRun) {
+    // Execute archives first, strictly checking resolved path is inside cfg.wikiDir.
+    for (const arch of wikiGuarded.archives) {
+      const targetPath = path.resolve(cfg.wikiDir, `${arch.slug}.md`);
+      if (!isPathWithin(targetPath, cfg.wikiDir) || targetPath === path.resolve(cfg.wikiDir)) {
+        combinedReport.dropped_wiki_ops.push(`${arch.slug}:路径越界`);
+        combinedReport.warnings.push(`拒绝归档越界路径: ${arch.slug}`);
+        continue;
+      }
+      let removed = false;
+      try {
+        if (fs.existsSync(targetPath)) {
+          fs.unlinkSync(targetPath);
+          removed = true;
+        }
+      } catch {
+        /* ignore */
+      }
+      wikiOpResults.push({
+        slug: arch.slug,
+        action: 'archive',
+        title: arch.title,
+        summary: arch.summary,
+        line_count: 0,
+        char_count: 0,
+        applied: removed,
+      });
+    }
+
+    if (wikiGuarded.upserts.length > 0) {
+      ensureDir(cfg.wikiDir);
+    }
+    for (const up of wikiGuarded.upserts) {
+      const targetPath = path.resolve(cfg.wikiDir, `${up.slug}.md`);
+      if (!isPathWithin(targetPath, cfg.wikiDir) || targetPath === path.resolve(cfg.wikiDir)) {
+        combinedReport.dropped_wiki_ops.push(`${up.slug}:路径越界`);
+        combinedReport.warnings.push(`拒绝写入越界路径: ${up.slug}`);
+        continue;
+      }
+      atomicWriteFileSync(targetPath, up.content + '\n');
+      wikiOpResults.push({
+        slug: up.slug,
+        action: 'upsert',
+        title: up.title,
+        summary: up.summary,
+        line_count: up.line_count,
+        char_count: up.char_count,
+        applied: true,
+      });
+    }
+
     atomicWriteFileSync(cfg.memoryMdPath, guarded.markdown + '\n');
     written = true;
+
+    const finalWikiWithContent = readExistingWikiWithContent(cfg.wikiDir);
+    const finalWikiHash = computeWikiStateHash(finalWikiWithContent);
+    const finalWikiSummaries: WikiPageSummary[] = finalWikiWithContent.map((w) => ({
+      slug: w.slug,
+      title: w.title,
+      path: w.path,
+    }));
+
     store.setMeta('dream_last_run_at', new Date().toISOString());
     store.setMeta('dream_last_revision_id', String(latestRevisionId));
     store.setMeta('dream_last_pinned_hash', pinnedHash);
+    store.setMeta('dream_last_wiki_hash', finalWikiHash);
     store.setMeta('dream_last_summary', parsed.summary);
     store.addMetric('dream', {
       project_key: project.project_key,
@@ -214,51 +395,117 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
         dry_run: false,
         force,
         cited_count: citedItemIds.length,
+        wiki_upserted: wikiOpResults.filter((o) => o.action === 'upsert' && o.applied).length,
+        wiki_archived: wikiOpResults.filter((o) => o.action === 'archive' && o.applied).length,
+        active_wiki_count: finalWikiSummaries.length,
         input_counts: inputCounts,
-        guard: guarded.report,
+        guard: combinedReport,
       },
     });
-    store.recordCompletedJob(
-      'dream',
-      project.project_key,
-      { force, dry_run: false },
-      {
-        summary: parsed.summary,
-        line_count: guarded.report.line_count,
-        char_count: guarded.report.char_count,
-        warnings: guarded.report.warnings,
-        tokens_in: tokensIn,
-        tokens_out: tokensOut,
-      },
-    );
-  } else {
-    store.addMetric('dream', {
+    if (recordJob) {
+      store.recordCompletedJob(
+        'dream',
+        project.project_key,
+        { force, dry_run: false },
+        {
+          summary: parsed.summary,
+          line_count: combinedReport.line_count,
+          char_count: combinedReport.char_count,
+          wiki_upserted: wikiOpResults.filter((o) => o.action === 'upsert' && o.applied).length,
+          wiki_archived: wikiOpResults.filter((o) => o.action === 'archive' && o.applied).length,
+          active_wiki_count: finalWikiSummaries.length,
+          warnings: combinedReport.warnings,
+          tokens_in: tokensIn,
+          tokens_out: tokensOut,
+        },
+      );
+    }
+
+    return {
       project_key: project.project_key,
+      project_name: project.name,
+      dry_run: false,
+      skipped: false,
+      memory_md_path: cfg.memoryMdPath,
+      wiki_dir: cfg.wikiDir,
+      written,
+      memory_md: guarded.markdown,
+      wiki_ops: wikiOpResults,
+      active_wiki_pages: finalWikiSummaries,
+      summary: parsed.summary,
+      cited_item_ids: citedItemIds,
+      input_counts: inputCounts,
+      guard: combinedReport,
+      last_revision_id: latestRevisionId,
       tokens_in: tokensIn,
       tokens_out: tokensOut,
-      latency_ms: durationMs,
-      detail: {
-        dry_run: true,
-        force,
-        cited_count: citedItemIds.length,
-        input_counts: inputCounts,
-        guard: guarded.report,
-      },
+      duration_ms: durationMs,
+    };
+  }
+
+  // dryRun preview
+  for (const arch of wikiGuarded.archives) {
+    wikiOpResults.push({
+      slug: arch.slug,
+      action: 'archive',
+      title: arch.title,
+      summary: arch.summary,
+      line_count: 0,
+      char_count: 0,
+      applied: false,
     });
   }
+  for (const up of wikiGuarded.upserts) {
+    wikiOpResults.push({
+      slug: up.slug,
+      action: 'upsert',
+      title: up.title,
+      summary: up.summary,
+      line_count: up.line_count,
+      char_count: up.char_count,
+      applied: false,
+      content: up.content,
+    });
+  }
+
+  const previewWikiSummaries: WikiPageSummary[] = wikiGuarded.finalActivePages.map((w) => ({
+    slug: w.slug,
+    title: w.title,
+    path: path.join(cfg.wikiDir, `${w.slug}.md`),
+  }));
+
+  store.addMetric('dream', {
+    project_key: project.project_key,
+    tokens_in: tokensIn,
+    tokens_out: tokensOut,
+    latency_ms: durationMs,
+    detail: {
+      dry_run: true,
+      force,
+      cited_count: citedItemIds.length,
+      wiki_upserted: wikiGuarded.upserts.length,
+      wiki_archived: wikiGuarded.archives.length,
+      active_wiki_count: previewWikiSummaries.length,
+      input_counts: inputCounts,
+      guard: combinedReport,
+    },
+  });
 
   return {
     project_key: project.project_key,
     project_name: project.name,
-    dry_run: dryRun,
+    dry_run: true,
     skipped: false,
     memory_md_path: cfg.memoryMdPath,
-    written,
+    wiki_dir: cfg.wikiDir,
+    written: false,
     memory_md: guarded.markdown,
+    wiki_ops: wikiOpResults,
+    active_wiki_pages: previewWikiSummaries,
     summary: parsed.summary,
     cited_item_ids: citedItemIds,
     input_counts: inputCounts,
-    guard: guarded.report,
+    guard: combinedReport,
     last_revision_id: latestRevisionId,
     tokens_in: tokensIn,
     tokens_out: tokensOut,

@@ -305,7 +305,7 @@ export class Store {
     this.db.prepare('DELETE FROM sessions WHERE project_key = ?').run(projectKey);
     this.db.prepare('DELETE FROM items WHERE project_key = ?').run(projectKey);
     this.db.prepare('DELETE FROM jobs WHERE project_key = ?').run(projectKey);
-    for (const key of ['dream_last_run_at', 'dream_last_revision_id', 'dream_last_pinned_hash', 'dream_last_summary']) {
+    for (const key of ['dream_last_run_at', 'dream_last_revision_id', 'dream_last_pinned_hash', 'dream_last_wiki_hash', 'dream_last_summary']) {
       this.deleteMeta(key);
     }
     return { items };
@@ -432,6 +432,13 @@ export class Store {
           `SELECT id FROM jobs WHERE kind = ? AND session_id = ? AND status IN ('queued','running') LIMIT 1`,
         )
         .get(kind, sessionId) as { id: number } | undefined;
+      if (dup) return null;
+    } else {
+      const dup = this.db
+        .prepare(
+          `SELECT id FROM jobs WHERE kind = ? AND project_key IS ? AND session_id IS NULL AND status IN ('queued','running') LIMIT 1`,
+        )
+        .get(kind, projectKey) as { id: number } | undefined;
       if (dup) return null;
     }
     const info = this.db

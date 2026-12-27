@@ -20,9 +20,9 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | --- | --- | --- |
 | **L0 · 原始轨迹** | 宿主本地日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl`），只读底材与溯源依据。 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | `<project>/.smemory/memory.db` 中的原子级结构化条目（控制字段 + 业务字段），负责高精度检索、单条纠偏、热度统计与防回滚护栏。 | ✅ 已落地 |
-| **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`（规划）：由离线 Dreaming 跨页综合产出的模块/主题级连贯文档（**不按 9 页 1:1 投影**），面向人类审阅与 Agent 复杂任务深度参考。 | 🔜 规划 |
-| **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`（规划）：严格有界篇幅（如 ≤100–150 行）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🔜 规划 |
-| **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🔜 规划 |
+| **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`：由 Dreaming 跨页综合产出的模块/主题级连贯文档（**禁止镜像 9 个 L1 页**），面向人类审阅与 Agent 复杂任务深度参考。 | 🧪 Phase 2 已实现（[Unreleased]） |
+| **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
+| **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
 | **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`Stop` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
 | **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals / prompt`。定义在 `<project>/.smemory/config.json`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
@@ -83,12 +83,12 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
 | deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `Stop` 触发） |
-| dreaming | 规划中的离线异步整合过程：以 L1 护栏为约束，单向生成/更新 L2 专题 Markdown 与 L3 顶层雷达 |
-| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `runtime/` / `spool/`（规划扩展 `MEMORY.md` / `wiki/` / `PINNED.md`） |
+| dreaming | 离线异步整合过程（Phase 1–2 已在 `[Unreleased]` 实现）：以 L1 护栏为约束，单向生成/更新 L2 专题 `wiki/*.md` 与 L3 顶层雷达 `MEMORY.md` |
+| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `MEMORY.md` / `wiki/` / `PINNED.md`（可选）/ `runtime/` / `spool/` |
 
 ## 9. 表述红线
 
-- 不把**规划中**的 L2/L3 Markdown 表征或 Dreaming 写成当前 `0.1.0-alpha.2` 已实现功能。
+- 不把未发版分支（`[Unreleased]`）上的 L2/L3 Dreaming 写成已发布的 `0.1.0-alpha.2` npm 包能力。
 - 不说「自动注入」「轻推」「hook 摘要」——当前没有 Hook 注入，召回靠浅引导 + Agent 主动调工具。
 - 不说「Markdown 双向同步 / 1:1 视图投影」——已下线且不再采用；未来 Markdown 属于 L2/L3 单向整合表征。
 - 不说「完全不写任何 `AGENTS.md`」——应精确表述为「绝不修改项目内 `AGENTS.md`；Codex 安装默认在用户级 `~/.codex/AGENTS.md` 写入可逆托管块（支持 `--no-agents-md`）」。
