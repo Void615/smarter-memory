@@ -50,7 +50,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - `jobs`：生成与整合任务队列（kind=`deposit` / `dream`；queued/running/done/failed；payload 含参数与 result 摘要）。
 - `projects`：`project_key/name/roots`。
 - `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|dream|job_error|mutation|onboarding|clear_project`）+ tokens/latency/detail。
-- `meta`：`schema_version`、`onboarding_*`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_summary`）。
+- `meta`：`schema_version`、`onboarding_*`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_wiki_hash / dream_last_summary`）。
 - **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 2，把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files）后按 v2 新建；v1 数据不自动转换（旧四类内容 != 新结构）。
 
 ## 5. 生成链路（L1）
@@ -133,15 +133,18 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 ## 11. 评测与可观测
 
 - `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。
-- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm.provider`、`dream`（`memory_md_exists` / `pinned_md_exists` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
+- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm.provider`、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
 - `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）以及手动 `dream` 的行数/字符数/护栏警告摘要，e2e 用它断言守卫。
 - 评测基础设施 `eval/` 见 [evaluation.md](./evaluation.md) 与 [eval/README.md](../eval/README.md)。
 
-## 12. L3 Dreaming（`src/dream/`，Phase 1）
+## 12. L2 / L3 Dreaming（`src/dream/`，Phase 1–2）
 
-- **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）。
-- **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）与上一版 `MEMORY.md`（≤6000 字）。
-- **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId` 与 `PINNED.md` SHA-256 均未变化 → `up_to_date`。
-- **确定性护栏**（`src/dream/guard.ts`）：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ `max_lines`（默认 120，夹取 `[30, 300]`）与 `max_chars`（默认 6000，夹取 `[1000, 20000]`）硬截断（优先保留兜底块）。
-- **落盘与清理**：非 `dry_run` 时通过 `atomicWriteFileSync` 原子写入 `.smemory/MEMORY.md`，更新 `dream_last_*` meta，记录 `metrics(kind='dream')` 与 `jobs(kind='dream')`；`clear_project` 删除 `MEMORY.md` 与 `dream_last_*` meta，绝不删除人工维护的 `PINNED.md`。
-- **后续规划（Phase 2）**：L2 主题文档 `wiki/*.md` 与低频自动触发阈值。
+- **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）；后台低频自动触发经 `DaemonServer.maybeEnqueueAutoDream()` 入队去重 `jobs(kind='dream', session_id=NULL)`（`Store.enqueueJob` 使用 `project_key IS ? AND session_id IS NULL` 正确去重）。
+- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.json` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）且距 `dream_last_run_at >= dream.cooldown_ms`（默认 30 分钟）。
+- **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）、现有 `wiki/*.md` 摘录（总预算 ~4000 字）与上一版 `MEMORY.md`（≤6000 字）。
+- **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId`、`PINNED.md` SHA-256 与 `wiki/*.md` 状态哈希均未变化 → `up_to_date`。
+- **确定性护栏**（`src/dream/guard.ts`）：
+  - `applyWikiGuards`：严格校验 slug（`/^[a-z0-9][a-z0-9-]{0,48}$/` 且禁止镜像 L1 页 ID）、后操作胜出 deduplication、先处理 `archive`、剔除已作废 ID 引用并丢弃空正文、强制 `wiki_max_lines` / `wiki_max_chars` 硬截断与 `max_wiki_pages` 总量上限（更新已有 slug 不额外占槽）。
+  - `applyDreamGuards`：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ 缺失活跃 L2 专题指针时兜底追加 `## L2 专题文档`；⑤ `max_lines` / `max_chars` 硬截断（优先保留兜底块）。
+- **落盘与清理**：非 `dry_run` 时校验路径位于 `cfg.wikiDir` 内后执行 `archive` unlink 与 `upsert` 原子写入，并原子写入 `.smemory/MEMORY.md`；更新 `dream_last_*` meta，记录 `metrics(kind='dream')`（以及手动触发时的 `jobs(kind='dream')`；后台 worker 执行队列任务时不重复写 job 行）；`clear_project` 删除 `MEMORY.md`、`wiki/*.md`（若目录空则移除）与 `dream_last_*` meta，绝不删除人工维护的 `PINNED.md`。
+- **浅召回指引（零新增 MCP 工具）**：`RECALL_INSTRUCTIONS`、`skills/smarter-memory/SKILL.md` 与 `skills/smarter-memory-ops/SKILL.md` 已引导 Agent 优先原生读取 `.smemory/MEMORY.md` 和 `.smemory/wiki/*.md`，再通过 `memory_pages` / `memory_search` 下钻 L1。

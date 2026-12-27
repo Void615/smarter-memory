@@ -20,7 +20,7 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 构建一款**面向个人开发者的跨宿主（Codex / Antigravity）、跨平台（macOS / Linux / Windows）、项目级本地分层记忆系统**：
 
 - **全部记忆资产留在项目内 `<project>/.smemory/`**：不依赖云端、无遥测、不锁死单一 Agent，Codex 与 Antigravity 在同一项目下共享同一份记忆。
-- **以分层记忆模型取代单一扁平存储**：L1 结构化事实账本（SQLite，已落地）负责高精度记录、长尾检索、全溯源与确定性防回滚；L2 主题知识表征与 L3 顶层工作雷达（Markdown，规划中）负责离线 Dreaming 整合、跨条目抽象、人类直读与 Agent 全局开场视野。
+- **以分层记忆模型取代单一扁平存储**：L1 结构化事实账本（SQLite，已落地）负责高精度记录、长尾检索、全溯源与确定性防回滚；L2 主题知识表征（`wiki/*.md`）与 L3 顶层工作雷达（`MEMORY.md`）由低频后台 Dreaming 单向整合（已在 `[Unreleased]` 完成 Phase 1–2 实现），兼顾跨条目抽象、人类直读与 Agent 全局开场视野。
 - **零额外密钥、轻量可逆**：复⽤本机已有 Codex / Antigravity CLI 与本地模型通道（含自定义网关/provider），单 npm 包一键安装、按 manifest 精确卸载还原。
 
 ### 1.3 核心产品原则
@@ -40,8 +40,8 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主原生日志（Codex `sessions/*.jsonl`、Antigravity `transcript.jsonl`） | 完整会话、命令与工具调用；抽象度最低 | 只读溯源、冷启扫描、离线复盘 | 宿主产生；Smarter Memory 只读消费 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `Stop` 钩子异步增量沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
-| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**不按 9 页 1:1 投影**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（累计变化达阈值 / 手动触发） | 🔜 **规划** |
-| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | Phase 1 手动 `smarter-memory dream`（自动阈值触发属 Phase 2 规划） | 🧪 **Phase 1 已实现** |
+| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值且过冷却期 / 手动触发） | 🧪 **Phase 2 已实现（[Unreleased]）** |
+| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 手动 `smarter-memory dream` 与后台低频自动触发（可经 `dream.enabled` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭） | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
 
 ### 层间流动与相比 Native Memory 的核心护栏
 
@@ -106,24 +106,28 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ---
 
-## 4. 下一阶段演进规划：L2 / L3 Markdown 表征与 Dreaming（规划中）
+## 4. L2 / L3 Markdown 表征与 Dreaming（Phase 1–2 已在 `[Unreleased]` 实现）
 
-> 本节描述 L2/L3 Dreaming 的产品方向：**Phase 1（L3 `MEMORY.md` 手动 `smarter-memory dream` 与 `PINNED.md` 权威输入及确定性护栏）已在本分支实现**，L2 `wiki/*.md` 与自动低频触发仍属 **Phase 2 规划**。
+> 本节描述的 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 自然涌现专题 + 后台低频自动触发 + 同源浅召回指引）** 均已在未发版分支实现，不新增任何 MCP 工具（保持 `memory_pages` / `memory_search` / `memory_edit` 3 工具）。
 
 ### 4.1 产物定位与边界
 1. **L3 顶层工作雷达：`<project>/.smemory/MEMORY.md`（Phase 1 已实现）**
-   - 严格篇幅上限（如 ≤100–150 行），避免超载稀释注意力。
-   - 固定承载四类高密信息：**项目一句话脉络**、**必守红线**（优先晋升 `protection >= 1` 的核心约定）、**当前主线与待续**、**向下索引**（指向 L2 主题文档路径与 L1 高价值页）。
-2. **L2 主题知识表征：`<project>/.smemory/wiki/*.md`（规划）**
-   - **按真实模块 / 问题域自然涌现**（例如 `windows-support.md`、`ipc-daemon.md`），不按 L1 的 9 页 1:1 渲染。
-   - 严格遵守抽象原则：信息密度不足时不强拆文件；若某主题文档膨胀接近原料体积，则触发压缩重写。
+   - 严格篇幅上限（默认 ≤120 行 / 6000 字），避免超载稀释注意力。
+   - 固定承载高密信息：**项目脉络**、**核心红线与约定**（优先晋升 `protection >= 1` 的核心约定）、**高频避坑与环境**、**近期主线**、**L2 专题文档向下指针**与 **L1 页目录速查**。
+2. **L2 主题知识表征：`<project>/.smemory/wiki/*.md`（Phase 2 已实现）**
+   - **按真实模块 / 问题域自然涌现**（例如 `windows-support.md`、`ipc-daemon.md`），代码护栏明确禁止 1:1 镜像 9 个 L1 页面 ID；slug 仅允许 `[a-z0-9-]`。
+   - 受 `max_wiki_pages`（默认 6，夹取 `[0, 20]`）、`wiki_max_lines`（默认 160）、`wiki_max_chars`（默认 8000）硬上限约束；支持 `upsert` / `archive` 与反复活净化。
    - 段落可附带引用的 L1 `itm_xxx` 溯源标识，支持从文档顺藤摸瓜查到原始修订记录。
-3. **人类介入的清晰边界（规划）**
+3. **人类介入的清晰边界**
    - L2 / L3 Markdown 均为 **Dreaming 单向派生**，**绝不引入双向 HTML 注释解析回填**。
-   - 人类希望直接手写永久性背景/规矩时，通过独立的只读人工文件（如 `<project>/.smemory/PINNED.md`）提供最高权威输入，或通过 CLI / TUI `edit` 钉死 L1 条目（`protection=2`），由 Dreaming 自动反映到 L2/L3。
+   - 人类希望直接手写永久性背景/规矩时，通过独立的只读人工文件 `<project>/.smemory/PINNED.md` 提供最高权威输入，或通过 CLI / TUI `edit` 钉死 L1 条目（`protection=2`），由 Dreaming 自动反映到 L2/L3。
 
-### 4.2 Dreaming 离线整合机制（规划）
-- **低频异步触发**：不绑定每次 `Stop` 全量重算；触发条件为 `bootstrap` 完成后、累计 L1 变更达到阈值（如新增/编辑 ≥ N 条），或由用户手动触发 `smarter-memory dream`（/ `consolidate`）。
+### 4.2 Dreaming 离线整合机制（Phase 1–2 已实现）
+- **低频异步触发（去重队列 `kind='dream'`）**：
+  - 手动触发：`smarter-memory dream [--dry-run] [--force]`；
+  - `bootstrap` 结束且有新增/更新/作废时自动入队；
+  - `deposit` 结束且累计修订增量 `>= dream.min_changes`（默认 5）并超过冷却期 `dream.cooldown_ms`（默认 30 分钟）时自动入队；
+  - 可通过 `config.json` `dream.enabled: false` 或环境变量 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
 - **四项核心动作**：
   1. **消歧与纠错**：跨会话识别矛盾条目，以高保护条目和更新事实为准；
   2. **跨页综合**：将分散在 `nav / convention / pitfall / recent / environment` 中同一主题的碎片编织进 L2 专题文档；

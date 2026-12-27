@@ -5,8 +5,14 @@ import { atomicWriteFileSync, readJsonSafe } from './util';
 
 export const DEFAULT_TITLE_MAX = 60;
 export const DEFAULT_FIELD_MAX = 400;
+export const DEFAULT_DREAM_ENABLED = true;
+export const DEFAULT_DREAM_MIN_CHANGES = 5;
+export const DEFAULT_DREAM_COOLDOWN_MS = 1_800_000;
 export const DEFAULT_DREAM_MAX_LINES = 120;
 export const DEFAULT_DREAM_MAX_CHARS = 6000;
+export const DEFAULT_DREAM_MAX_WIKI_PAGES = 6;
+export const DEFAULT_DREAM_WIKI_MAX_LINES = 160;
+export const DEFAULT_DREAM_WIKI_MAX_CHARS = 8000;
 
 export const PROJECT_DIR_NAME = '.smemory';
 export const PROJECT_CONFIG_NAME = 'config.json';
@@ -206,13 +212,31 @@ export function normalizeMemoryConfig(raw: any): MemoryConfig | null {
   const out: MemoryConfig = { version: 1, limits, pages };
   if (raw.dream && typeof raw.dream === 'object') {
     const dream: DreamConfig = {};
+    if (typeof raw.dream.enabled === 'boolean') {
+      dream.enabled = raw.dream.enabled;
+    }
+    if (raw.dream.min_changes !== undefined && Number.isFinite(Number(raw.dream.min_changes))) {
+      dream.min_changes = Math.max(1, Math.min(100, Math.floor(Number(raw.dream.min_changes))));
+    }
+    if (raw.dream.cooldown_ms !== undefined && Number.isFinite(Number(raw.dream.cooldown_ms))) {
+      dream.cooldown_ms = Math.max(0, Math.min(86_400_000, Math.floor(Number(raw.dream.cooldown_ms))));
+    }
     if (raw.dream.max_lines !== undefined && Number.isFinite(Number(raw.dream.max_lines))) {
       dream.max_lines = Math.max(30, Math.min(300, Math.floor(Number(raw.dream.max_lines))));
     }
     if (raw.dream.max_chars !== undefined && Number.isFinite(Number(raw.dream.max_chars))) {
       dream.max_chars = Math.max(1000, Math.min(20000, Math.floor(Number(raw.dream.max_chars))));
     }
-    if (dream.max_lines !== undefined || dream.max_chars !== undefined) {
+    if (raw.dream.max_wiki_pages !== undefined && Number.isFinite(Number(raw.dream.max_wiki_pages))) {
+      dream.max_wiki_pages = Math.max(0, Math.min(20, Math.floor(Number(raw.dream.max_wiki_pages))));
+    }
+    if (raw.dream.wiki_max_lines !== undefined && Number.isFinite(Number(raw.dream.wiki_max_lines))) {
+      dream.wiki_max_lines = Math.max(30, Math.min(400, Math.floor(Number(raw.dream.wiki_max_lines))));
+    }
+    if (raw.dream.wiki_max_chars !== undefined && Number.isFinite(Number(raw.dream.wiki_max_chars))) {
+      dream.wiki_max_chars = Math.max(1000, Math.min(30000, Math.floor(Number(raw.dream.wiki_max_chars))));
+    }
+    if (Object.keys(dream).length > 0) {
       out.dream = dream;
     }
   }
@@ -231,18 +255,35 @@ export function configLimits(cfg: MemoryConfig | null | undefined): { title_max:
   };
 }
 
-export function dreamLimits(cfg: MemoryConfig | null | undefined): { max_lines: number; max_chars: number } {
-  const rawLines = cfg?.dream?.max_lines;
-  const rawChars = cfg?.dream?.max_chars;
+export interface ResolvedDreamLimits {
+  enabled: boolean;
+  min_changes: number;
+  cooldown_ms: number;
+  max_lines: number;
+  max_chars: number;
+  max_wiki_pages: number;
+  wiki_max_lines: number;
+  wiki_max_chars: number;
+}
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
+}
+
+export function dreamLimits(cfg: MemoryConfig | null | undefined): ResolvedDreamLimits {
+  const d = cfg?.dream;
   return {
-    max_lines:
-      rawLines !== undefined && Number.isFinite(rawLines)
-        ? Math.max(30, Math.min(300, Math.floor(rawLines)))
-        : DEFAULT_DREAM_MAX_LINES,
-    max_chars:
-      rawChars !== undefined && Number.isFinite(rawChars)
-        ? Math.max(1000, Math.min(20000, Math.floor(rawChars)))
-        : DEFAULT_DREAM_MAX_CHARS,
+    enabled: typeof d?.enabled === 'boolean' ? d.enabled : DEFAULT_DREAM_ENABLED,
+    min_changes: clampInt(d?.min_changes, DEFAULT_DREAM_MIN_CHANGES, 1, 100),
+    cooldown_ms: clampInt(d?.cooldown_ms, DEFAULT_DREAM_COOLDOWN_MS, 0, 86_400_000),
+    max_lines: clampInt(d?.max_lines, DEFAULT_DREAM_MAX_LINES, 30, 300),
+    max_chars: clampInt(d?.max_chars, DEFAULT_DREAM_MAX_CHARS, 1000, 20000),
+    max_wiki_pages: clampInt(d?.max_wiki_pages, DEFAULT_DREAM_MAX_WIKI_PAGES, 0, 20),
+    wiki_max_lines: clampInt(d?.wiki_max_lines, DEFAULT_DREAM_WIKI_MAX_LINES, 30, 400),
+    wiki_max_chars: clampInt(d?.wiki_max_chars, DEFAULT_DREAM_WIKI_MAX_CHARS, 1000, 30000),
   };
 }
 

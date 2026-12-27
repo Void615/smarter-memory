@@ -73,7 +73,7 @@ Memory
   init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.json
   bootstrap [--k N] [--cwd DIR]               Cold start: generate L1 memory from the N most recent Codex sessions
   dream [--dry-run] [--force] [--cwd DIR] [--json]
-                                              Synthesize bounded L3 <project>/.smemory/MEMORY.md from L1 items + optional PINNED.md
+                                              Synthesize bounded L3 MEMORY.md + L2 wiki/*.md from L1 items + optional PINNED.md
   status [--cwd DIR] [--json]                 Daemon status, per-page counts, metering
   pages [--cwd DIR] [--json]                  Page catalog (what each page is for + fields + active count)
   list [--page ID] [--all] [--cwd DIR] [--json]   List items (optionally one page / include invalidated)
@@ -107,7 +107,12 @@ function printStatus(s: StatusResult): void {
       ? `${s.dream.memory_md_path}${s.dream.last_run_at ? ` (last_run=${s.dream.last_run_at}, rev=${s.dream.last_revision_id ?? '?'})` : ''}`
       : 'not generated';
     const pinnedState = s.dream.pinned_md_exists ? 'yes' : 'no';
-    console.log(`L3 MEMORY.md: ${mdState}  PINNED.md=${pinnedState}`);
+    const wikiState =
+      s.dream.wiki_pages.length > 0
+        ? `${s.dream.wiki_pages.length} [${s.dream.wiki_pages.map((w) => w.slug).join(', ')}]`
+        : '0';
+    console.log(`L3 MEMORY.md: ${mdState}  PINNED.md=${pinnedState}  auto=${s.dream.auto_enabled ? 'on' : 'off'}`);
+    console.log(`L2 wiki: ${wikiState}`);
   }
   console.log('\nPages:');
   for (const c of s.catalog) {
@@ -325,6 +330,15 @@ function printDream(r: DreamResult): void {
   console.log(
     `Inputs: active=${r.input_counts.active} (human=${r.input_counts.protected_human}, agent=${r.input_counts.protected_agent}) invalidated=${r.input_counts.invalidated} pinned=${r.input_counts.has_pinned ? 'yes' : 'no'} previous=${r.input_counts.had_previous ? 'yes' : 'no'}`,
   );
+  console.log(
+    `L2 wiki: active=${r.active_wiki_pages.length}${r.active_wiki_pages.length ? ` [${r.active_wiki_pages.map((w) => w.slug).join(', ')}]` : ''} dir=${r.wiki_dir}`,
+  );
+  if (r.wiki_ops.length > 0) {
+    for (const op of r.wiki_ops) {
+      const flag = r.dry_run ? 'preview' : op.applied ? 'applied' : 'skipped';
+      console.log(`  wiki ${op.action} ${op.slug} (${flag}, ${op.line_count} lines, ${op.char_count} chars) — ${op.title}`);
+    }
+  }
   console.log(`Tokens: in=${r.tokens_in} out=${r.tokens_out} duration=${r.duration_ms}ms`);
   if (r.summary) console.log(`Summary: ${r.summary}`);
   if (r.guard.warnings.length > 0) {
@@ -335,6 +349,15 @@ function printDream(r: DreamResult): void {
     console.log('\n--- MEMORY.md preview ---');
     console.log(r.memory_md);
     console.log('--- end preview ---');
+  }
+  if (r.dry_run) {
+    for (const op of r.wiki_ops) {
+      if (op.action === 'upsert' && op.content) {
+        console.log(`\n--- wiki/${op.slug}.md preview ---`);
+        console.log(op.content);
+        console.log(`--- end wiki/${op.slug}.md preview ---`);
+      }
+    }
   }
 }
 

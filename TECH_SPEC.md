@@ -104,47 +104,45 @@ flowchart TB
 
 ---
 
-## 4. 下一阶段技术蓝图：L2 / L3 Dreaming 整合层（规划中）
+## 4. L2 / L3 Dreaming 整合层（Phase 1–2 已在 `[Unreleased]` 实现）
 
-> 本节中 **Phase 1（`src/dream/` + `dream` RPC + CLI `smarter-memory dream [--dry-run] [--force]` 生成有界 L3 `MEMORY.md`、读取可选 `PINNED.md` 与确定性护栏）已在本分支实现**；L2 `wiki/*.md` 与自动阈值触发属 **Phase 2 规划**。
+> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 `SCHEMA_VERSION = 2` 与 MCP 3 工具不变。
 
-### 4.1 产物目录布局（规划）
-在 `<project>/.smemory/` 内扩展 Markdown 表征资产，保持与 L1 数据库清晰解耦：
+### 4.1 产物目录布局
+在 `<project>/.smemory/` 内维护 Markdown 表征资产，与 L1 数据库解耦：
 
 ```text
 <project>/.smemory/
-├── config.json          # L1 结构与门控配置（已有）
-├── memory.db            # L1 事实账本、溯源与计量真源（已有）
+├── config.json          # L1 结构与门控 + dream 预算/触发配置
+├── memory.db            # L1 事实账本、溯源与计量真源（SCHEMA_VERSION = 2）
 ├── MEMORY.md            # [Phase 1] L3 顶层工作雷达（单向派生，默认 ≤120 行 / 6000 字）
-├── wiki/                # [Phase 2 规划] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）
-│   └── <topic>.md
+├── wiki/                # [Phase 2] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）
+│   └── <slug>.md        # slug 匹配 /^[a-z0-9][a-z0-9-]{0,48}$/ 且禁止镜像 L1 页 ID
 ├── PINNED.md            # [Phase 1] 可选：人类只写、机器只读的永久置顶背景/红线
-├── runtime/             # Daemon pid / log（已有）
-└── spool/               # Stop 兜底队列（已有）
+├── runtime/             # Daemon pid / log
+└── spool/               # Stop 兜底队列
 ```
 
-### 4.2 Dreaming 任务管线（规划）
-将 Dreaming 纳入现有 Daemon 串行 `jobs` 队列（新增 `kind = 'dream'`），复用 `LLMRunner` 与计量体系：
+### 4.2 Dreaming 任务管线
+Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_id = NULL` 去重），复用 `LLMRunner` 与计量体系：
 
 1. **触发策略（低频、可控成本）**：
-   - 手动：`smarter-memory dream`（或 `consolidate`）；
-   - 自动阈值：`bootstrap` 结束，或自上次 Dreaming 以来 L1 新增/修改条目数达到阈值（如 `dream_min_changes = 5`）且距上次 Dreaming 超过冷却时间。
+   - 手动：`smarter-memory dream [--dry-run] [--force]`；
+   - 自动：`bootstrap` 结束且有变更时立即入队；`deposit` 结束且 `latestRev - dream_last_revision_id >= dream.min_changes`（默认 5）并满足 `now - dream_last_run_at >= dream.cooldown_ms`（默认 1_800_000 ms）时入队；可通过 `dream.enabled: false` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
 2. **输入组装（确定性准备）**：
-   - 全量或近期活跃的 L1 `active` 条目，显式附带 `id / page / title / fields / protection / use_count / updated_at`；
-   - 近期 `invalidated` 条目清单（作为**负向黑名单**，禁止模型复活过期陈述）；
-   - `<project>/.smemory/PINNED.md`（若存在，标注为最高权威输入）；
-   - 上一版 `MEMORY.md` 与现有 `wiki/*.md` 索引（支持增量演进，降低整篇重写抖动）。
-3. **两步生成与抽象约束**：
-   - **Step A · 规划与主题聚类**：决定是否新建/更新/合并/归档 `wiki/<topic>.md`（硬控文档数量与篇幅比，防止无意义拆分或比原料更长）；
-   - **Step B · 综合与晋升**：生成更新后的 L2 `wiki/*.md`（正文可内嵌 `itm_xxx` 溯源标记）与 L3 `MEMORY.md`（优先晋升 `protection >= 1`、`use_count` 高与近期活跃主线，超预算条目沉降回 L1/L2）。
+   - L1 `active` 条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）；
+   - 近期 `invalidated` 条目清单（前 30 条，作为**负向黑名单**）；
+   - `<project>/.smemory/PINNED.md`（若存在，≤4000 字，最高权威输入）；
+   - 现有 `wiki/*.md` 摘录（总预算 ~4000 字）与上一版 `MEMORY.md`（≤6000 字）。
+3. **单次严格 Schema 整合**：
+   - 严格 JSON Schema 同时返回 `memory_md`、`wiki_ops[]`（`upsert` / `archive`）、`cited_item_ids` 与 `summary`。
 4. **确定性护栏后校验与原子落盘**：
-   - 校验 L3 `MEMORY.md` 行数/字符数上限；
-   - 校验 L1 `protection=2` 核心条款与 `PINNED.md` 关键约束是否被保留、且未重新引入近期 `invalidated` 标题/结论；
-   - 通过 `atomicWriteFileSync` 原子替换落盘，并将本次 Dreaming 的变更摘要、消耗 Token 与护栏检查结果记入 `jobs` / `metrics`。
+   - `applyWikiGuards`：拒绝路径穿越与 L1 页 ID 镜像 slug，去重（后操作胜出），执行 `archive`，净化已作废引用并丢弃空内容，强制 `wiki_max_lines` / `wiki_max_chars` 截断与 `max_wiki_pages` 总量上限；
+   - `applyDreamGuards`：归一化换行，净化已作废引用，兜底追加遗漏的 `protection=2` 人工锁定条目与缺失的 L2 专题向下索引（`## L2 专题文档`），强制 `max_lines` / `max_chars` 硬上限；
+   - 校验路径 strictly within `cfg.wikiDir` 后通过 `atomicWriteFileSync` 原子落盘，更新 `dream_last_*` meta 并记入 `jobs` / `metrics`。
 
-### 4.3 消费契约演进（规划）
-- **阶段 1（纯 Pull / 文件可读）**：扩展 MCP（如新增 `memory_brief` 返回 L3 `MEMORY.md` + L2 专题目录，或 `memory_read(topic)` 读取专题），同时 Agent 可直接读取 `.smemory/MEMORY.md`；细粒度事实继续走 `memory_pages → memory_search`。
-- **阶段 2（按评测数据决定）**：仅在 3×3 对比评测证实开场极薄索引（L3 头部）显著提升首轮命中率且不损伤 Prompt Cache 时，再评估极低字数预算的 `SessionStart` 可选能力。
+### 4.3 消费契约（零新增 MCP 工具）
+- 通过同源 `RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 在存在 `.smemory/MEMORY.md` / `.smemory/wiki/*.md` 时优先用宿主原生读文件工具浏览概览，再按需经 `memory_pages → memory_search` 下钻 L1。
 
 ### 4.4 明确非目标
 - **不做双向 Markdown 回填**：绝不解析用户手改的 L2/L3 Markdown 去反写 SQLite（避免脆弱的锚点与冲突合并）；人类固化规则走 `PINNED.md` 或 `memory_edit`。
@@ -154,6 +152,6 @@ flowchart TB
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 68 项全绿（12 个单测文件 52 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 72 项全绿（12 个单测文件 56 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。

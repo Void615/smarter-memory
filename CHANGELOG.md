@@ -73,9 +73,16 @@
 
 ## [Unreleased]
 
-> L2 `wiki/*.md` 主题知识表征与自动阈值触发仍属 Phase 2 规划。
-
 ### Added
+
+- **Phase 2 L2/L3 Dreaming（L2 `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）**：
+  - `src/config.ts` / `src/types.ts` / `src/memory-config.ts` / `src/protocol.ts`：新增 `wikiDir`、`dreamAuto`（`SMARTER_MEMORY_DREAM_AUTO`，默认 `true`），扩展 `DreamConfig`（`enabled` / `min_changes` / `cooldown_ms` / `max_wiki_pages` / `wiki_max_lines` / `wiki_max_chars`）与 `DreamStatus`（`auto_enabled` / `wiki_pages`），向后兼容现有 `config.json`；保持 `SCHEMA_VERSION = 2` 与零新增 MCP 工具。
+  - `src/dream/{prompts,guard,engine}.ts`：严格 JSON Schema 扩展 `wiki_ops[]`（`upsert` / `archive`）并注入现有 wiki 摘录；新增 `isValidWikiSlug` / `applyWikiGuards` 护栏（禁止路径穿越与 1:1 镜像 9 个 L1 页 ID、后操作胜出 deduplication、已作废引用净化、空内容丢弃、`wiki_max_lines`/`wiki_max_chars` 截断与 `max_wiki_pages` 总量上限）；`applyDreamGuards` 兜底追加缺失的 L2 专题向下索引（`## L2 专题文档`）；`engine.ts` 新增 `listWikiPages`、`recordJob` 开关、安全路径校验与 `dream_last_wiki_hash` 状态追踪。
+  - `src/store/store.ts`：修复 `enqueueJob` 在 `session_id IS NULL` 时的 SQLite 去重 Bug（改用 `project_key IS ? AND session_id IS NULL`）；`deleteProjectData` 同步清理 `dream_last_wiki_hash`。
+  - `src/daemon/server.ts`：worker 支持执行队列中的 `kind='dream'` 任务（不重复写 job 行）；新增 `maybeEnqueueAutoDream()` 在 `bootstrap` 后与满足 `min_changes` + `cooldown_ms` 的 `deposit` 后自动入队去重 `dream` 任务；`clear_project` 同步清理派生 `wiki/*.md` 及空目录（绝不删除 `PINNED.md`）。
+  - `src/llm/mock-runner.ts`：`mockDream` 在活跃条目 ≥ 4 且跨 ≥ 2 页（且 `max_wiki_pages > 0`）时确定性输出 `project-architecture` 专题并在 `MEMORY.md` 提及。
+  - `src/recall-instructions.ts` / `skills/` / `src/cli.ts`：同源浅召回指引与双 Skill 增加原生读取 `.smemory/MEMORY.md` 与 `.smemory/wiki/*.md` 的提示；CLI `dream` / `status` 输出 L2 wiki 状态与预览。
+  - 测试：扩展 `test/unit-dream.test.ts` 与 `test/e2e.test.ts` 覆盖 L2 wiki 护栏、状态哈希、NULL job 去重与自动触发门控（`npm test` 72/72 通过）。
 
 - **Phase 1 L2/L3 Dreaming（手动生成有界 L3 `<project>/.smemory/MEMORY.md`）**：
   - 新增 `src/dream/{prompts,guard,engine}.ts`：从 L1 SQLite 条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序）与可选人类只写 `<project>/.smemory/PINNED.md` 单向提炼有界 `MEMORY.md`（默认 `max_lines=120` 夹取 `[30, 300]`、`max_chars=6000` 夹取 `[1000, 20000]`）。

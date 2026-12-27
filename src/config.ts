@@ -17,6 +17,8 @@ export interface AppConfig {
   memoryMdPath: string;
   /** <projectRoot>/.smemory/PINNED.md (optional human-authored authority input for Dream) */
   pinnedMdPath: string;
+  /** <projectRoot>/.smemory/wiki (L2 organically synthesized topic documents) */
+  wikiDir: string;
   codexHome: string;
   geminiHome: string;
   dbPath: string;
@@ -39,7 +41,17 @@ export interface AppConfig {
   agyTimeoutMs: number;
   defaultK: number;
   searchDefaultLimit: number;
+  dreamAuto: boolean;
   debug: boolean;
+}
+
+function envBool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const v = raw.trim().toLowerCase();
+  if (v === '0' || v === 'false') return false;
+  if (v === '1' || v === 'true') return true;
+  return fallback;
 }
 
 function envInt(name: string, fallback: number): number {
@@ -83,6 +95,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     configPath: path.join(projectDir, 'config.json'),
     memoryMdPath: path.join(projectDir, 'MEMORY.md'),
     pinnedMdPath: path.join(projectDir, 'PINNED.md'),
+    wikiDir: path.join(projectDir, 'wiki'),
     codexHome,
     geminiHome,
     dbPath: path.join(projectDir, 'memory.db'),
@@ -105,6 +118,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     agyTimeoutMs: envInt('SMARTER_MEMORY_AGY_TIMEOUT_MS', 180_000),
     defaultK: envInt('SMARTER_MEMORY_K', 5),
     searchDefaultLimit: envInt('SMARTER_MEMORY_SEARCH_LIMIT', 5),
+    dreamAuto: envBool('SMARTER_MEMORY_DREAM_AUTO', true),
     debug: process.env.SMARTER_MEMORY_DEBUG === '1',
   };
   return { ...cfg, ...rest };
