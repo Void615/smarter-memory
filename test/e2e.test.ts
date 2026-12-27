@@ -300,12 +300,17 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
     assert.ok(init.instructions.includes('memory_edit'));
     const tools = await client.request('tools/list', {});
     assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_edit', 'memory_pages', 'memory_search']);
+    const pagesTool = tools.result.tools.find((t: any) => t.name === 'memory_pages');
+    assert.equal(pagesTool.annotations?.readOnlyHint, true);
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
     assert.deepEqual(searchTool.inputSchema.required, ['page', 'query']);
     assert.equal(searchTool.inputSchema.additionalProperties, false);
+    assert.equal(searchTool.annotations?.readOnlyHint, true);
     const editTool = tools.result.tools.find((t: any) => t.name === 'memory_edit');
     assert.deepEqual(editTool.inputSchema.required, ['id']);
     assert.equal(editTool.inputSchema.additionalProperties, false);
+    assert.equal(editTool.annotations?.readOnlyHint, false);
+    assert.equal(editTool.annotations?.destructiveHint, false);
 
     // 1. page catalog first
     const pages = await client.callTool('memory_pages', {});

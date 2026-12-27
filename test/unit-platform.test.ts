@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { entryIsOurs, removeManagedBlock } from '../src/adapters/codex';
-import { cleanupIpcPath, defaultIpcPath, isNamedPipe, isWindows, normalizePathKey, secureIpcPath } from '../src/platform';
+import { cleanupIpcPath, defaultIpcPath, formatHookCommand, isNamedPipe, isWindows, normalizePathKey, secureIpcPath } from '../src/platform';
 import { removeAgentsManagedBlock } from '../src/recall-instructions';
 import { extractFilePaths } from '../src/session-reader';
 import { atomicWriteFileSync, isPathWithin, normalizeErrorText } from '../src/util';
@@ -81,4 +81,21 @@ test('platform: entryIsOurs and managed block removal handle Windows backslashes
   const removedMd = removeAgentsManagedBlock(md);
   assert.equal(removedMd.removed, true);
   assert.equal(removedMd.text, '# Title\r\n\r\n# Tail');
+});
+
+test('platform: formatHookCommand uses PowerShell call operator on Windows and double quotes on POSIX', () => {
+  const posixCmd = formatHookCommand('/usr/local/bin/node', '/repo/dist/shell/hook.js', ['Stop'], false);
+  assert.equal(posixCmd, '"/usr/local/bin/node" "/repo/dist/shell/hook.js" Stop');
+
+  const winCmd = formatHookCommand(
+    'C:\\Program Files\\nodejs\\node.exe',
+    "C:\\Users\\O'Neil\\$dev\\smarter-memory\\dist\\shell\\hook.js",
+    ['Stop'],
+    true,
+  );
+  assert.equal(
+    winCmd,
+    "& 'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\O''Neil\\$dev\\smarter-memory\\dist\\shell\\hook.js' Stop",
+  );
+  assert.equal(entryIsOurs({ hooks: [{ command: winCmd }] }), true);
 });

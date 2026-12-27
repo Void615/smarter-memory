@@ -13,6 +13,7 @@ const TOOLS = [
       'List the project memory pages (目录): what each page is for, which fields it has, and how many active items it holds. ' +
       'Call this first to decide which page to search. No parameters.',
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'memory_search',
@@ -29,6 +30,7 @@ const TOOLS = [
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Max items to return (default 5).' },
       },
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: 'memory_edit',
@@ -51,6 +53,7 @@ const TOOLS = [
         reason: { type: 'string', description: 'Why the edit is needed (recorded in revision history).' },
       },
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 

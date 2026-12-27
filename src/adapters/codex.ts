@@ -5,7 +5,7 @@ import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import { CodexRunner } from '../llm/codex-runner';
 import type { LLMRunner } from '../llm/runner';
-import { execCliSync, isWindows, normalizePathKey, resolveCodexBin } from '../platform';
+import { execCliSync, formatHookCommand, isWindows, normalizePathKey, resolveCodexBin } from '../platform';
 import { readSessionMeta } from '../project-resolver';
 import {
   AGENTS_BLOCK_START,
@@ -161,7 +161,7 @@ function buildHookEntry(nodeBin: string, hookJs: string, event: string): Record<
     hooks: [
       {
         type: 'command',
-        command: `"${nodeBin}" "${hookJs}" ${event}`,
+        command: formatHookCommand(nodeBin, hookJs, [event]),
         timeout: 10,
         statusMessage: 'smarter-memory',
       },
@@ -721,22 +721,25 @@ export const codexAdapter: HarnessAdapter = {
           ? `${verLine || 'codex found'}${codexBin !== cfg.codexBin ? ` (${codexBin})` : ''}`
           : `codex not runnable (${cfg.codexBin}) — set SMARTER_MEMORY_LLM=agy|mock if not using Codex`,
     });
+    const codexHome = path.resolve(opts?.codexHome || cfg.codexHome);
+    const provider = resolveCodexProvider(codexHome, process.env);
     if (ver.status === 0) {
       const login = execCliSync(codexBin, ['login', 'status'], { encoding: 'utf8', timeout: 8000 });
       const out = `${login.stdout ?? ''}${login.stderr ?? ''}`;
       const loggedIn = /logged in/i.test(out) && !/not logged in/i.test(out);
+      const customProviderReady = !loggedIn && provider.ready && provider.providerId !== 'openai';
       checks.push({
         name: 'codex_login',
         group: 'codex',
-        status: loggedIn ? 'PASS' : 'WARN',
+        status: loggedIn || customProviderReady ? 'PASS' : 'WARN',
         detail: loggedIn
           ? 'codex is logged in (real codex exec channel available)'
-          : 'codex not logged in — LLM channel will fail until login or SMARTER_MEMORY_LLM=mock',
+          : customProviderReady
+            ? `OpenAI login not required (using configured provider ${provider.providerId})`
+            : 'codex not logged in — LLM channel will fail until login or SMARTER_MEMORY_LLM=mock',
       });
     }
 
-    const codexHome = path.resolve(opts?.codexHome || cfg.codexHome);
-    const provider = resolveCodexProvider(codexHome, process.env);
     checks.push({
       name: 'codex_provider',
       group: 'codex',
