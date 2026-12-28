@@ -57,6 +57,7 @@ export async function depositSessions(
       invalidated: 0,
       skipped: 0,
       guards: 0,
+      errors: 0,
       tokens_in: 0,
       tokens_out: 0,
       llm_calls: 0,
@@ -142,25 +143,32 @@ export async function depositSessions(
     config,
   };
 
+  let signaledPages = 0;
+  let failedPages = 0;
+
   for (const page of config.pages) {
     const sig = signals[page.id] ?? { active: false, evidence: [] };
     if (!sig.active) {
       summary.pages.push(emptyTrace(page.id, sig.evidence.length));
       continue;
     }
+    signaledPages++;
     let trace: PageTrace;
     try {
       trace = await runPageDag(ctx, page, combinedFactPack, sig.evidence.length);
     } catch (err: any) {
+      const errMsg = String(err?.message ?? err).slice(0, 200);
+      failedPages++;
       trace = {
         page: page.id,
         signal_active: true,
         evidence_count: sig.evidence.length,
-        nodes: [{ name: 'extract', skipped: true, skip_reason: `error: ${String(err?.message ?? err).slice(0, 200)}` }],
+        nodes: [{ name: 'extract', skipped: true, skip_reason: `error: ${errMsg}` }],
         applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
         guards: [],
         tokens_in: 0,
         tokens_out: 0,
+        error: errMsg,
       };
     }
     summary.pages.push(trace);
@@ -172,17 +180,24 @@ export async function depositSessions(
     summary.totals.tokens_in += trace.tokens_in;
     summary.totals.tokens_out += trace.tokens_out;
   }
+  summary.totals.errors = failedPages;
   summary.totals.llm_calls = ctx.llmLog.length;
 
-  // Mark processed sessions so re-runs are idempotent.
-  for (const p of processed) {
-    store.recordSession({
-      session_id: p.session.session_id,
-      project_key: opts.projectKey,
-      cwd: p.session.cwd,
-      transcript_path: p.session.transcript_path,
-      transcript_hash: p.hash,
-    });
+  const allSignaledFailed = signaledPages > 0 && failedPages === signaledPages;
+  if (allSignaledFailed) {
+    summary.note = 'all_pages_failed';
+  } else {
+    // Mark processed sessions only when deposit did not fail across every signaled page,
+    // so transient LLM / auth failures remain retryable once fixed.
+    for (const p of processed) {
+      store.recordSession({
+        session_id: p.session.session_id,
+        project_key: opts.projectKey,
+        cwd: p.session.cwd,
+        transcript_path: p.session.transcript_path,
+        transcript_hash: p.hash,
+      });
+    }
   }
 
   store.addMetric('deposit', {
@@ -196,11 +211,15 @@ export async function depositSessions(
       updated: summary.totals.updated,
       invalidated: summary.totals.invalidated,
       guards: summary.totals.guards,
+      errors: failedPages,
       pages: summary.pages
         .filter((p) => p.signal_active)
         .map((p) => ({
           page: p.page,
-          nodes: p.nodes.map((n) => (n.skipped ? `${n.name}:skipped` : n.name)),
+          nodes: p.error
+            ? ['extract:error']
+            : p.nodes.map((n) => (n.skipped ? `${n.name}:skipped` : n.name)),
+          ...(p.error ? { error: p.error } : {}),
           tokens_in: p.tokens_in,
           tokens_out: p.tokens_out,
         })),

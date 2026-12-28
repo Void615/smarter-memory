@@ -80,7 +80,7 @@ function buildPluginFiles(): Record<string, string> {
           mcpServers: {
             [AGY_PLUGIN_NAME]: {
               command: nodeBin,
-              args: [mcpJs],
+              args: [mcpJs, '--harness', 'antigravity'],
             },
           },
         },
@@ -303,7 +303,8 @@ export const antigravityAdapter: HarnessAdapter = {
     );
     if (!event) return null;
     const workspacePaths = Array.isArray(rawInput.workspacePaths) ? rawInput.workspacePaths : [];
-    const firstWorkspace = workspacePaths.find((p): p is string => typeof p === 'string' && p.length > 0);
+    const firstWorkspaceRaw = workspacePaths.find((p): p is string => typeof p === 'string' && p.length > 0);
+    const firstWorkspace = firstWorkspaceRaw ? uriToPath(firstWorkspaceRaw) ?? firstWorkspaceRaw : undefined;
     const payload: HookPayload = {
       event,
       session_id: asNonEmptyString(rawInput.conversationId ?? rawInput.session_id ?? rawInput.sessionId),

@@ -73,6 +73,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **修复 Antigravity 下 MCP 读写目录分裂与非项目目录污染**：
+  - `src/shell/mcp.ts` 新增三层项目目录解析：工具可选 `cwd` 参数（`memory_pages` / `memory_search` / `memory_edit`，保持 `additionalProperties: false`）→ `SMARTER_MEMORY_PROJECT` → 标准 MCP `roots/list`（含 `notifications/roots/list_changed`）→ `process.cwd()`。
+  - 当回退目录落在 Antigravity 插件目录（`~/.gemini/config/plugins/smarter-memory`）或全局 `SMARTER_MEMORY_HOME` 时，MCP 拒绝启动 daemon / 创建 `.smemory/` 并返回明确错误提示传入 `cwd`；`Stop` Hook 同步增加同款防污染守卫并支持 `file://` URI 格式的 `workspacePaths`。
+  - 同源 `RECALL_INSTRUCTIONS` 与 `skills/smarter-memory/SKILL.md` 补充全局插件 / 多工作区传 `cwd` 指引。
+- **修复沉淀失败被静默吞错、误标已沉淀与 Antigravity 默认 LLM 通道错配**：
+  - `src/adapters/antigravity.ts`（`mcp_config.json` 传 `--harness antigravity`）、`src/shell/hook.ts`、`src/shell/mcp.ts` 与 `src/daemon/client.ts`（`spawnDaemon` 透传 `SMARTER_MEMORY_LLM`）：Antigravity 宿主下未显式指定 `SMARTER_MEMORY_LLM` 时默认走 `agy` 通道（显式环境变量仍优先）。
+  - `src/deposit/engine.ts` 与 `src/daemon/server.ts`：`PageTrace` / `metrics` / `jobs.payload.result` / CLI / TUI 保留每页 `error`（不再折叠成 `extract:skipped`）；当全部有信号页均失败时，不向 `sessions` 写入哈希以保留重试能力，daemon 将该 job 标为 `status='failed'`、记录 `job_error` metric 并在 `daemon.log` 输出具体报错。
+
 ### Added
 
 - **Phase 2 L2/L3 Dreaming（L2 `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）**：

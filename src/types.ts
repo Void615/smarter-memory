@@ -238,6 +238,7 @@ export interface PageTrace {
   guards: string[];
   tokens_in: number;
   tokens_out: number;
+  error?: string;
 }
 
 export interface DepositSummary {
@@ -259,6 +260,7 @@ export interface DepositSummary {
     invalidated: number;
     skipped: number;
     guards: number;
+    errors?: number;
     tokens_in: number;
     tokens_out: number;
     llm_calls: number;

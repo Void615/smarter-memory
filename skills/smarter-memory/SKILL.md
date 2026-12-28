@@ -22,8 +22,8 @@ Smarter Memory 把当前项目的记忆按「页」组织成结构化条目，�
 ## 工作流
 
 0. **先看高层概览（若存在）**：如果项目目录下存在 `.smemory/MEMORY.md`（L3 顶层雷达）或 `.smemory/wiki/*.md`（L2 专题文档），直接用原生读文件工具浏览它们快速建立项目整体上下文，再按需下钻到 L1 结构化条目。
-1. **先看页目录**：调用 MCP 工具 `memory_pages`（无参数）。返回本项目所有页的 `page`（id）、`title`、`description`、`fields`（字段名列表）、`count`（active 条目数）。根据任务决定查哪一页，不要盲搜；`count=0` 的页直接跳过。
-2. **在页内检索**：调用 `memory_search`，参数 `{ "page": "pitfall", "query": "用项目里的术语/文件/命令/错误描述你想回忆什么", "limit": 5 }`。
+1. **先看页目录**：调用 MCP 工具 `memory_pages`（Codex 下可不传参；在 Antigravity 全局插件或多工作区场景下传 `{ "cwd": "<当前工作区绝对路径>" }`）。返回本项目所有页的 `page`（id）、`title`、`description`、`fields`（字段名列表）、`count`（active 条目数）。根据任务决定查哪一页，不要盲搜；`count=0` 的页直接跳过。
+2. **在页内检索**：调用 `memory_search`，参数 `{ "page": "pitfall", "query": "用项目里的术语/文件/命令/错误描述你想回忆什么", "limit": 5 }`（需要显式指定项目时同传 `"cwd"`）。
    - `page` 必须是 `memory_pages` 返回的页 id；结果为空就如实说没有记忆，不要编造。
    - 结果每条有 `id`、`page`、`title`、`fields`（该页业务字段键值）、`score`、`updated_at`。引用时带上 `id`（如 `[itm_ab12]`）。
    - 不同页可以分别查（比如先查 nav 找入口，再查 pitfall 找坑）；一次没命中就换页或换词，不要反复刷同一个 query。

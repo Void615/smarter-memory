@@ -78,7 +78,11 @@ export function spawnDaemon(cfg: AppConfig): void {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
-      env: { ...process.env, SMARTER_MEMORY_PROJECT: cfg.projectRoot },
+      env: {
+        ...process.env,
+        SMARTER_MEMORY_PROJECT: cfg.projectRoot,
+        SMARTER_MEMORY_LLM: process.env.SMARTER_MEMORY_LLM || cfg.llmMode,
+      },
       cwd: cfg.projectRoot,
     });
     child.unref();

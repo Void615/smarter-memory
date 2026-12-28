@@ -41,6 +41,7 @@ export interface JobResultView {
     invalidated: number;
     skipped: number;
     guards: number;
+    errors?: number;
     llm_calls: number;
     tokens_in: number;
     tokens_out: number;
@@ -50,6 +51,7 @@ export interface JobResultView {
     signal: boolean;
     applied: { created: number; updated: number; invalidated: number; skipped: number };
     guards: string[];
+    error?: string;
   }>;
 }
 
