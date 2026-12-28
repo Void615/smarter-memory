@@ -279,10 +279,12 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   });
 
   const parsed = parseDreamOutput(llmRes.json, llmRes.raw);
+  const activeIdSet = new Set(activeItems.map((i) => i.id));
   const wikiGuarded = applyWikiGuards(parsed.wiki_ops, {
     existingPages: existingWiki.map((w) => ({ slug: w.slug, title: w.title })),
     disallowedSlugs,
     invalidatedItems,
+    activeItemIds: activeIdSet,
     maxWikiPages: limits.max_wiki_pages,
     wikiMaxLines: limits.wiki_max_lines,
     wikiMaxChars: limits.wiki_max_chars,
@@ -290,6 +292,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
 
   const guarded = applyDreamGuards(parsed.memory_md, {
     protectedHumanItems,
+    protectedAgentItems,
     invalidatedItems,
     activeWikiPages: wikiGuarded.finalActivePages,
     maxLines: limits.max_lines,
@@ -307,7 +310,6 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     warnings: [...wikiGuarded.warnings, ...guarded.report.warnings],
   };
 
-  const activeIdSet = new Set(activeItems.map((i) => i.id));
   const citedItemIds = Array.from(
     new Set([
       ...parsed.cited_item_ids,

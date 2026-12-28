@@ -20,7 +20,7 @@ export const DREAM_MAX_ACTIVE_ITEMS = 120;
 export const DREAM_MAX_INVALIDATED_ITEMS = 30;
 export const DREAM_MAX_PINNED_CHARS = 4000;
 export const DREAM_MAX_PREVIOUS_CHARS = 6000;
-export const DREAM_MAX_WIKI_EXCERPT_TOTAL_CHARS = 4000;
+export const DREAM_MAX_WIKI_EXCERPT_TOTAL_CHARS = 16000;
 
 export const DREAM_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -71,7 +71,7 @@ export function sortItemsForDream(items: ItemRecord[]): ItemRecord[] {
   });
 }
 
-function formatFieldSummary(fields: Record<string, string>, maxPerField = 120): string {
+function formatFieldSummary(fields: Record<string, string>, maxPerField = 240): string {
   return Object.entries(fields)
     .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
     .map(([k, v]) => `${k}=${clip(v.replace(/\r?\n/g, ' ').trim(), maxPerField)}`)
@@ -189,13 +189,15 @@ export function buildDreamPrompt(input: BuildDreamPromptInput): { system: string
     `- **严禁 1:1 镜像 L1 页面**：禁止使用以下 L1 页面 ID 作为 slug：${disallowedSlugs.join(', ') || '（无）'}。请使用真实领域名 slug（仅小写字母、数字和连字符 \`[a-z0-9-]\`，如 \`windows-support\`、\`ipc-daemon\`、\`auth-flow\`）。`,
     `- 活跃专题总数不超过 ${maxWikiPages} 个；每个专题正文总行数 ≤ ${wikiMaxLines} 行、总字符数 ≤ ${wikiMaxChars} 字。`,
     '- 过时或不再值得单独维护的旧专题可使用 `action: "archive"` 归档。',
+    '- **多轮增量保真**：更新已有专题时保留其中仍然成立的深度细节，不因改写而丢失已有高价值排查步骤或边界说明。',
     '- 所有活跃的 `.smemory/wiki/<slug>.md` 都应在 `memory_md` 中作为向下指针被提及。',
     '',
     '# 硬约束（必须遵守）',
     `1. 完整尊重 \`PINNED.md\` 全部约束，以及所有 \`protection=2\`（人工）与 \`protection=1\`（Agent）条目，并在对应条目后标注其 ID（形如 \`[itm_xxxxxxxx]\`）。`,
     '2. 严禁重新引入或暗示 `INVALIDATED_BLACKLIST` 中已作废的任何事实、标题或 ID。',
-    `3. 严格控制篇幅：\`memory_md\` 总行数 ≤ ${input.maxLines} 行，总字符数 ≤ ${input.maxChars} 字。`,
-    '4. `cited_item_ids` 填写正文中实际引用的 active 条目 ID 列表；`summary` 用 1 句话总结本次整合重点。',
+    '3. **过滤无关全局偏好与瞬时过程状态**：不要将与当前项目无关的全局个人工具偏好、或会话中途尚未收尾的瞬时状态（如“已启动后台任务待验收”）晋升为项目红线或长期主线。',
+    `4. 严格控制篇幅：\`memory_md\` 总行数 ≤ ${input.maxLines} 行，总字符数 ≤ ${input.maxChars} 字。`,
+    '5. `cited_item_ids` 填写正文中实际引用的 active 条目 ID 列表；`summary` 用 1 句话总结本次整合重点。',
     '',
     '# 人工置顶规则（PINNED.md，最高权威）',
     DREAM_TAGS.PINNED_OPEN,

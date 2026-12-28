@@ -3,6 +3,7 @@ import { clip, normalizeTitle } from '../util';
 
 export interface DreamGuardOptions {
   protectedHumanItems: ItemRecord[];
+  protectedAgentItems?: ItemRecord[];
   invalidatedItems: ItemRecord[];
   activeWikiPages?: Array<{ slug: string; title: string }>;
   maxLines: number;
@@ -40,6 +41,7 @@ export interface WikiGuardOptions {
   existingPages: Array<{ slug: string; title: string }>;
   disallowedSlugs: Set<string>;
   invalidatedItems: ItemRecord[];
+  activeItemIds?: Set<string>;
   maxWikiPages: number;
   wikiMaxLines: number;
   wikiMaxChars: number;
@@ -55,7 +57,9 @@ export interface WikiGuardResult {
 }
 
 const FALLBACK_HEADING = '## 人工锁定红线（系统护栏兜底）';
+const AGENT_FALLBACK_HEADING = '## Agent 纠偏规则（系统护栏兜底）';
 const WIKI_INDEX_HEADING = '## L2 专题文档';
+const WIKI_INDEX_HEADING_RE = /^##\s+L2\s*专题文档\s*$/;
 const WIKI_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,48}$/;
 
 export function isValidWikiSlug(slug: string, disallowedSlugs: Set<string>): boolean {
@@ -95,87 +99,243 @@ function collapseBlankLines(s: string): string {
   return s.replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function updateFenceState(line: string, currentMarker: string | null): string | null {
+  if (currentMarker === null) {
+    const open = /^\s{0,3}(`{3,})/.exec(line);
+    return open ? open[1] : null;
+  }
+  const close = /^\s{0,3}(`{3,})\s*$/.exec(line);
+  if (close && close[1].length >= currentMarker.length) return null;
+  return currentMarker;
+}
+
+function findUnclosedFenceMarker(lines: string[]): string | null {
+  let marker: string | null = null;
+  for (const line of lines) {
+    marker = updateFenceState(line, marker);
+  }
+  return marker;
+}
+
+function ensureClosedFences(text: string, maxLines: number, maxChars: number): string {
+  if (!text) return text;
+  const lines = text.split('\n');
+  let marker = findUnclosedFenceMarker(lines);
+  if (!marker) return text;
+
+  // Prefer appending a closing fence when it fits inside the remaining budget.
+  const withClose = `${lines.join('\n').trimEnd()}\n${marker}`;
+  if (withClose.split('\n').length <= maxLines && withClose.length <= maxChars) {
+    return withClose;
+  }
+
+  // Otherwise pop trailing lines until the fence closes or there is room to close it.
+  while (lines.length > 0) {
+    lines.pop();
+    const trimmed = lines.join('\n').trimEnd();
+    if (!trimmed) return '';
+    marker = findUnclosedFenceMarker(trimmed.split('\n'));
+    if (!marker) return trimmed;
+    const candidate = `${trimmed}\n${marker}`;
+    if (candidate.split('\n').length <= maxLines && candidate.length <= maxChars) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+function truncateBodyToBudget(
+  body: string,
+  maxLines: number,
+  maxChars: number,
+): { text: string; truncatedLines: boolean; truncatedChars: boolean } {
+  if (!body || maxLines <= 0 || maxChars <= 0) {
+    return {
+      text: '',
+      truncatedLines: Boolean(body) && maxLines <= 0,
+      truncatedChars: Boolean(body) && maxChars <= 0,
+    };
+  }
+
+  let lines = body.split('\n');
+  let truncatedLines = false;
+  let truncatedChars = false;
+
+  if (lines.length > maxLines) {
+    lines = lines.slice(0, maxLines);
+    truncatedLines = true;
+  }
+
+  let trimmed = lines.join('\n').trimEnd();
+  if (trimmed.length > maxChars) {
+    // Prefer cutting on line boundary first to keep Markdown tidy.
+    const keptLines: string[] = [];
+    let len = 0;
+    for (const line of lines) {
+      const add = keptLines.length === 0 ? line.length : line.length + 1;
+      if (len + add > maxChars) break;
+      keptLines.push(line);
+      len += add;
+    }
+    trimmed = keptLines.length > 0 ? keptLines.join('\n').trimEnd() : trimmed.slice(0, maxChars).trimEnd();
+    truncatedChars = true;
+  }
+
+  if (truncatedLines || truncatedChars) {
+    trimmed = ensureClosedFences(trimmed, maxLines, maxChars);
+  }
+
+  return { text: trimmed, truncatedLines, truncatedChars };
+}
+
+function extractWikiIndexSection(text: string): { body: string; wikiSection: string } {
+  if (!text) return { body: text, wikiSection: '' };
+  const lines = text.split('\n');
+  let marker: string | null = null;
+  let start = -1;
+  let end = lines.length;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextMarker = updateFenceState(line, marker);
+    if (marker === null && nextMarker === null) {
+      if (start === -1 && WIKI_INDEX_HEADING_RE.test(line.trim())) {
+        start = i;
+      } else if (start !== -1 && /^#{1,2}\s+/.test(line)) {
+        end = i;
+        break;
+      }
+    }
+    marker = nextMarker;
+  }
+
+  if (start === -1) return { body: text, wikiSection: '' };
+
+  const wikiSection = lines.slice(start, end).join('\n').trim();
+  const remaining = collapseBlankLines([...lines.slice(0, start), ...lines.slice(end)].join('\n'));
+  return { body: remaining, wikiSection };
+}
+
+type ProtectedBlockKind = 'human' | 'wiki' | 'agent';
+
+interface ProtectedBlock {
+  kind: ProtectedBlockKind;
+  text: string;
+  displayOrder: number;
+}
+
 function truncateTextToBudget(
   body: string,
   fallbackBlock: string,
   maxLines: number,
   maxChars: number,
 ): { text: string; truncatedLines: boolean; truncatedChars: boolean } {
-  const combined = fallbackBlock ? (body ? `${body}\n\n${fallbackBlock}` : fallbackBlock) : body;
+  return truncateWithProtectedBlocks(
+    body,
+    fallbackBlock ? [{ kind: 'human', text: fallbackBlock, displayOrder: 0 }] : [],
+    maxLines,
+    maxChars,
+  );
+}
+
+function truncateWithProtectedBlocks(
+  body: string,
+  protectedBlocks: ProtectedBlock[],
+  maxLines: number,
+  maxChars: number,
+): { text: string; truncatedLines: boolean; truncatedChars: boolean; droppedKinds: ProtectedBlockKind[] } {
+  const activeBlocks = protectedBlocks.filter((b) => b.text.length > 0);
+  const orderedAll = [...activeBlocks].sort((a, b) => a.displayOrder - b.displayOrder);
+  const tailAll = orderedAll.map((b) => b.text).join('\n\n');
+  const combined = tailAll ? (body ? `${body}\n\n${tailAll}` : tailAll) : body;
   const origLines = combined ? combined.split('\n').length : 0;
   const origChars = combined.length;
 
-  let truncatedLines = origLines > maxLines;
-  let truncatedChars = origChars > maxChars;
+  const origOverLines = origLines > maxLines;
+  const origOverChars = origChars > maxChars;
 
-  if (!truncatedLines && !truncatedChars) {
-    return { text: combined, truncatedLines: false, truncatedChars: false };
+  if (!origOverLines && !origOverChars) {
+    return { text: combined, truncatedLines: false, truncatedChars: false, droppedKinds: [] };
   }
 
-  // If no fallback block, truncate the body directly.
-  if (!fallbackBlock) {
-    let lines = body ? body.split('\n') : [];
-    if (lines.length > maxLines) {
-      lines = lines.slice(0, maxLines);
-      truncatedLines = true;
+  if (activeBlocks.length === 0) {
+    const res = truncateBodyToBudget(body, maxLines, maxChars);
+    return {
+      text: res.text,
+      truncatedLines: res.truncatedLines || origOverLines,
+      truncatedChars: res.truncatedChars || origOverChars,
+      droppedKinds: [],
+    };
+  }
+
+  // Admit protected blocks in priority order (array order): human -> wiki -> agent.
+  const admitted: ProtectedBlock[] = [];
+  const droppedKinds: ProtectedBlockKind[] = [];
+  let usedLines = 0;
+  let usedChars = 0;
+
+  for (const block of activeBlocks) {
+    const blockLines = block.text.split('\n').length;
+    const sepLines = admitted.length > 0 ? 1 : 0;
+    const sepChars = admitted.length > 0 ? 2 : 0;
+    if (usedLines + sepLines + blockLines <= maxLines && usedChars + sepChars + block.text.length <= maxChars) {
+      admitted.push(block);
+      usedLines += sepLines + blockLines;
+      usedChars += sepChars + block.text.length;
+    } else if (block.kind === 'human' && admitted.length === 0) {
+      // Even the highest-priority human block exceeds the hard budget; keep as much as fits strictly.
+      const strict = truncateBodyToBudget(block.text, maxLines, maxChars);
+      const restDropped = activeBlocks.filter((b) => b.kind !== 'human').map((b) => b.kind);
+      return {
+        text: strict.text,
+        truncatedLines: origOverLines || strict.truncatedLines,
+        truncatedChars: origOverChars || strict.truncatedChars,
+        droppedKinds: restDropped,
+      };
+    } else {
+      droppedKinds.push(block.kind);
     }
-    let out = lines.join('\n').trimEnd();
-    if (out.length > maxChars) {
-      out = out.slice(0, maxChars).trimEnd();
-      truncatedChars = true;
-    }
-    return { text: out, truncatedLines, truncatedChars };
   }
 
-  // Preserve the appended protected fallback block whenever possible.
-  const fbLines = fallbackBlock.split('\n');
-  const separatorLines = 1; // blank line between body and fallback block
-  const separatorChars = 2; // "\n\n"
+  const tailBlock = [...admitted]
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((b) => b.text)
+    .join('\n\n');
+  const tailLines = tailBlock ? tailBlock.split('\n').length : 0;
+  const bodyMaxLines = tailBlock ? maxLines - tailLines - 1 : maxLines;
+  const bodyMaxChars = tailBlock ? maxChars - tailBlock.length - 2 : maxChars;
 
-  const fbFitsAlone = fbLines.length <= maxLines && fallbackBlock.length <= maxChars;
-  if (!fbFitsAlone) {
-    // Even the fallback block exceeds the hard budget; keep as much of it as fits strictly.
-    let kept = fbLines.slice(0, maxLines).join('\n').trimEnd();
-    if (kept.length > maxChars) {
-      kept = kept.slice(0, maxChars).trimEnd();
-    }
-    return { text: kept, truncatedLines, truncatedChars };
+  if (!body || bodyMaxLines <= 0 || bodyMaxChars <= 0) {
+    return {
+      text: tailBlock,
+      truncatedLines: origOverLines,
+      truncatedChars: origOverChars,
+      droppedKinds,
+    };
   }
 
-  // Budget remaining for body before `\n\n${fallbackBlock}`
-  const bodyMaxLines = maxLines - fbLines.length - separatorLines;
-  const bodyMaxChars = maxChars - fallbackBlock.length - separatorChars;
-
-  if (bodyMaxLines <= 0 || bodyMaxChars <= 0 || !body) {
-    return { text: fallbackBlock, truncatedLines, truncatedChars };
-  }
-
-  let bodyLines = body.split('\n');
-  if (bodyLines.length > bodyMaxLines) {
-    bodyLines = bodyLines.slice(0, bodyMaxLines);
-    truncatedLines = true;
-  }
-  let trimmedBody = bodyLines.join('\n').trimEnd();
-  if (trimmedBody.length > bodyMaxChars) {
-    // Prefer cutting on line boundary first to keep Markdown tidy.
-    const keptLines: string[] = [];
-    let len = 0;
-    for (const line of bodyLines) {
-      const add = keptLines.length === 0 ? line.length : line.length + 1;
-      if (len + add > bodyMaxChars) break;
-      keptLines.push(line);
-      len += add;
-    }
-    trimmedBody = keptLines.length > 0 ? keptLines.join('\n').trimEnd() : trimmedBody.slice(0, bodyMaxChars).trimEnd();
-    truncatedChars = true;
-  }
-
-  const finalOut = trimmedBody ? `${trimmedBody}\n\n${fallbackBlock}` : fallbackBlock;
+  const bodyRes = truncateBodyToBudget(body, bodyMaxLines, bodyMaxChars);
+  const finalOut = bodyRes.text ? (tailBlock ? `${bodyRes.text}\n\n${tailBlock}` : bodyRes.text) : tailBlock;
   return {
     text: finalOut,
-    truncatedLines: truncatedLines || origLines > maxLines,
-    truncatedChars: truncatedChars || origChars > maxChars,
+    truncatedLines: bodyRes.truncatedLines || origOverLines,
+    truncatedChars: bodyRes.truncatedChars || origOverChars,
+    droppedKinds,
   };
+}
+
+function findMissingProtectedItems(text: string, normText: string, items: ItemRecord[]): ItemRecord[] {
+  const missing: ItemRecord[] = [];
+  for (const item of items) {
+    const idRe = new RegExp(`(?<![a-zA-Z0-9_])${escapeRegExp(item.id)}(?![a-zA-Z0-9_])`);
+    const coveredById = idRe.test(text);
+    const normTitle = normalizeTitle(item.title);
+    const coveredByTitle = normTitle.length >= 2 && normText.includes(normTitle);
+    if (!coveredById && !coveredByTitle) {
+      missing.push(item);
+    }
+  }
+  return missing;
 }
 
 function stripInvalidatedFromText(
@@ -250,6 +410,7 @@ export function applyWikiGuards(rawOps: RawDreamWikiOp[], opts: WikiGuardOptions
   const maxWikiPages = Math.max(0, Math.floor(opts.maxWikiPages));
   const wikiMaxLines = Math.max(1, Math.floor(opts.wikiMaxLines));
   const wikiMaxChars = Math.max(1, Math.floor(opts.wikiMaxChars));
+  const invalidatedIdSet = new Set(opts.invalidatedItems.map((i) => i.id));
 
   // Track active pages starting from existingPages, applying archives first.
   const activeMap = new Map<string, string>(existingMap);
@@ -317,9 +478,40 @@ export function applyWikiGuards(rawOps: RawDreamWikiOp[], opts: WikiGuardOptions
     const summary = typeof op.summary === 'string' ? op.summary.trim() : '';
     const lineCount = budgeted.text.length === 0 ? 0 : budgeted.text.split('\n').length;
     const charCount = budgeted.text.length;
-    const citedItemIds = Array.isArray(op.cited_item_ids)
-      ? Array.from(new Set(op.cited_item_ids.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
+    const rawCitedItemIds = Array.isArray(op.cited_item_ids)
+      ? Array.from(
+          new Set(
+            op.cited_item_ids
+              .filter((x): x is string => typeof x === 'string')
+              .map((x) => x.trim())
+              .filter((x) => x.length > 0),
+          ),
+        )
       : [];
+    const droppedInvalidatedCited: string[] = [];
+    const droppedUnknownCited: string[] = [];
+    const citedItemIds = rawCitedItemIds.filter((id) => {
+      if (invalidatedIdSet.has(id)) {
+        droppedInvalidatedCited.push(id);
+        resurrectedSet.add(id);
+        return false;
+      }
+      if (opts.activeItemIds && !opts.activeItemIds.has(id)) {
+        droppedUnknownCited.push(id);
+        return false;
+      }
+      return true;
+    });
+    if (droppedInvalidatedCited.length > 0) {
+      warnings.push(
+        `[wiki/${op.slug}.md] cited_item_ids 包含已作废条目 ID，已过滤：${droppedInvalidatedCited.join(', ')}`,
+      );
+    }
+    if (droppedUnknownCited.length > 0) {
+      warnings.push(
+        `[wiki/${op.slug}.md] cited_item_ids 包含不存在或非活跃的条目 ID，已过滤：${droppedUnknownCited.join(', ')}`,
+      );
+    }
 
     activeMap.set(op.slug, title);
     upserts.push({
@@ -364,71 +556,102 @@ export function applyDreamGuards(
   const warnings: string[] = [...stripped.warnings];
   const text = stripped.text;
 
-  // 2. Human-protected (protection === 2) coverage guard
-  const missingProtected: ItemRecord[] = [];
+  // 2. Human-protected (protection === 2) and Agent-protected (protection === 1) coverage guards
   const normTextAfterStrip = normalizeTitle(text);
+  const missingProtected = findMissingProtectedItems(text, normTextAfterStrip, opts.protectedHumanItems);
+  const missingProtectedAgent = findMissingProtectedItems(text, normTextAfterStrip, opts.protectedAgentItems ?? []);
 
-  for (const item of opts.protectedHumanItems) {
-    const idRe = new RegExp(`(?<![a-zA-Z0-9_])${escapeRegExp(item.id)}(?![a-zA-Z0-9_])`);
-    const coveredById = idRe.test(text);
-    const normTitle = normalizeTitle(item.title);
-    const coveredByTitle = normTitle.length >= 2 && normTextAfterStrip.includes(normTitle);
-    if (!coveredById && !coveredByTitle) {
-      missingProtected.push(item);
-    }
-  }
-
-  let fallbackBlock = '';
+  let humanFallbackBlock = '';
   let appendedProtectedFallback = false;
   if (missingProtected.length > 0) {
     appendedProtectedFallback = true;
-    fallbackBlock = [FALLBACK_HEADING, ...missingProtected.map(formatFallbackLine)].join('\n');
+    humanFallbackBlock = [FALLBACK_HEADING, ...missingProtected.map(formatFallbackLine)].join('\n');
     warnings.push(
       `模型输出遗漏 ${missingProtected.length} 条人工锁定条目（protection=2），已由系统护栏兜底追加：${missingProtected.map((i) => i.id).join(', ')}`,
     );
   }
 
+  let agentFallbackBlock = '';
+  if (missingProtectedAgent.length > 0) {
+    agentFallbackBlock = [AGENT_FALLBACK_HEADING, ...missingProtectedAgent.map(formatFallbackLine)].join('\n');
+  }
+
   // 3. L2 wiki downward index guard
+  const activeWikiPages = opts.activeWikiPages ?? [];
   const missingWiki: Array<{ slug: string; title: string }> = [];
-  for (const wp of opts.activeWikiPages ?? []) {
+  for (const wp of activeWikiPages) {
     const slugRe = new RegExp(`(?<![a-zA-Z0-9-])${escapeRegExp(wp.slug)}(?![a-zA-Z0-9-])`);
     if (!text.includes(`wiki/${wp.slug}.md`) && !slugRe.test(text)) {
       missingWiki.push(wp);
     }
   }
 
-  let appendedWikiIndex = false;
-  let combinedFallback = fallbackBlock;
-  if (missingWiki.length > 0) {
-    appendedWikiIndex = true;
-    const wikiBlock = [
-      WIKI_INDEX_HEADING,
-      ...missingWiki.map((wp) => `- .smemory/wiki/${wp.slug}.md — ${wp.title}`),
-    ].join('\n');
-    combinedFallback = combinedFallback ? `${wikiBlock}\n\n${combinedFallback}` : wikiBlock;
-  }
+  const appendedWikiIndex = missingWiki.length > 0;
+  const missingWikiLines = missingWiki.map((wp) => `- .smemory/wiki/${wp.slug}.md — ${wp.title}`);
+  const missingWikiBlock = appendedWikiIndex ? [WIKI_INDEX_HEADING, ...missingWikiLines].join('\n') : '';
 
-  // 4. Hard budget enforcement
+  // 4. Hard budget enforcement with priority protection:
+  //    human (protection=2) > L2 wiki pointers > agent (protection=1) > body.
   const maxLines = Math.max(1, Math.floor(opts.maxLines));
   const maxChars = Math.max(1, Math.floor(opts.maxChars));
-  const budgeted = truncateTextToBudget(text, combinedFallback, maxLines, maxChars);
+  const appendOnlyTail = [missingWikiBlock, humanFallbackBlock, agentFallbackBlock].filter(Boolean).join('\n\n');
+  const origTotalLines = (text ? text.split('\n').length : 0) + (appendOnlyTail ? (text ? 1 : 0) + appendOnlyTail.split('\n').length : 0);
+  const origTotalChars = text.length + (appendOnlyTail ? (text ? 2 : 0) + appendOnlyTail.length : 0);
 
-  if (budgeted.truncatedLines) {
+  let finalMarkdown: string;
+  let truncatedLines = false;
+  let truncatedChars = false;
+  let droppedKinds: ProtectedBlockKind[] = [];
+
+  if (origTotalLines <= maxLines && origTotalChars <= maxChars) {
+    finalMarkdown = appendOnlyTail ? (text ? `${text}\n\n${appendOnlyTail}` : appendOnlyTail) : text;
+  } else {
+    const extracted = activeWikiPages.length > 0 ? extractWikiIndexSection(text) : { body: text, wikiSection: '' };
+    const protectedWikiBlock = extracted.wikiSection
+      ? [extracted.wikiSection, ...missingWikiLines].join('\n')
+      : missingWikiBlock;
+    const protectedBlocks: ProtectedBlock[] = [
+      { kind: 'human', text: humanFallbackBlock, displayOrder: 1 },
+      { kind: 'wiki', text: protectedWikiBlock, displayOrder: 0 },
+      { kind: 'agent', text: agentFallbackBlock, displayOrder: 2 },
+    ];
+    const budgeted = truncateWithProtectedBlocks(extracted.body, protectedBlocks, maxLines, maxChars);
+    finalMarkdown = budgeted.text;
+    truncatedLines = budgeted.truncatedLines;
+    truncatedChars = budgeted.truncatedChars;
+    droppedKinds = budgeted.droppedKinds;
+  }
+
+  if (missingProtectedAgent.length > 0) {
+    const agentIds = missingProtectedAgent.map((i) => i.id).join(', ');
+    if (droppedKinds.includes('agent')) {
+      warnings.push(
+        `模型输出遗漏 ${missingProtectedAgent.length} 条 Agent 纠偏条目（protection=1），因预算优先保留人工锁定红线与 L2 专题指针未能追加兜底：${agentIds}`,
+      );
+    } else {
+      warnings.push(
+        `模型输出遗漏 ${missingProtectedAgent.length} 条 Agent 纠偏条目（protection=1），已由系统护栏兜底追加：${agentIds}`,
+      );
+    }
+  }
+  if (droppedKinds.includes('wiki')) {
+    warnings.push('输出超过预算且人工锁定红线优先占满空间，L2 专题指针块未能完整保留');
+  }
+  if (truncatedLines) {
     warnings.push(`输出超过 max_lines=${maxLines}，已按硬上限截断`);
   }
-  if (budgeted.truncatedChars) {
+  if (truncatedChars) {
     warnings.push(`输出超过 max_chars=${maxChars}，已按硬上限截断`);
   }
 
-  const finalMarkdown = budgeted.text;
   const lineCount = finalMarkdown.length === 0 ? 0 : finalMarkdown.split('\n').length;
   const charCount = finalMarkdown.length;
 
   return {
     markdown: finalMarkdown,
     report: {
-      truncated_lines: budgeted.truncatedLines,
-      truncated_chars: budgeted.truncatedChars,
+      truncated_lines: truncatedLines,
+      truncated_chars: truncatedChars,
       line_count: lineCount,
       char_count: charCount,
       missing_protected_ids: missingProtected.map((i) => i.id),
