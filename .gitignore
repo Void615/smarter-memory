@@ -8,3 +8,6 @@ __pycache__/
 .pytest_cache/
 eval/.cache/
 eval/runs/
+.smemory/runtime/
+.smemory/memory.db
+.smemory/memory.db-*
