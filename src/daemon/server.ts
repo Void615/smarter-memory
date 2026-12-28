@@ -271,7 +271,7 @@ export class DaemonServer {
   }
 
   // ------------------------------------------------------------------ hook
-  /** Stop-only: session end → enqueue a deposit job. Nothing is injected into the session. */
+  /** SessionStart-only: enqueue a deduplicated background catch-up deposit of prior sessions. Zero injection. */
   private handleHook(params: Record<string, unknown>): unknown {
     const t0 = process.hrtime.bigint();
     const event = String(params.event ?? '');
@@ -280,11 +280,9 @@ export class DaemonServer {
     const project = this.resolveProjectFromParams({ cwd: cwd ?? this.cfg.projectRoot });
     let outcome: HookOutcome = { hit: false };
 
-    if (event === 'Stop') {
-      const transcriptPath = typeof params.transcript_path === 'string' ? params.transcript_path : undefined;
-      const enqueued = this.store.enqueueJob('deposit', project.project_key, sessionId ?? null, {
-        session_id: sessionId,
-        transcript_path: transcriptPath,
+    if (event === 'SessionStart') {
+      const enqueued = this.store.enqueueJob('catchup', project.project_key, null, {
+        exclude_session_id: sessionId ?? null,
         cwd,
       });
       if (enqueued) this.lastEnqueueAt = nowMs();
@@ -725,22 +723,39 @@ export class DaemonServer {
         );
         return;
       }
-      if (job.kind !== 'deposit') throw new Error(`unsupported job kind: ${job.kind}`);
-      const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
-      const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : undefined;
-      if (!sessionId || !transcriptPath) throw new Error('deposit job missing session_id or transcript_path');
+      if (job.kind !== 'deposit' && job.kind !== 'catchup') {
+        throw new Error(`unsupported job kind: ${job.kind}`);
+      }
       const project = job.project_key ? this.resolveProjectFromParams({ cwd: this.cfg.projectRoot }) : this.project;
-      const session: ResolvedSession = {
-        session_id: sessionId,
-        transcript_path: transcriptPath,
-        cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
-      };
-      const summary = await this.withSessionLocks([sessionId], () =>
-        depositSessions(this.store, this.runner, this.cfg, {
-          projectKey: project.project_key,
-          sessions: [session],
-          kind: 'deposit',
-        }),
+      let sessions: ResolvedSession[];
+      if (job.kind === 'catchup') {
+        const excludeId =
+          typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
+            ? payload.exclude_session_id
+            : undefined;
+        sessions = listRecentSessions(project, this.cfg.defaultK, this.cfg).filter(
+          (s) => !excludeId || s.session_id !== excludeId,
+        );
+      } else {
+        const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
+        const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : undefined;
+        if (!sessionId || !transcriptPath) throw new Error('deposit job missing session_id or transcript_path');
+        sessions = [
+          {
+            session_id: sessionId,
+            transcript_path: transcriptPath,
+            cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
+          },
+        ];
+      }
+      const summary = await this.withSessionLocks(
+        sessions.map((s) => s.session_id),
+        () =>
+          depositSessions(this.store, this.runner, this.cfg, {
+            projectKey: project.project_key,
+            sessions,
+            kind: 'deposit',
+          }),
       );
       const resultPayload = {
         sessions_processed: summary.sessions_processed,
@@ -796,7 +811,7 @@ export class DaemonServer {
   }
 
   // ------------------------------------------------------------ spool/drain
-  /** Stop events spooled while the daemon was down are picked up on startup. */
+  /** SessionStart events spooled while the daemon was down are picked up on startup. */
   private drainSpool(): void {
     let files: string[] = [];
     try {
@@ -816,14 +831,18 @@ export class DaemonServer {
         /* ignore */
       }
       if (!payload) continue;
+      const event = typeof payload.event === 'string' ? payload.event : '';
+      if (event !== 'SessionStart') continue;
       const sessionId = typeof payload.session_id === 'string' ? payload.session_id : null;
-      if (!sessionId) continue;
       try {
         const project = this.resolveProjectFromParams(payload);
-        const enq = this.store.enqueueJob('deposit', project.project_key, sessionId, payload);
+        const enq = this.store.enqueueJob('catchup', project.project_key, null, {
+          exclude_session_id: sessionId,
+          cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
+        });
         if (enq) {
           this.lastEnqueueAt = nowMs();
-          this.log(`spooled Stop re-enqueued: ${sessionId}`);
+          this.log(`spooled SessionStart re-enqueued (exclude=${sessionId ?? 'none'})`);
         }
       } catch (e: any) {
         this.log(`spool replay failed: ${e?.message ?? e}`);

@@ -42,10 +42,22 @@ export function detectCodexCaps(codexBin: string): CodexCaps {
  * structured output schema, JSONL events, and native memory reads disabled.
  * The prompt is delivered via stdin (`-`) to avoid Windows command-line length limits.
  */
+export function resolveCodexEffort(purpose: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const override = env.SMARTER_MEMORY_CODEX_EFFORT?.trim().toLowerCase();
+  if (override !== undefined && override !== '') {
+    if (override === 'default' || override === 'off') return undefined;
+    return override;
+  }
+  if (purpose === 'deposit_extract' || purpose === 'deposit_reconcile') return 'low';
+  if (purpose === 'dream_l3') return 'medium';
+  return undefined;
+}
+
 export function buildCodexArgs(opts: {
   schemaPath: string;
   caps: CodexCaps;
   model?: string;
+  effort?: string;
 }): string[] {
   const args = [
     'exec',
@@ -62,13 +74,14 @@ export function buildCodexArgs(opts: {
   else args.push('-c', 'features.memories=false');
   if (opts.caps.skipGitRepoCheck) args.push('--skip-git-repo-check');
   if (opts.model) args.push('-m', opts.model);
+  if (opts.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(opts.effort)}`);
   args.push('-');
   return args;
 }
 
 export interface ParsedCodexOutput {
   text: string;
-  usage: { input_tokens: number; output_tokens: number };
+  usage: { input_tokens: number; output_tokens: number; cache_read_tokens?: number };
   eventCount: number;
 }
 
@@ -77,6 +90,7 @@ export function parseCodexJsonl(stdout: string): ParsedCodexOutput {
   const texts: string[] = [];
   let input = 0;
   let output = 0;
+  let cacheRead: number | undefined;
   let eventCount = 0;
   let sawJsonEvent = false;
   for (const line of stdout.split('\n')) {
@@ -97,12 +111,22 @@ export function parseCodexJsonl(stdout: string): ParsedCodexOutput {
     if (ev.type === 'turn.completed' && ev.usage) {
       input = Number(ev.usage.input_tokens ?? ev.usage.input ?? 0);
       output = Number(ev.usage.output_tokens ?? ev.usage.output ?? 0);
+      const cr = Number(ev.usage.cached_input_tokens ?? ev.usage.cache_read_tokens ?? NaN);
+      if (Number.isFinite(cr) && cr >= 0) cacheRead = cr;
     }
   }
   if (!sawJsonEvent) {
     return { text: stdout.trim(), usage: { input_tokens: 0, output_tokens: 0 }, eventCount: 0 };
   }
-  return { text: texts.join('\n').trim(), usage: { input_tokens: input, output_tokens: output }, eventCount };
+  return {
+    text: texts.join('\n').trim(),
+    usage: {
+      input_tokens: input,
+      output_tokens: output,
+      ...(cacheRead !== undefined ? { cache_read_tokens: cacheRead } : {}),
+    },
+    eventCount,
+  };
 }
 
 export function extractJsonFromText(text: string): unknown {
@@ -142,6 +166,7 @@ export class CodexRunner implements LLMRunner {
       schemaPath,
       caps,
       model: process.env.SMARTER_MEMORY_CODEX_MODEL || undefined,
+      effort: resolveCodexEffort(req.purpose),
     });
 
     try {

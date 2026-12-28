@@ -120,9 +120,9 @@ after(async () => {
 });
 
 // ------------------------------------------------------------------ steps
-test('E2E 01 install: registers only the Stop hook + MCP server incrementally and idempotently', () => {
+test('E2E 01 install: registers only the SessionStart hook + MCP server incrementally and idempotently', () => {
   const res = runCliJson(sb, ['install']);
-  assert.deepEqual(res.hooksAdded, ['Stop']);
+  assert.deepEqual(res.hooksAdded, ['SessionStart']);
   assert.equal(res.skillInstalled, true);
   assert.match(fs.readFileSync(res.skillPath, 'utf8'), /name: smarter-memory/);
   // Two skills are installed: usage (smarter-memory) + ops (smarter-memory-ops).
@@ -132,9 +132,9 @@ test('E2E 01 install: registers only the Stop hook + MCP server incrementally an
   const hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(hooksAfterFirst.customKey, 42);
   assert.deepEqual(hooksAfterFirst.hooks.PreToolUse, ORIGINAL_HOOKS.hooks.PreToolUse, 'user hooks untouched');
-  assert.deepEqual(Object.keys(hooksAfterFirst.hooks).sort(), ['PreToolUse', 'Stop']);
-  assert.equal(hooksAfterFirst.hooks.Stop.length, 1);
-  assert.match(hooksAfterFirst.hooks.Stop[0].hooks[0].command, /dist[\\/]shell[\\/]hook\.js/);
+  assert.deepEqual(Object.keys(hooksAfterFirst.hooks).sort(), ['PreToolUse', 'SessionStart']);
+  assert.equal(hooksAfterFirst.hooks.SessionStart.length, 1);
+  assert.match(hooksAfterFirst.hooks.SessionStart[0].hooks[0].command, /dist[\\/]shell[\\/]hook\.js/);
   const cfgText = fs.readFileSync(configPath, 'utf8');
   assert.ok(cfgText.startsWith(ORIGINAL_CONFIG.trimEnd()));
   assert.ok(cfgText.includes('[mcp_servers.smarter-memory]'));
@@ -142,7 +142,7 @@ test('E2E 01 install: registers only the Stop hook + MCP server incrementally an
 
   runCliJson(sb, ['install']);
   const hooksAfterSecond = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
-  assert.equal(hooksAfterSecond.hooks.Stop.length, 1);
+  assert.equal(hooksAfterSecond.hooks.SessionStart.length, 1);
   assert.equal((fs.readFileSync(configPath, 'utf8').match(/\[mcp_servers\.smarter-memory\]/g) ?? []).length, 1);
 });
 
@@ -157,13 +157,14 @@ test('E2E 02 init: writes the 9-page preset into <project>/.smemory/config.json'
   assert.equal(again.created, false, 'init never overwrites existing project config');
 });
 
-test('E2E 03 Stop hook before daemon exists: fail-open, silent, spools + lazily spawns daemon', async () => {
-  const r = runHook(sb, 'Stop', { session_id: 'pre-1', cwd: sb.projectDir, transcript_path: s1 });
+test('E2E 03 SessionStart hook before daemon exists: fail-open, silent, spools + lazily spawns daemon', async () => {
+  // Exclude active sess-2 so catch-up deposits prior sessions (s1/s3) and leaves sess-2 for E2E 04 bootstrap.
+  const r = runHook(sb, 'SessionStart', { session_id: 'sess-2', cwd: sb.projectDir });
   assert.equal(r.status, 0);
-  assert.equal(r.stdout, '', 'Stop hook must stay silent');
+  assert.equal(r.stdout, '', 'SessionStart hook must stay silent');
   assert.ok(r.elapsedMs < 2500, `hook took ${r.elapsedMs}ms`);
   assert.equal(await waitForDaemon(sb, 8000), true, 'daemon should have been spawned in background');
-  // spooled Stop is re-enqueued on daemon startup and drained asynchronously
+  // spooled SessionStart is re-enqueued on daemon startup and drained asynchronously
   let deposited = 0;
   for (let i = 0; i < 80; i++) {
     await sleep(100);
@@ -175,7 +176,7 @@ test('E2E 03 Stop hook before daemon exists: fail-open, silent, spools + lazily 
     }
     if (deposited >= 1) break;
   }
-  assert.ok(deposited >= 1, 'spooled Stop session should be deposited');
+  assert.ok(deposited >= 1, 'spooled SessionStart catch-up should deposit prior sessions');
 });
 
 test('E2E 04 bootstrap: cold start generates structured items page by page from config and triggers auto-dream', async () => {
@@ -236,14 +237,14 @@ test('E2E 04 bootstrap: cold start generates structured items page by page from 
   assert.equal(afterStatus.llm_calls, before.llm_calls, 'no extra LLM call on repeated bootstrap');
 });
 
-test('E2E 05 legacy injection hooks are silent no-ops; Stop enqueues → async deposit → dedupe', async () => {
-  for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
+test('E2E 05 legacy hooks (incl. Stop) are silent no-ops; SessionStart enqueues → async catch-up → dedupe', async () => {
+  for (const ev of ['Stop', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
     const r = runHook(sb, ev, { session_id: 'live-A', cwd: sb.projectDir, prompt: '缓存', tool_input: { command: ['cat', 'a'] } });
     assert.equal(r.status, 0, ev);
     assert.equal(r.stdout, '', `${ev} must not inject anything`);
   }
 
-  const sess4File = writeSession(sb, {
+  writeSession(sb, {
     id: 'sess-4',
     cwd: sb.projectDir,
     user: '排查缓存读取慢的问题',
@@ -257,22 +258,22 @@ test('E2E 05 legacy injection hooks are silent no-ops; Stop enqueues → async d
   const itemsBefore = before.totals.active;
   const tokensBefore = before.metrics.llm_tokens_in;
 
-  const stop = runHook(sb, 'Stop', { session_id: 'sess-4', cwd: sb.projectDir, transcript_path: sess4File });
-  assert.equal(stop.status, 0);
-  assert.equal(stop.stdout, '', 'Stop hook must not emit output');
-  assert.ok(stop.elapsedMs < 600, `Stop hook should return immediately, took ${stop.elapsedMs}ms`);
+  const start = runHook(sb, 'SessionStart', { session_id: 'sess-live-next', cwd: sb.projectDir });
+  assert.equal(start.status, 0);
+  assert.equal(start.stdout, '', 'SessionStart hook must not emit output');
+  assert.ok(start.elapsedMs < 600, `SessionStart hook should return immediately, took ${start.elapsedMs}ms`);
 
   await daemonCall(sb, 'drain', {}, 30_000);
   const after = runCliJson(sb, ['status']);
-  assert.ok(after.totals.active > itemsBefore, `expected new items after deposit (${itemsBefore} → ${after.totals.active})`);
+  assert.ok(after.totals.active > itemsBefore, `expected new items after catchup (${itemsBefore} → ${after.totals.active})`);
   assert.equal(after.metrics.deposits > before.metrics.deposits, true);
-  assert.ok(after.metrics.llm_tokens_in > tokensBefore, 'async deposit should consume LLM tokens');
+  assert.ok(after.metrics.llm_tokens_in > tokensBefore, 'async catchup deposit should consume LLM tokens');
   assert.equal(after.metrics.job_errors, 0);
 
   // TUI 「生成记录」 RPC: recent jobs come back newest first with parsed result totals/pages.
   const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 5 });
   assert.ok(recent.jobs.length >= 1);
-  assert.equal(recent.jobs[0].kind, 'deposit');
+  assert.equal(recent.jobs[0].kind, 'catchup');
   assert.equal(recent.jobs[0].status, 'done');
   assert.ok(recent.jobs[0].result?.totals, 'done job carries parsed totals');
   assert.ok(Array.isArray(recent.jobs[0].result?.pages));
@@ -286,15 +287,15 @@ test('E2E 05 legacy injection hooks are silent no-ops; Stop enqueues → async d
   const navTitles = active.filter((i) => i.page === 'nav').map((i) => i.title);
   assert.equal(new Set(navTitles).size, navTitles.length, 'no duplicate nav titles');
 
-  // repeat Stop for the same session → job is deduped / session hash already deposited, no new tokens
-  const stop2 = runHook(sb, 'Stop', { session_id: 'sess-4', cwd: sb.projectDir, transcript_path: sess4File });
-  assert.equal(stop2.status, 0);
+  // repeat SessionStart when no new sessions changed → session hash already deposited, no new tokens
+  const start2 = runHook(sb, 'SessionStart', { session_id: 'sess-live-next-2', cwd: sb.projectDir });
+  assert.equal(start2.status, 0);
   await daemonCall(sb, 'drain', {}, 10_000);
   const after2 = runCliJson(sb, ['status']);
   assert.equal(after2.totals.active, after.totals.active);
   assert.equal(after2.metrics.deposits, after.metrics.deposits);
   const jobs = latestJobs(3);
-  assert.equal(jobs[0].payload.session_id, 'sess-4');
+  assert.equal(jobs[0].kind, 'catchup');
   if (jobs[0].status === 'done') assert.equal(jobs[0].payload.result?.sessions_processed, 0);
 });
 
@@ -404,11 +405,11 @@ test('E2E 07 anti-rollback (protected): later deposit cannot overwrite an agent-
     commands: [],
     files: [],
   });
-  runHook(sb, 'Stop', { session_id: 'sess-5', cwd: sb.projectDir, transcript_path: sess5 });
+  runHook(sb, 'SessionStart', { session_id: 'sess-5-next', cwd: sb.projectDir });
   await daemonCall(sb, 'drain', {}, 20_000);
 
   const jobs = latestJobs(1);
-  assert.equal(jobs[0].payload.session_id, 'sess-5');
+  assert.equal(jobs[0].kind, 'catchup');
   assert.equal(jobs[0].status, 'done');
   const convPage = jobs[0].payload.result!.pages.find((p) => p.page === 'convention')!;
   assert.ok(convPage, 'convention page should run');
@@ -468,11 +469,11 @@ test('E2E 08 anti-rollback (invalidated): deposit cannot resurrect an invalidate
     ],
     files: [],
   });
-  runHook(sb, 'Stop', { session_id: 'sess-6', cwd: sb.projectDir, transcript_path: sess6 });
+  runHook(sb, 'SessionStart', { session_id: 'sess-6-next', cwd: sb.projectDir });
   await daemonCall(sb, 'drain', {}, 20_000);
 
   const jobs = latestJobs(1);
-  assert.equal(jobs[0].payload.session_id, 'sess-6');
+  assert.equal(jobs[0].kind, 'catchup');
   const pitPage = jobs[0].payload.result!.pages.find((p) => p.page === 'pitfall')!;
   assert.ok(pitPage, 'pitfall page should run');
   assert.ok(
@@ -510,7 +511,7 @@ test('E2E 09 project config drives structure: new page with its own fields + cus
     commands: [],
     files: [],
   });
-  runHook(sb, 'Stop', { session_id: 'sess-7', cwd: sb.projectDir, transcript_path: sess7 });
+  runHook(sb, 'SessionStart', { session_id: 'sess-7-next', cwd: sb.projectDir });
   await daemonCall(sb, 'drain', {}, 20_000);
   const items = runCliJson(sb, ['list', '--page', 'decision']).items as any[];
   assert.equal(items.length, 1, `jobs=${JSON.stringify(latestJobs(2).map((j) => ({ status: j.status, payload: j.payload })))}`);
@@ -546,7 +547,7 @@ test('E2E 10 CLI edit (human) → protection=2; unknown page/field rejected', ()
   assert.notEqual(badList.status, 0);
 });
 
-test('E2E 11 disable / enable: Stop hook stays silent while disabled and works after enable', async () => {
+test('E2E 11 disable / enable: SessionStart hook stays silent while disabled and works after enable', async () => {
   runCliJson(sb, ['disable']);
   for (let i = 0; i < 40; i++) {
     try {
@@ -556,7 +557,7 @@ test('E2E 11 disable / enable: Stop hook stays silent while disabled and works a
       break;
     }
   }
-  const sess8 = writeSession(sb, {
+  writeSession(sb, {
     id: 'sess-8',
     cwd: sb.projectDir,
     user: '禁用期间',
@@ -564,7 +565,7 @@ test('E2E 11 disable / enable: Stop hook stays silent while disabled and works a
     commands: [],
     files: [],
   });
-  const off = runHook(sb, 'Stop', { session_id: 'sess-8', cwd: sb.projectDir, transcript_path: sess8 });
+  const off = runHook(sb, 'SessionStart', { session_id: 'sess-8-next', cwd: sb.projectDir });
   assert.equal(off.status, 0);
   assert.equal(off.stdout, '', 'disabled plugin must exit silently');
   await sleep(300);
@@ -577,13 +578,13 @@ test('E2E 11 disable / enable: Stop hook stays silent while disabled and works a
   assert.equal(alive, false, 'no daemon should be running while disabled');
 
   runCliJson(sb, ['enable']);
-  const on1 = runHook(sb, 'Stop', { session_id: 'sess-9', cwd: sb.projectDir, transcript_path: sess8 });
+  const on1 = runHook(sb, 'SessionStart', { session_id: 'sess-9', cwd: sb.projectDir });
   assert.equal(on1.status, 0);
   assert.equal(on1.stdout, '');
   const up = await waitForDaemon(sb, 6000);
   if (!up) {
-    // hook may have failed open before the daemon was ready; a second Stop wakes it
-    runHook(sb, 'Stop', { session_id: 'sess-9', cwd: sb.projectDir, transcript_path: sess8 });
+    // hook may have failed open before the daemon was ready; a second SessionStart wakes it
+    runHook(sb, 'SessionStart', { session_id: 'sess-9', cwd: sb.projectDir });
     assert.equal(await waitForDaemon(sb, 6000), true);
   }
 });
@@ -666,14 +667,14 @@ test('E2E 12b dream: CLI dry-run previews L2+L3, PINNED.md triggers regen, statu
   assert.ok(recent.jobs.some((j: any) => j.kind === 'dream' && j.status === 'done'));
 });
 
-test('E2E 13 doctor: reports project config and Stop-only hooks', () => {
+test('E2E 13 doctor: reports project config and SessionStart-only hooks', () => {
   const res = runCliJson(sb, ['doctor']);
   const byName = Object.fromEntries(res.checks.map((c: any) => [c.name, c]));
   assert.equal(byName.memory_config.status, 'PASS');
   assert.match(byName.memory_config.detail, /10 pages/);
   assert.equal(byName.memory_dir.status, 'PASS');
   assert.equal(byName.hooks.status, 'PASS');
-  assert.match(byName.hooks.detail, /1 events \(Stop\)/);
+  assert.match(byName.hooks.detail, /1 events \(SessionStart\)/);
   assert.equal(byName.mcp.status, 'PASS');
 });
 
@@ -700,7 +701,7 @@ test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and
       break;
     }
   }
-  const r = runHook(sb, 'Stop', { session_id: 'after-uninstall', cwd: sb.projectDir });
+  const r = runHook(sb, 'SessionStart', { session_id: 'after-uninstall', cwd: sb.projectDir });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
   assert.ok(r.elapsedMs < 1500, `fail-open hook took ${r.elapsedMs}ms`);

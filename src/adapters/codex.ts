@@ -32,7 +32,7 @@ import {
   type UninstallSkillResult,
 } from './types';
 
-export const CODEX_HOOK_EVENTS = ['Stop'] as const;
+export const CODEX_HOOK_EVENTS = ['SessionStart'] as const;
 
 export interface CodexInstallResult {
   codexHome: string;
@@ -227,9 +227,9 @@ function resolveCodexHome(cfg: AppConfig, opts: HarnessInstallOptions): string {
   return path.resolve(opts.codexHome || (hasCodexManifest(manifest) ? manifest!.codexHome : '') || cfg.codexHome);
 }
 
-function normalizeStopEvent(raw: string): 'Stop' | null {
+function normalizeHookEvent(raw: string): 'SessionStart' | null {
   const s = raw.replace(/[_\-.\s]/g, '').toLowerCase();
-  return s === 'stop' ? 'Stop' : null;
+  return s === 'sessionstart' ? 'SessionStart' : null;
 }
 
 function asNonEmptyString(v: unknown): string | undefined {
@@ -280,6 +280,17 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
   const hookEventsBefore = Object.keys(hooksData.hooks);
 
   const hooksAdded: string[] = [];
+  // Remove any legacy Smarter Memory hook entries (e.g. old Stop hooks) before writing current events.
+  for (const existingEv of Object.keys(hooksData.hooks)) {
+    if ((CODEX_HOOK_EVENTS as readonly string[]).includes(existingEv)) continue;
+    const arr = hooksData.hooks[existingEv];
+    if (!Array.isArray(arr)) continue;
+    const kept = arr.filter((e: unknown) => !entryIsOurs(e, hookJs));
+    if (kept.length !== arr.length) {
+      if (kept.length > 0) hooksData.hooks[existingEv] = kept;
+      else delete hooksData.hooks[existingEv];
+    }
+  }
   for (const ev of CODEX_HOOK_EVENTS) {
     const existing: unknown[] = Array.isArray(hooksData.hooks[ev]) ? hooksData.hooks[ev] : [];
     const others = existing.filter((e) => !entryIsOurs(e, hookJs));
@@ -651,7 +662,7 @@ export const codexAdapter: HarnessAdapter = {
   },
 
   parseHookInput(eventArg, rawInput): ParsedHookInput | null {
-    const event = normalizeStopEvent(
+    const event = normalizeHookEvent(
       eventArg || String(rawInput.hook_event_name ?? rawInput.hookEventName ?? rawInput.event ?? ''),
     );
     if (!event) return null;

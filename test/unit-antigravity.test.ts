@@ -57,10 +57,10 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
   assert.equal(pluginJson.name, 'smarter-memory');
 
   const hooksJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'hooks.json'), 'utf8'));
-  assert.ok(Array.isArray(hooksJson['smarter-memory'].Stop), 'Antigravity Stop must be a flat array');
-  assert.equal(hooksJson['smarter-memory'].Stop.length, 1);
-  assert.equal(hooksJson['smarter-memory'].Stop[0].matcher, undefined, 'no matcher wrapper on flat Stop event');
-  assert.match(hooksJson['smarter-memory'].Stop[0].command, /--harness antigravity/);
+  assert.ok(Array.isArray(hooksJson['smarter-memory'].SessionStart), 'Antigravity SessionStart must be a flat array');
+  assert.equal(hooksJson['smarter-memory'].SessionStart.length, 1);
+  assert.equal(hooksJson['smarter-memory'].SessionStart[0].matcher, undefined, 'no matcher wrapper on flat SessionStart event');
+  assert.match(hooksJson['smarter-memory'].SessionStart[0].command, /--harness antigravity/);
 
   const mcpJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'mcp_config.json'), 'utf8'));
   assert.ok(mcpJson.mcpServers['smarter-memory'].command);
@@ -96,29 +96,37 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
   cleanupSandbox(sb);
 });
 
-test('antigravity: hook input parsing, USER_CANCELED skip, and strict {} stdout via subprocess', () => {
-  const parsed = antigravityAdapter.parseHookInput('Stop', {
+test('antigravity: hook input parsing, legacy Stop skip, and strict {} stdout via subprocess', () => {
+  const parsed = antigravityAdapter.parseHookInput('SessionStart', {
     conversationId: 'conv-123',
     workspacePaths: ['/tmp/ws-a'],
     transcriptPath: '/tmp/ws-a/transcript.jsonl',
-    terminationReason: 'NO_TOOL_CALL',
   });
   assert.ok(parsed);
   assert.equal(parsed!.harness, 'antigravity');
+  assert.equal(parsed!.event, 'SessionStart');
   assert.equal(parsed!.payload.session_id, 'conv-123');
   assert.equal(parsed!.payload.cwd, '/tmp/ws-a');
   assert.equal(parsed!.payload.transcript_path, '/tmp/ws-a/transcript.jsonl');
   assert.equal(parsed!.skipEnqueue, undefined);
+  assert.equal(antigravityAdapter.formatHookOutput('SessionStart'), '{}');
   assert.equal(antigravityAdapter.formatHookOutput('Stop'), '{}');
 
-  const uriParsed = antigravityAdapter.parseHookInput('Stop', {
+  const uriParsed = antigravityAdapter.parseHookInput('SessionStart', {
     conversationId: 'conv-uri',
     workspacePaths: [pathToFileURL(path.resolve('/tmp/ws-uri')).toString()],
     transcriptPath: '/tmp/ws-uri/transcript.jsonl',
   });
   assert.equal(uriParsed?.payload.cwd, path.resolve('/tmp/ws-uri'));
 
-  const canceled = antigravityAdapter.parseHookInput('Stop', {
+  const legacyStop = antigravityAdapter.parseHookInput('Stop', {
+    conversationId: 'conv-old-stop',
+    workspacePaths: ['/tmp/ws-a'],
+  });
+  assert.equal(legacyStop?.skipEnqueue, true);
+  assert.equal(legacyStop?.skipReason, 'legacy_stop_ignored');
+
+  const canceled = antigravityAdapter.parseHookInput('SessionStart', {
     conversationId: 'conv-cancel',
     workspacePaths: ['/tmp/ws-a'],
     terminationReason: 'USER_CANCELED',
@@ -130,36 +138,43 @@ test('antigravity: hook input parsing, USER_CANCELED skip, and strict {} stdout 
   // Internal call must still emit `{}` for strict protojson parsing.
   const internalRes = runHook(
     sb,
-    'Stop',
+    'SessionStart',
     {
       conversationId: 'conv-int',
       workspacePaths: [sb.projectDir],
-      transcriptPath: path.join(sb.root, 't.jsonl'),
-      hookEventName: 'Stop',
+      hookEventName: 'SessionStart',
     },
     { env: { SMARTER_MEMORY_INTERNAL: '1' } },
   );
   assert.equal(internalRes.status, 0);
   assert.deepEqual(JSON.parse(internalRes.stdout), {});
 
-  // USER_CANCELED must emit `{}` without spooling anything.
-  const cancelRes = runHook(sb, 'Stop', {
-    conversationId: 'conv-cancel',
+  // Legacy Stop must emit `{}` without spooling anything.
+  const legacyStopRes = runHook(sb, 'Stop', {
+    conversationId: 'conv-legacy-stop',
     workspacePaths: [sb.projectDir],
     transcriptPath: path.join(sb.root, 't.jsonl'),
+  });
+  assert.equal(legacyStopRes.status, 0);
+  assert.deepEqual(JSON.parse(legacyStopRes.stdout), {});
+  assert.equal(fs.existsSync(path.join(sb.projectDir, '.smemory', 'runtime', 'spool')), false);
+
+  // USER_CANCELED must emit `{}` without spooling anything.
+  const cancelRes = runHook(sb, 'SessionStart', {
+    conversationId: 'conv-cancel',
+    workspacePaths: [sb.projectDir],
     terminationReason: 'USER_CANCELED',
   });
   assert.equal(cancelRes.status, 0);
   assert.deepEqual(JSON.parse(cancelRes.stdout), {});
   assert.equal(fs.existsSync(path.join(sb.projectDir, '.smemory', 'runtime', 'spool')), false);
 
-  // Stop hook whose cwd points inside the Antigravity plugin dir must NOT create `.smemory/` there.
+  // SessionStart hook whose cwd points inside the Antigravity plugin dir must NOT create `.smemory/` there.
   const pluginDir = antigravityPluginDir(sb.geminiHome);
   fs.mkdirSync(pluginDir, { recursive: true });
-  const pluginDirRes = runHook(sb, 'Stop', {
+  const pluginDirRes = runHook(sb, 'SessionStart', {
     conversationId: 'conv-plugin-dir',
     workspacePaths: [pluginDir],
-    transcriptPath: path.join(sb.root, 't.jsonl'),
   });
   assert.equal(pluginDirRes.status, 0);
   assert.deepEqual(JSON.parse(pluginDirRes.stdout), {});
@@ -587,10 +602,9 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
   assert.equal(ok, true);
   try {
     await rawRequest(cfg.socketPath, 'hook', {
-      event: 'Stop',
-      session_id: 'sess-fail-1',
+      event: 'SessionStart',
+      session_id: 'sess-next-after-fail',
       cwd: sb.projectDir,
-      transcript_path: sessionPath,
     });
     await rawRequest(cfg.socketPath, 'drain', {}, 10_000);
     const recent = await rawRequest<{ jobs: any[] }>(cfg.socketPath, 'recent_jobs', { limit: 5 });
@@ -647,7 +661,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
   cleanupSandbox(sb);
 });
 
-test('antigravity: Stop hook without SMARTER_MEMORY_LLM lazily spawns daemon with llmMode=agy', async () => {
+test('antigravity: SessionStart hook without SMARTER_MEMORY_LLM lazily spawns daemon with llmMode=agy', async () => {
   const sb = makeSandbox('agy-default-llm');
   const stubAgy = makeFakeCli(
     sb.root,
@@ -658,12 +672,11 @@ test('antigravity: Stop hook without SMARTER_MEMORY_LLM lazily spawns daemon wit
   delete env.SMARTER_MEMORY_LLM;
 
   const { spawnSync } = await import('node:child_process');
-  const res = spawnSync(process.execPath, ['--no-warnings', HOOK_JS, 'Stop', '--harness', 'antigravity'], {
+  const res = spawnSync(process.execPath, ['--no-warnings', HOOK_JS, 'SessionStart', '--harness', 'antigravity'], {
     input: JSON.stringify({
       conversationId: 'conv-default-llm',
       workspacePaths: [sb.projectDir],
-      transcriptPath: path.join(sb.root, 'missing-transcript.jsonl'),
-      hookEventName: 'Stop',
+      hookEventName: 'SessionStart',
     }),
     encoding: 'utf8',
     env,
@@ -685,7 +698,7 @@ test('antigravity: Stop hook without SMARTER_MEMORY_LLM lazily spawns daemon wit
     }
   }
   try {
-    assert.ok(status, 'daemon should have been lazily started by Antigravity Stop hook');
+    assert.ok(status, 'daemon should have been lazily started by Antigravity SessionStart hook');
     assert.equal(status.llm.mode, 'agy');
   } finally {
     try {

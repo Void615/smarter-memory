@@ -49,7 +49,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 ## 5. 核心特征（F1–F7）
 
 - **F1 配置驱动结构**：L1 页、字段、规则、prompt 单一来源派生；改配置按请求即时生效，不改引擎。
-- **F2 生成只在会话结束**：`Stop` 钩子只入队、不输出；后台去抖后按页执行 DAG；daemon 不可达时 spool 兜底并懒启动。
+- **F2 惰性异步生成**：`SessionStart` 钩子只入队、不输出；后台异步捞取本项目近期未沉淀历史会话（排除当前会话），配合低信号门控与单次合并抽取；daemon 不可达时 spool 兜底并懒启动。
 - **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
 - **F4 反馈只编辑**：`memory_edit` 只能改已有 `active` 条目的 title/fields；不新增、不删除、不直接作废。
 - **F5 防回滚**：Agent 编辑 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
@@ -68,7 +68,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 ## 7. 交互契约（摘要）
 
 - **Codex / Antigravity → 记忆**：MCP 3 工具 `memory_pages` → `memory_search(page, query)` → `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与双 Skill。
-- **记忆 → 自动生成**：唯一入口 `Stop` 钩子异步入队；`bootstrap` 用于一次性冷启。
+- **记忆 → 自动生成**：唯一入口 `SessionStart` 钩子异步入队捞取历史会话；`bootstrap` 用于一次性冷启。
 - **人 → 记忆**：CLI `pages/list/show/search/edit/clear` 与 TUI（左树右内容 + 行内编辑）；`edit` 固定 `actor=human`（`protection=2`）。
 - **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。
 
@@ -82,7 +82,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | protection | `0` 自动生成；`1` Agent 纠偏；`2` 人工编辑（CLI/TUI）；只升不降 |
 | invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
-| deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `Stop` 触发） |
+| deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `SessionStart` 异步捞取触发） |
 | dreaming | 离线异步整合过程（Phase 1–2 已在 `[Unreleased]` 实现）：以 L1 护栏为约束，单向生成/更新 L2 专题 `wiki/*.md` 与 L3 顶层雷达 `MEMORY.md` |
 | `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `MEMORY.md` / `wiki/` / `PINNED.md`（可选）/ `runtime/` / `spool/` |
 

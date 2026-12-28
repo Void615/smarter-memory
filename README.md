@@ -18,7 +18,7 @@
 | **跨宿主共享项目记忆（Codex + Antigravity）** | 一份 `<project>/.smemory/` 由 Codex 和 Antigravity 共用：在 Codex 里沉淀的约定和避坑，切到 Antigravity 里直接可查可改；Codex 增量安装（可逆），Antigravity 走原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`），绝不碰项目仓库代码与 `.gitignore` |
 | **分层记忆架构（L1 账本 + L2/L3 Dreaming 已落地）** | 不同层级角色、形态、粒度各司其职：L1 SQLite 负责高保真、长尾检索、热度统计与防回滚锁；L2 专题 Markdown（`.smemory/wiki/*.md`）与 L3 有界 `MEMORY.md` 由低频后台 Dreaming 单向整合，以 L1 锁与作废黑名单作护栏，兼顾“全局心智”与“长尾不丢” |
 | **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.json`，生成 prompt、JSON Schema、字段校验、0-LLM 信号门控全部单一来源派生；改配置即时生效，无需重启 daemon |
-| **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `Stop` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
+| **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `SessionStart` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
 | **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
 | **全本地、零密钥、跨平台开箱即用** | 复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地网关/provider）或 `agy -p`，离线可切 `mock`；原生支持 macOS / Linux（Unix Socket）与 Windows（Named Pipe、PowerShell Hook、stdin 传 prompt、MSIX Codex Desktop 自动发现）；配套 TUI 四步引导与 `smarter-memory-ops` 运维 SOP |
 
@@ -75,8 +75,8 @@ smarter-memory list                          # 查看已沉淀的条目
 ```
 
 - **Codex 注意**：
-  - 安装会增量写入 `~/.codex/hooks.json`（仅 `Stop`）、`~/.codex/config.toml` MCP 托管块、用户级 `~/.codex/AGENTS.md` 浅召回块（可加 `--no-agents-md` 关闭）以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
-  - 首次接入后，运行一次 `codex` 并在 `/hooks` 中信任 `smarter-memory` 的 `Stop` 钩子。
+  - 安装会增量写入 `~/.codex/hooks.json`（仅 `SessionStart`）、`~/.codex/config.toml` MCP 托管块、用户级 `~/.codex/AGENTS.md` 浅召回块（可加 `--no-agents-md` 关闭）以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
+  - 首次接入后，运行一次 `codex` 并在 `/hooks` 中信任 `smarter-memory` 的 `SessionStart` 钩子。
 - **Antigravity 注意**：
   - 安装为原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（自包含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 Skill），不修改已有配置，重载/新开会话即可生效。
 - **本地模型通道**：无需另配 API Key。生成复用本机 `codex exec`（支持 OpenAI 登录及 `~/.codex/config.toml` 中配置的自定义本地网关/provider）或 `agy -p`（`SMARTER_MEMORY_LLM=codex|agy|auto|mock`）；`doctor` / `status` / TUI 会显示解析出的 provider 状态。
@@ -90,7 +90,7 @@ npm install && npm run build
 bash scripts/demo.sh
 ```
 
-脚本在 `/tmp/sm-demo.XXXXXX` 隔离目录中用 `MockRunner` 跑完 8 步全链路（`install → init + doctor → bootstrap → pages + list → search → edit 锁定 → Stop 异步沉淀 → uninstall 还原`），不触碰真实 `~/.codex` 与 `~/.smarter-memory`。详见 [docs/quickstart.md](docs/quickstart.md)。
+脚本在 `/tmp/sm-demo.XXXXXX` 隔离目录中用 `MockRunner` 跑完 8 步全链路（`install → init + doctor → bootstrap → pages + list → search → edit 锁定 → SessionStart 异步捞取 → uninstall 还原`），不触碰真实 `~/.codex` 与 `~/.smarter-memory`。详见 [docs/quickstart.md](docs/quickstart.md)。
 
 ### 3）TUI 与日常掌控
 
@@ -129,7 +129,7 @@ smarter-memory uninstall [--target all]                # 精确还原宿主配�
 ## 30 秒看懂架构
 
 ```text
-Codex / Antigravity Stop Hook ──► hook.js（只入队，Fail-open）─┐
+Codex / Antigravity SessionStart Hook ──► hook.js（只入队，Fail-open）─┐
 Codex / Antigravity MCP (stdio) ─► mcp.js（3 工具 + 浅引导）   ─┼─► 单项目 Daemon（Unix Socket / Windows Named Pipe，懒启动，空闲 60s 退出）
 CLI / TUI（薄客户端）───────────► cli.js / tui                 ─┘        │
                                                                          ▼
@@ -141,7 +141,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
     ├── PINNED.md   [可选]       人类只写置顶红线（Dreaming 最高权威输入）
     └── wiki/*.md   [Unreleased] L2 主题知识表征（Dreaming 跨页综合，禁止镜像 L1 页）
 
-  L1 生成：Stop 入队 → Stage1 压缩 → 按页信号门控 → extract(→reconcile) → applyOps 防回滚守卫
+  L1 生成：SessionStart 异步捞取历史会话 → Stage1 压缩 → 低信号门控 + 合并抽取 → applyOps 防回滚守卫
   L1 召回：同源浅引导 → memory_pages（页目录）→ memory_search（页内 0-LLM 词法）→ memory_edit（只编辑）
   LLM 通道：codex exec（stdin 传参，复用本地 provider） / agy -p / mock
 ```
@@ -170,7 +170,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 
 | 里程碑 | 状态 | 内容 |
 | --- | --- | --- |
-| **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、Stop-only 异步沉淀 DAG、0-LLM 目录/页内召回、`memory_edit` 只编辑与确定性防回滚守卫 |
+| **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_edit` 只编辑与确定性防回滚守卫 |
 | **TUI 与双 Agent Skill** | ✅ 已落地 | 四步首次引导、左树右内容四入口、行内编辑与跨页汇总检索；`smarter-memory`（使用）+ `smarter-memory-ops`（从零到 Ready 运维 SOP） |
 | **多宿主适配与同源浅引导** | ✅ 已落地 | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` |
 | **Windows 原生支持** | ✅ 已落地 | Named Pipe IPC、`src/platform.ts`、PowerShell Hook 语法、`codex exec` stdin 传参、MSIX Codex Desktop 自动探测、MCP annotations 与 `windows-latest` CI |
@@ -186,7 +186,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 ## FAQ
 
 **会不会拖慢 Codex / Antigravity？**
-唯一的钩子 `Stop` 只在会话结束时入队，不输出任何上下文；失败一律 Fail-open（spool 落盘 + 懒启动）。召回是 Agent 主动调 MCP 工具的 0-LLM 词法检索，毫秒级返回。
+唯一的钩子 `SessionStart` 只在新会话启动时异步入队捞取历史未沉淀会话，不输出任何上下文；失败一律 Fail-open（spool 落盘 + 懒启动）。召回是 Agent 主动调 MCP 工具的 0-LLM 词法检索，毫秒级返回。
 
 **我的代码和会话内容会被发到哪里？**
 不会发到我们的任何服务：无云端、无遥测。生成阶段复用你本机已配置的 `codex exec`（支持 OpenAI 登录与 `~/.codex/config.toml` 自定义本地网关/provider）或 `agy -p`，且以 `--ephemeral --disable hooks --sandbox read-only` 隔离执行。

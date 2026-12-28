@@ -244,7 +244,7 @@ function memoryListLines(state: UiState, rw: number, rh: number): Line[] {
   if (!list.length) {
     out.push(...wrapLines('这里还没有记忆。', rw, '  ', 'dim'));
     out.push(
-      ...wrapLines('每次 Codex 会话结束，Stop Hook 会把值得留下的内容按页生成成条目；也可以在「运维 → 重新运行首次引导」补一次冷启。', rw - 2, '  ', 'dim'),
+      ...wrapLines('每次新会话启动，SessionStart Hook 会异步捞取近期未沉淀会话生成条目；也可以在「运维 → 重新运行首次引导」补一次冷启。', rw - 2, '  ', 'dim'),
     );
     return out;
   }
@@ -346,12 +346,12 @@ function jobStatusLabel(status: string): string {
 function depositsLines(state: UiState, rw: number, rh: number): Line[] {
   const out: Line[] = [];
   out.push(line('生成记录', 'bold'));
-  out.push(line('每次 Stop 入队或冷启都会留下一条 job：逐页信号、新建/更新/守卫都记在这里', 'dim'));
+  out.push(line('每次 SessionStart 异步捞取或冷启都会留下一条 job：逐页信号、新建/更新/守卫都记在这里', 'dim'));
   out.push(line(''));
   if (!state.jobsLoaded) out.push(line('加载中…', 'dim'));
   if (state.jobsError) out.push(line(`加载失败：${state.jobsError}`, 'red'));
   if (state.jobsLoaded && !state.jobs.length) {
-    out.push(...wrapLines('还没有生成记录。结束一个 Codex 会话后 Stop Hook 会入队；也可以在「运维」里重新运行首次引导做冷启。', rw - 2, '  ', 'dim'));
+    out.push(...wrapLines('还没有生成记录。开启新会话后 SessionStart Hook 会自动异步捞取历史会话；也可以在「运维」里重新运行首次引导做冷启。', rw - 2, '  ', 'dim'));
     return out;
   }
   const avail = Math.max(1, rh - out.length);
@@ -493,7 +493,7 @@ function helpLines(state: UiState, width: number): Line[] {
   out.push(line(''));
   out.push(line('左侧导航（四个入口）', 'cyan'));
   out.push(...wrapLines('记忆：选中「记忆 · 全部」是全部页的总览；下面挂 9 页目录（默认 nav 导航 / convention 约定 / pitfall 避坑 / recent 动态 / experience 经验 / preference 偏好 / environment 环境 / pointer 指针 / term 术语）', width, '  '));
-  out.push(...wrapLines('生成记录：每次 Stop 入队 / 冷启的 job，逐页 trace 与守卫命中', width, '  '));
+  out.push(...wrapLines('生成记录：每次 SessionStart 入队 / 冷启的 job，逐页 trace 与守卫命中', width, '  '));
   out.push(...wrapLines('状态：daemon、本地 Codex provider、doctor 自检、计量', width, '  '));
   out.push(...wrapLines('运维：写配置、安装 hook/MCP/skill、重跑引导、清空、停用', width, '  '));
   out.push(line(''));
@@ -505,7 +505,7 @@ function helpLines(state: UiState, width: number): Line[] {
   out.push(line('几个概念', 'cyan'));
   out.push(...wrapLines('页（page）：一种记忆结构；条目（item）= 控制字段（系统维护）+ 业务字段（每页 config 声明）。', width, '  '));
   out.push(...wrapLines('protection：0 auto 自动生成 · 1 agent 纠偏 · 2 人工（CLI/TUI）；只升不降。', width, '  '));
-  out.push(...wrapLines('冷启：首次引导里的一次性过程；之后由 Stop Hook 在会话结束时自动增量沉淀。', width, '  '));
+  out.push(...wrapLines('冷启：首次引导里的一次性过程；之后由 SessionStart Hook 在新会话启动时异步捞取历史会话沉淀。', width, '  '));
   return out;
 }
 
@@ -522,7 +522,7 @@ function onboardingHints(state: UiState): string {
   const ob = state.onboarding;
   if (state.input?.mode === 'cwd') return '输入项目目录 · Enter 确认 · Esc 取消';
   if (ob.step === 'welcome') return 'Enter 开始环境检查 · Esc / q 退出';
-  if (ob.step === 'checks') return ob.installing ? '正在安装…' : 'i 安装 / 修复 Stop hook、MCP 与 skill · r 重新检查 · Enter 继续 · Esc 退出';
+  if (ob.step === 'checks') return ob.installing ? '正在安装…' : 'i 安装 / 修复 SessionStart hook、MCP 与 skill · r 重新检查 · Enter 继续 · Esc 退出';
   if (ob.step === 'project') return ob.running ? '正在冷启…' : '←→ 调整会话数 · e 改项目目录 · Enter 开始冷启 · s 跳过 · Esc 退出';
   if (ob.step === 'running') return '正在冷启…（Ctrl+C 退出）';
   if (ob.step === 'result') return 'Enter 进入主界面（先看刚记住的内容）';
@@ -561,7 +561,7 @@ function onboardingWelcome(state: UiState, width: number): Line[] {
   out.push(line(''));
   out.push(line('接下来四步', 'cyan'));
   out.push(...wrapLines('1 欢迎 → 2 环境检查（可一键安装 hook/MCP/skill）→ 3 选择项目与冷启会话数 → 4 执行一次冷启并进入主界面。', width, '  '));
-  out.push(...wrapLines('冷启只在这里做一次：把最近几个历史会话批量沉淀，让记忆从一开始就有内容；之后每次 Codex 会话结束，Stop Hook 会自动入队增量沉淀。', width, '  ', 'dim'));
+  out.push(...wrapLines('冷启只在这里做一次：把最近几个历史会话批量沉淀，让记忆从一开始就有内容；之后每次开启新会话，SessionStart Hook 会自动异步捞取历史会话增量沉淀。', width, '  ', 'dim'));
   out.push(line(''));
   out.push(line('九页默认结构（可在 .smemory/config.json 修改）', 'cyan'));
   const descs: Array<[string, string]> = [
@@ -583,20 +583,20 @@ function onboardingWelcome(state: UiState, width: number): Line[] {
 
 function onboardingChecks(state: UiState, width: number): Line[] {
   const out: Line[] = [];
-  out.push(...wrapLines('先确认环境与安装状态。WARN 通常不阻塞；Stop hook / MCP / skill 没装时按 i 自动安装（可逆）。', width));
+  out.push(...wrapLines('先确认环境与安装状态。WARN 通常不阻塞；SessionStart hook / MCP / skill 没装时按 i 自动安装（可逆）。', width));
   out.push(line(''));
   if (!state.checksLoaded && !state.onboarding.installing) {
     out.push(line('正在检查环境…', 'yellow'));
     return out;
   }
-  if (state.onboarding.installing) out.push(line('正在安装 Stop hook、MCP 与 Codex skill…', 'yellow'));
+  if (state.onboarding.installing) out.push(line('正在安装 SessionStart hook、MCP 与 Codex skill…', 'yellow'));
   for (const c of state.checks) {
     out.push(...wrapLines(`[${c.status}] ${c.name.padEnd(14)} ${c.detail}`, width, '  ', checkTone(c.status)));
   }
   const watch = state.checks.filter((c) => ['hooks', 'mcp', 'skill'].includes(c.name) && c.status !== 'PASS');
   if (watch.length) {
     out.push(line(''));
-    out.push(...wrapLines('Stop hook、MCP 或 skill 尚未就绪：按 i 安装 / 修复；也可以先 Enter 继续（没装 Stop hook 就不会自动沉淀）。', width, '', 'yellow'));
+    out.push(...wrapLines('SessionStart hook、MCP 或 skill 尚未就绪：按 i 安装 / 修复；也可以先 Enter 继续（没装 Hook 就不会自动沉淀）。', width, '', 'yellow'));
   }
   const fails = state.checks.filter((c) => c.status === 'FAIL');
   if (fails.length) {
@@ -685,7 +685,7 @@ function onboardingResult(state: UiState, width: number): Line[] {
   }
   if (r.note) out.push(line(`Note: ${r.note}`, 'dim'));
   out.push(line(''));
-  out.push(...wrapLines('按 Enter 进入主界面；之后每次 Codex 会话结束，Stop Hook 会自动增量沉淀。', width, '', 'cyan'));
+  out.push(...wrapLines('按 Enter 进入主界面；之后每次开启新会话，SessionStart Hook 会自动异步捞取历史会话增量沉淀。', width, '', 'cyan'));
   return out;
 }
 

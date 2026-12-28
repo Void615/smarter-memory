@@ -137,23 +137,15 @@ test('daemon: active long-running bootstrap and dream RPCs do not trigger idle_t
   }
 });
 
-test('daemon: concurrent bootstrap and Stop deposit for the same session_id serialize without duplicate deposit', async () => {
+test('daemon: concurrent bootstrap and SessionStart catchup for the same session_id serialize without duplicate deposit', async () => {
   const sb = makeSandbox('session-lock');
-  const transcriptA = writeSession(sb, {
+  writeSession(sb, {
     id: 'sess-same',
     cwd: sb.projectDir,
     user: '约定：模块导出必须使用具名导出，禁止默认导出。',
     assistant: '已在 src/exports.ts 按约定改为具名导出。',
     commands: [{ cmd: 'npm test', output: 'ok', exit: 0 }],
     files: ['src/exports.ts'],
-  });
-  const transcriptB = writeSession(sb, {
-    id: 'sess-rev',
-    cwd: sb.projectDir,
-    user: '踩坑：CI 上 SQLite WAL 必须显式 close 否则文件锁残留。',
-    assistant: '已在 src/db.ts 的 teardown 中显式 close。',
-    commands: [{ cmd: 'npm test', output: 'Error: SQLITE_BUSY', exit: 1 }],
-    files: ['src/db.ts'],
   });
 
   // Track which page requests are in-flight simultaneously to verify zero concurrent deposit runs.
@@ -175,7 +167,7 @@ test('daemon: concurrent bootstrap and Stop deposit for the same session_id seri
 
   const d = await startInProcessDaemon(sb, trackedRunner, { debounceMs: 5, idleTimeoutMs: 60_000 });
   try {
-    // Order 1: bootstrap starts first, Stop hook for same session arrives mid-flight.
+    // Order 1: bootstrap starts first, SessionStart catchup arrives mid-flight.
     const bootPromise = rawRequest<any>(
       d.cfg.socketPath,
       'bootstrap',
@@ -186,26 +178,34 @@ test('daemon: concurrent bootstrap and Stop deposit for the same session_id seri
     const hookRes1 = await rawRequest<any>(
       d.cfg.socketPath,
       'hook',
-      { event: 'Stop', session_id: 'sess-same', transcript_path: transcriptA, cwd: sb.projectDir },
+      { event: 'SessionStart', session_id: 'sess-live-1', cwd: sb.projectDir },
       5_000,
     );
     assert.equal(hookRes1.note, 'enqueued');
     const [bootRes1] = await Promise.all([bootPromise, rawRequest(d.cfg.socketPath, 'drain', {}, 15_000)]);
     assert.equal(bootRes1.sessions_processed, 1);
     const jobsAfter1 = await rawRequest<any>(d.cfg.socketPath, 'recent_jobs', { limit: 5, cwd: sb.projectDir }, 5_000);
-    const job1 = jobsAfter1.jobs.find((j: any) => j.session_id === 'sess-same');
+    const job1 = jobsAfter1.jobs.find((j: any) => j.kind === 'catchup');
     assert.equal(job1.status, 'done');
-    assert.equal(job1.result.sessions_processed, 0, 'queued Stop deposit should skip after bootstrap finishes');
+    assert.equal(job1.result.sessions_processed, 0, 'queued catchup should skip after bootstrap finishes');
     assert.ok(
       job1.result.sessions_skipped.some((s: any) => s.session_id === 'sess-same' && s.reason === 'already_deposited'),
     );
-    assert.equal(maxConcurrentRuns, 1, 'bootstrap and Stop deposit must not run concurrently for same session');
+    assert.equal(maxConcurrentRuns, 1, 'bootstrap and catchup must not run concurrently for same session');
 
-    // Order 2: Stop deposit starts first, bootstrap for same session arrives mid-flight.
+    // Order 2: SessionStart catchup starts first on a new session, bootstrap for same session arrives mid-flight.
+    writeSession(sb, {
+      id: 'sess-rev',
+      cwd: sb.projectDir,
+      user: '踩坑：CI 上 SQLite WAL 必须显式 close 否则文件锁残留。',
+      assistant: '已在 src/db.ts 的 teardown 中显式 close。',
+      commands: [{ cmd: 'npm test', output: 'Error: SQLITE_BUSY', exit: 1 }],
+      files: ['src/db.ts'],
+    });
     const hookRes2 = await rawRequest<any>(
       d.cfg.socketPath,
       'hook',
-      { event: 'Stop', session_id: 'sess-rev', transcript_path: transcriptB, cwd: sb.projectDir },
+      { event: 'SessionStart', session_id: 'sess-live-2', cwd: sb.projectDir },
       5_000,
     );
     assert.equal(hookRes2.note, 'enqueued');
@@ -217,11 +217,11 @@ test('daemon: concurrent bootstrap and Stop deposit for the same session_id seri
       15_000,
     );
     await rawRequest(d.cfg.socketPath, 'drain', {}, 15_000);
-    assert.equal(bootRes2.sessions_processed, 0, 'bootstrap should skip after in-flight Stop deposit finishes');
+    assert.equal(bootRes2.sessions_processed, 0, 'bootstrap should skip after in-flight catchup finishes');
     assert.ok(
       bootRes2.sessions_skipped.some((s: any) => s.session_id === 'sess-rev' && s.reason === 'already_deposited'),
     );
-    assert.equal(maxConcurrentRuns, 1, 'Stop deposit and bootstrap must not run concurrently for same session');
+    assert.equal(maxConcurrentRuns, 1, 'catchup and bootstrap must not run concurrently for same session');
   } finally {
     await d.close();
     cleanupSandbox(sb);

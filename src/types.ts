@@ -169,8 +169,8 @@ export interface ResolvedSession {
   recency?: number;
 }
 
-/** 一期只保留 Stop（会话结束入队沉淀）。其它事件保留类型仅为兼容旧数据。 */
-export type HookEvent = 'Stop';
+/** 自动沉淀仅注册 SessionStart（新会话启动时异步捞取历史未沉淀会话）；Stop 保留类型仅用于向后兼容旧钩子静默忽略。 */
+export type HookEvent = 'SessionStart' | 'Stop';
 
 export interface HookPayload {
   event: HookEvent;

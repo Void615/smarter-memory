@@ -8,6 +8,8 @@ export interface LLMRequest {
 export interface LLMUsage {
   input_tokens: number;
   output_tokens: number;
+  cache_read_tokens?: number;
+  thinking_tokens?: number;
 }
 
 export interface LLMResult {

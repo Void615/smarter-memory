@@ -6,7 +6,7 @@ description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm
 # Smarter Memory（运维 · 从零到 Ready / CLI / 配置 / 排障）
 
 Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（L1 SQLite 条目）、`wiki/*.md`（Dream 按需综合的 L2 专题文档）、`MEMORY.md`（Dream 提炼的 L3 顶层雷达）、可选人工维护的 `PINNED.md`（置顶规则，最高权威），以及 `runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
-- **Codex**：`~/.codex/hooks.json`（仅 Stop）、`~/.codex/config.toml` 的 MCP 托管块、`~/.codex/AGENTS.md` 浅召回指令托管块（可用 `--no-agents-md` 跳过），以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
+- **Codex**：`~/.codex/hooks.json`（仅 SessionStart）、`~/.codex/config.toml` 的 MCP 托管块、`~/.codex/AGENTS.md` 浅召回指令托管块（可用 `--no-agents-md` 跳过），以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
 - **Antigravity**：原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（内含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`、`skills/`），不改用户已有配置。
 
 所有命令都支持 `--cwd DIR` 指定项目目录，查询类命令支持 `--json`；项目根从 cwd 向上找 `.smemory/` 锚定（自动跳过全局 `SMARTER_MEMORY_HOME`），不要求 git 仓库。
@@ -68,7 +68,7 @@ smarter-memory install --target auto          # 自动探测已安装宿主
 
 - **Codex**：
   1. 确认本地 Codex provider / 认证可用（无登录或离线演练时，询问用户是否使用 `SMARTER_MEMORY_LLM=mock`）。
-  2. 打开 Codex 执行 `/hooks` **信任一次**新的 `Stop` Hook（否则不会自动沉淀）。
+  2. 打开 Codex 执行 `/hooks` **信任一次**新的 `SessionStart` Hook（否则不会自动沉淀）。
   3. 执行 `/mcp` 确认 `memory_pages` / `memory_search` / `memory_edit` 已加载。
 - **Antigravity**：
   1. 确认 `smarter-memory` plugin 已启用且 MCP 工具可见（必要时重载/新开会话）。
@@ -112,7 +112,7 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding]     # 四步引导（欢迎 
 smarter-memory bootstrap [--k N] [--session ID] [--cwd DIR]   # 非 TTY 的幂等冷启入口（默认 k=5，已沉淀会话跳过）
 ```
 
-- 冷启只属于首次引导：把最近 k 个历史会话（同时扫描 Codex 与 Antigravity 会话源）批量沉淀一次；之后每次会话结束由 Stop hook 入队增量沉淀。
+- 冷启只属于首次引导：把最近 k 个历史会话（同时扫描 Codex 与 Antigravity 会话源）批量沉淀一次；之后每次新会话启动由 `SessionStart` hook 异步捞取近期未沉淀历史会话（排除当前会话）。
 - `tui --reset-onboarding` 只重置引导标记，不清记忆。
 - 离线演练或无模型通道时可用 `SMARTER_MEMORY_LLM=mock`（确定性 mock runner，不调外部模型）。
 
@@ -160,7 +160,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 
 | 现象 | 先查什么 | 常见原因与处理 |
 |---|---|---|
-| 会话结束没生成记忆 | `doctor` 的 `hooks` / `antigravity_plugin` / `disabled` 标志；看 `.smemory/runtime/spool/` 与 `daemon.log` | Codex Stop hook 未信任（`/hooks`）；Antigravity plugin 未启用；`disable` 状态；daemon 启动失败或 LLM 通道不可用 |
+| 新会话启动没捞取生成记忆 | `doctor` 的 `hooks` / `antigravity_plugin` / `disabled` 标志；看 `.smemory/runtime/spool/` 与 `daemon.log` | Codex `SessionStart` hook 未信任（`/hooks`）；Antigravity plugin 未启用；`disable` 状态；daemon 启动失败、命中 `low_signal` 门控或 LLM 通道不可用 |
 | 召回总是空 | `smarter-memory pages` 看各页 `active` 计数 | 新项目尚未冷启（跑 `tui` 引导或 `bootstrap`）；页选错；查词与标题/字段差异太大 |
 | 改了 config 没变化 | `doctor` 的 `memory_config` 与 `status` 的 `Config:` 行 | `invalid_fallback`（JSON 语法错误或全部页非法）；改错项目根（`.smemory/` 在上级目录） |
 | 看不到 `memory_*` 工具 | Codex 查 `doctor` 的 `mcp` 与 `/mcp`；Antigravity 查 `doctor --target antigravity` 与插件列表 | 未执行对应 `--target` 的 `install`；需重启/重载宿主会话 |

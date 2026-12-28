@@ -3,13 +3,39 @@ import * as path from 'node:path';
 import { AppConfig } from '../config';
 import { ensureProjectConfig, loadMemoryConfig } from '../memory-config';
 import { LLMRunner } from '../llm/runner';
-import { readTranscript } from '../session-reader';
+import { readTranscript, type TranscriptEvents } from '../session-reader';
 import { detectPageSignals } from '../signals';
 import { Store } from '../store/store';
 import { DepositSummary, MemoryConfig, PageDef, PageTrace, ResolvedSession } from '../types';
-import { sha256 } from '../util';
+import { clip, sha256 } from '../util';
 import { buildFactPack, FactPack } from './stage1';
 import { DepositCtx, runBatchPageDags, runPageDag } from './stage2';
+
+export const MAX_COMBINED_FACT_PACK_CHARS = 16_000;
+
+/**
+ * 0-LLM trivial-session gate: skip single-turn sessions that have no failed commands,
+ * no touched files, and no non-`nav` page signals (e.g. greetings or bare `ls`/`git status`).
+ */
+export function isLowSignalSession(events: TranscriptEvents, pack: FactPack, pages: PageDef[]): boolean {
+  if (events.files.length > 0) return false;
+  if (events.commands.some((c) => c.failed)) return false;
+  if (events.users.length > 1) return false;
+  const nonNavPages = pages.filter((p) => p.id !== 'nav');
+  if (nonNavPages.length === 0) return false;
+  const sigs = detectPageSignals(nonNavPages, pack.text);
+  return !Object.values(sigs).some((s) => s.active);
+}
+
+/** Cap combined multi-session fact pack size so batched catch-up never blows up context budget. */
+export function combineFactPacks(packs: FactPack[], maxChars = MAX_COMBINED_FACT_PACK_CHARS): string {
+  const sep = '\n\n---\n\n';
+  const joined = packs.map((p) => p.text).join(sep);
+  if (joined.length <= maxChars || packs.length === 0) return joined;
+  const overhead = sep.length * (packs.length - 1);
+  const perPack = Math.max(800, Math.floor((maxChars - overhead) / packs.length));
+  return packs.map((p) => clip(p.text, perPack)).join(sep).slice(0, maxChars);
+}
 
 export interface DepositOptions {
   projectKey: string;
@@ -144,6 +170,21 @@ export async function depositSessions(
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'empty_transcript' });
       continue;
     }
+    if (isLowSignalSession(events, pack, config.pages)) {
+      summary.sessions_skipped.push({ session_id: session.session_id, reason: 'low_signal' });
+      store.recordSession({
+        session_id: session.session_id,
+        project_key: opts.projectKey,
+        cwd: session.cwd,
+        transcript_path: transcriptPath,
+        transcript_hash: hash,
+      });
+      store.addMetric('deposit_skipped', {
+        project_key: opts.projectKey,
+        detail: { session_id: session.session_id, reason: 'low_signal', kind: opts.kind },
+      });
+      continue;
+    }
     packs.push(pack);
     processed.push({ session, transcriptPath, hash });
     summary.stage1.push({
@@ -160,7 +201,7 @@ export async function depositSessions(
     return summary;
   }
 
-  const combinedFactPack = packs.map((p) => p.text).join('\n\n---\n\n');
+  const combinedFactPack = combineFactPacks(packs);
   const signals = detectPageSignals(config.pages, combinedFactPack);
   const ctx: DepositCtx = {
     store,

@@ -73,6 +73,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **自动沉淀触发点从 `Stop` 切换为 `SessionStart` 惰性捞取 + 多层成本控制**：
+  - `src/adapters/{codex,antigravity}.ts`、`src/shell/hook.ts`、`src/daemon/server.ts`：Codex 与 Antigravity 改为仅注册 `SessionStart` Hook（零注入、无防抖定时器；Codex 重装自动迁移清理旧 `Stop` 条目；旧 `Stop` 事件静默忽略），新会话启动时异步入队去重 `catchup` 任务，扫描本项目最近未沉淀历史会话并排除当前 `session_id`。
+  - `src/llm/{agy-runner,codex-runner,runner}.ts`、`src/deposit/stage2.ts`、`src/dream/engine.ts`：新增推理深度分层（`deposit` 默认 `low`、`dream` 默认 `medium`，可通过 `SMARTER_MEMORY_AGY_EFFORT` / `SMARTER_MEMORY_CODEX_EFFORT` 覆盖），并在 `llm_call` 计量中记录 `cache_read_tokens` 与 `thinking_tokens`。
+  - `src/deposit/engine.ts`：新增 `isLowSignalSession` 0-LLM 水会话前置门控（跳过单轮无文件/无报错/无非 `nav` 信号的轻量对话并记哈希）与 `combineFactPacks` 16,000 字符多会话批量输入上限。
+  - 同步更新 `scripts/demo.sh`、TUI 文案、`skills/smarter-memory-ops/SKILL.md` 及核心契约/产品/架构文档。
+
 ### Fixed
 
 - **上游 L0 → Stage 1 → L1 沉淀修复与单次多页合并抽取降本**：

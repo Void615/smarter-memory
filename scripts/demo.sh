@@ -45,7 +45,7 @@ cat > "$SMARTER_MEMORY_CODEX_HOME/sessions/rollout-demo.jsonl" <<EOF
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"定位到问题：boot() 当前返回 1，测试期望 2。决定：启动入口保持 src/boot.ts，下周继续改返回值和测试。涉及文件: src/boot.ts test/boot.test.ts"}]}}
 EOF
 
-step "1/8  install —— 只注册 1 个 Stop Hook 与 MCP server（写入临时 Codex 目录）"
+step "1/8  install —— 只注册 1 个 SessionStart Hook 与 MCP server（写入临时 Codex 目录）"
 node "$CLI" install --cwd "$PROJECT"
 
 step "2/8  init + doctor —— 在项目内写 .smemory/config.json（9 页预设），并做环境自检"
@@ -70,15 +70,15 @@ if [[ -n "$FIRST_ID" ]]; then
   node "$CLI" show "$FIRST_ID" --cwd "$PROJECT"
 fi
 
-step "7/8  Stop Hook —— 会话结束只入队；daemon 异步沉淀，metrics 的 deposits +1"
+step "7/8  SessionStart Hook —— 新会话启动异步捞取未沉淀的历史会话，零注入"
 cat > "$SMARTER_MEMORY_CODEX_HOME/sessions/rollout-demo2.jsonl" <<EOF
 {"timestamp":"2026-12-26T10:00:00.000Z","type":"session_meta","payload":{"id":"demo-session-2","cwd":"$PROJECT"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"准备改出口模块。约定：出口模块禁止直接读写文件，必须走 StorageGateway。"}]}}
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"决定：出口层拆成纯函数，IO 收敛到 StorageGateway。涉及文件: src/export.ts"}]}}
 EOF
-printf '{"event":"Stop","session_id":"demo-session-2","cwd":"%s","transcript_path":"%s"}' "$PROJECT" "$SMARTER_MEMORY_CODEX_HOME/sessions/rollout-demo2.jsonl" \
-  | node "$ROOT/dist/shell/hook.js" Stop
-echo "  （Stop Hook 无输出，返回 0）"
+printf '{"event":"SessionStart","session_id":"demo-session-3","cwd":"%s"}' "$PROJECT" \
+  | node "$ROOT/dist/shell/hook.js" SessionStart
+echo "  （SessionStart Hook 无输出，返回 0）"
 sleep 1
 node "$CLI" status --cwd "$PROJECT" | sed -n '1,20p'
 

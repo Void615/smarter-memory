@@ -275,7 +275,14 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     tokens_in: tokensIn,
     tokens_out: tokensOut,
     latency_ms: llmRes.duration_ms,
-    detail: { purpose: 'dream_l3', channel: llmRes.channel, model: llmRes.model ?? null, dry_run: dryRun },
+    detail: {
+      purpose: 'dream_l3',
+      channel: llmRes.channel,
+      model: llmRes.model ?? null,
+      dry_run: dryRun,
+      ...(llmRes.usage?.cache_read_tokens !== undefined ? { cache_read_tokens: llmRes.usage.cache_read_tokens } : {}),
+      ...(llmRes.usage?.thinking_tokens !== undefined ? { thinking_tokens: llmRes.usage.thinking_tokens } : {}),
+    },
   });
 
   const parsed = parseDreamOutput(llmRes.json, llmRes.raw);

@@ -62,7 +62,13 @@ export async function callLLM(
     tokens_in: res.usage.input_tokens,
     tokens_out: res.usage.output_tokens,
     latency_ms: res.duration_ms,
-    detail: { purpose: req.purpose, channel: res.channel, model: res.model ?? null },
+    detail: {
+      purpose: req.purpose,
+      channel: res.channel,
+      model: res.model ?? null,
+      ...(res.usage.cache_read_tokens !== undefined ? { cache_read_tokens: res.usage.cache_read_tokens } : {}),
+      ...(res.usage.thinking_tokens !== undefined ? { thinking_tokens: res.usage.thinking_tokens } : {}),
+    },
   });
   return {
     json: res.json,

@@ -96,7 +96,7 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 21, 
 
   const recorded = fs.readFileSync(argsFile, 'utf8');
   assert.match(recorded, /^ARGS:exec\n--ephemeral\n--disable\nhooks\n--sandbox\nread-only\n--output-schema\n/);
-  assert.match(recorded, /\n--json\n--no-read-memories\n--skip-git-repo-check\n-\n/);
+  assert.match(recorded, /\n--json\n--no-read-memories\n--skip-git-repo-check\n-c\nmodel_reasoning_effort="low"\n-\n/);
   assert.match(recorded, /INTERNAL:1/, 'codex child must carry SMARTER_MEMORY_INTERNAL=1 to avoid hook recursion');
   const recordedStdin = fs.readFileSync(stdinFile, 'utf8');
   assert.match(recordedStdin, /\[SYSTEM INSTRUCTIONS\]\nSYS\n\n\[TASK\]\nPROMPT BODY/);
