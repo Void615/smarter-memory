@@ -1,5 +1,6 @@
 import { CommandEvent, TranscriptEvents } from '../session-reader';
 import { CONVENTION_RE, PITFALL_RE, RECENT_RE } from '../signals';
+import { PageDef } from '../types';
 import { collapseWhitespace, firstLine, uniq } from '../util';
 
 export interface FactPack {
@@ -19,6 +20,8 @@ export interface FactPack {
 
 const NOISE_LINE_RE =
   /^(npm (warn|notice)|Downloading|Resolving|Fetching|Compiling|Building|Installing|Collecting|Requirement already|added \d+ packages|\[=+|-+>|>\s|\|\s|\s*$)/i;
+const META_LINE_RE =
+  /^(?:Created At:|Updated At:|Completed At:|Started At:|Command exited with code\s+-?\d+\.?|Process exited with code\s+-?\d+\.?|exit code:\s*-?\d+|Command output:)/i;
 const ERROR_LINE_RE = /(error|exception|traceback|assertionerror|failed|failing|✗|panic:|fatal:)/i;
 
 function sanitize(s: string): string {
@@ -29,12 +32,15 @@ function sanitize(s: string): string {
     .trim();
 }
 
-/** Deterministic output compression: drop noise lines, keep a small head, report what was dropped. */
+/** Deterministic output compression: drop tool metadata headers and noise lines, keep a small head. */
 export function compressOutput(output: string, budget = 180): { text: string; dropped: number } {
   const original = output.length;
   if (!output) return { text: '', dropped: 0 };
   const keptLines: string[] = [];
   for (const rawLine of output.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (META_LINE_RE.test(trimmed)) continue;
     if (NOISE_LINE_RE.test(rawLine)) continue;
     keptLines.push(rawLine);
     if (keptLines.length >= 4) break;
@@ -52,7 +58,9 @@ function summarizeCommand(c: CommandEvent): { line: string; dropped: number } {
       c.output
         .split('\n')
         .map((l) => collapseWhitespace(l))
-        .find((l) => ERROR_LINE_RE.test(l)) ?? firstLine(text) ?? 'failed';
+        .find((l) => l && !META_LINE_RE.test(l) && ERROR_LINE_RE.test(l)) ||
+      firstLine(text) ||
+      'failed';
     const exitPart = c.exit !== null ? ` (exit=${c.exit})` : '';
     return {
       line: `- \`${cmd}\` => FAILED${exitPart} :: ${errorLine.slice(0, 140)}`,
@@ -65,46 +73,96 @@ function summarizeCommand(c: CommandEvent): { line: string; dropped: number } {
   };
 }
 
+/** Keep failed commands first (newest first), then fill with the most recent commands, preserving original order. */
+function selectCommands(commands: CommandEvent[], limit = 12): CommandEvent[] {
+  if (commands.length <= limit) return commands;
+  const keep = new Set<number>();
+  for (let i = commands.length - 1; i >= 0 && keep.size < limit; i--) {
+    if (commands[i].failed) keep.add(i);
+  }
+  for (let i = commands.length - 1; i >= 0 && keep.size < limit; i--) {
+    keep.add(i);
+  }
+  return commands.filter((_c, i) => keep.has(i));
+}
+
+function compilePageSignalRegexes(pages?: PageDef[]): RegExp[] | null {
+  if (!pages?.length) return null;
+  const out: RegExp[] = [];
+  for (const page of pages) {
+    for (const src of page.signals ?? []) {
+      if (!src || /\\n|\n/.test(src)) continue;
+      try {
+        out.push(new RegExp(src, 'i'));
+      } catch {
+        /* invalid regex in config -> skip */
+      }
+    }
+  }
+  return out.length ? out : null;
+}
+
 /**
  * Stage 1 — deterministic trajectory cleaning (0-LLM).
  * Pure function: same transcript → same fact pack. Strips bulky tool output and keeps high-signal facts.
  */
-export function buildFactPack(events: TranscriptEvents, sessionId: string, cwd?: string): FactPack {
+export function buildFactPack(
+  events: TranscriptEvents,
+  sessionId: string,
+  cwd?: string,
+  pages?: PageDef[],
+): FactPack {
   const users = uniq(events.users.map((u) => collapseWhitespace(sanitize(u)).slice(0, 300)).filter(Boolean)).slice(-5);
   const assistants = uniq(
-    events.assistants.map((a) => collapseWhitespace(sanitize(a)).slice(0, 300)).filter(Boolean),
+    events.assistants.map((a) => collapseWhitespace(sanitize(a)).slice(0, 1000)).filter(Boolean),
   ).slice(-4);
 
+  const selectedCommands = selectCommands(events.commands, 12);
   const cmdLines: string[] = [];
   let dropped = 0;
-  for (const c of events.commands.slice(0, 12)) {
+  for (const c of selectedCommands) {
     const s = summarizeCommand(c);
     cmdLines.push(s.line);
     dropped += s.dropped;
   }
 
-  const files = events.files.slice(0, 15);
+  const files = events.files.slice(-15);
 
-  const keyCandidates: string[] = [];
+  const signalRes = compilePageSignalRegexes(pages);
+  const textKeyCandidates: string[] = [];
   for (const text of [...events.users, ...events.assistants]) {
     for (const rawLine of text.split('\n')) {
       const line = collapseWhitespace(rawLine);
       if (!line || line.length < 4) continue;
       if (line.includes('<<<') || line.includes('>>>')) continue;
-      if (CONVENTION_RE.test(line) || PITFALL_RE.test(line) || RECENT_RE.test(line)) {
-        keyCandidates.push(line.slice(0, 240));
-      }
+      const matched = signalRes
+        ? signalRes.some((re) => re.test(line))
+        : CONVENTION_RE.test(line) || PITFALL_RE.test(line) || RECENT_RE.test(line);
+      if (matched) textKeyCandidates.push(line.slice(0, 240));
     }
   }
-  for (const c of events.commands) {
+  const errorKeyCandidates: string[] = [];
+  for (const c of selectedCommands) {
     if (c.failed) {
       for (const rawLine of c.output.split('\n')) {
         const line = collapseWhitespace(rawLine);
-        if (line && ERROR_LINE_RE.test(line)) keyCandidates.push(line.slice(0, 240));
+        if (line && !META_LINE_RE.test(line) && ERROR_LINE_RE.test(line)) {
+          errorKeyCandidates.push(line.slice(0, 240));
+        }
       }
     }
   }
-  const keyLines = uniq(keyCandidates).slice(0, 12);
+  const uniqText = uniq(textKeyCandidates);
+  const uniqErrors = uniq(errorKeyCandidates);
+  const keyLines = (() => {
+    if (!signalRes) return uniq([...uniqText, ...uniqErrors]).slice(0, 12);
+    const maxErr = Math.min(uniqErrors.length, Math.max(4, 12 - uniqText.length));
+    const errTail = maxErr > 0 ? uniqErrors.slice(-maxErr) : [];
+    const textBudget = 12 - errTail.length;
+    const textTail =
+      textBudget > 0 ? uniqText.filter((l) => !errTail.includes(l)).slice(-textBudget) : [];
+    return [...textTail, ...errTail];
+  })();
 
   const parts: string[] = [`# SESSION ${sessionId}`];
   if (cwd) parts.push(`cwd: ${cwd}`);

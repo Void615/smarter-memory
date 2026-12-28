@@ -1,14 +1,15 @@
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { AppConfig } from '../config';
 import { ensureProjectConfig, loadMemoryConfig } from '../memory-config';
 import { LLMRunner } from '../llm/runner';
 import { readTranscript } from '../session-reader';
 import { detectPageSignals } from '../signals';
 import { Store } from '../store/store';
-import { DepositSummary, MemoryConfig, PageTrace, ResolvedSession } from '../types';
+import { DepositSummary, MemoryConfig, PageDef, PageTrace, ResolvedSession } from '../types';
 import { sha256 } from '../util';
 import { buildFactPack, FactPack } from './stage1';
-import { DepositCtx, runPageDag } from './stage2';
+import { DepositCtx, runBatchPageDags, runPageDag } from './stage2';
 
 export interface DepositOptions {
   projectKey: string;
@@ -28,6 +29,34 @@ function emptyTrace(page: string, evidenceCount: number): PageTrace {
     tokens_in: 0,
     tokens_out: 0,
   };
+}
+
+function errorTrace(page: string, evidenceCount: number, errMsg: string): PageTrace {
+  return {
+    page,
+    signal_active: true,
+    evidence_count: evidenceCount,
+    nodes: [{ name: 'extract', skipped: true, skip_reason: `error: ${errMsg}` }],
+    applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
+    guards: [],
+    tokens_in: 0,
+    tokens_out: 0,
+    error: errMsg,
+  };
+}
+
+/** Prefer sibling compact `transcript.jsonl` over `transcript_full.jsonl` so hook & bootstrap hash identically. */
+function normalizeTranscriptPath(transcriptPath: string): string {
+  if (path.basename(transcriptPath) === 'transcript_full.jsonl') {
+    const compact = path.join(path.dirname(transcriptPath), 'transcript.jsonl');
+    try {
+      fs.accessSync(compact, fs.constants.R_OK);
+      return compact;
+    } catch {
+      /* fall back to original transcript_full.jsonl */
+    }
+  }
+  return transcriptPath;
 }
 
 /**
@@ -74,16 +103,17 @@ export async function depositSessions(
   const config = opts.config ?? loadMemoryConfig(cfg.projectRoot).config;
 
   const packs: FactPack[] = [];
-  const processed: Array<{ session: ResolvedSession; hash: string }> = [];
+  const processed: Array<{ session: ResolvedSession; transcriptPath: string; hash: string }> = [];
 
   for (const session of opts.sessions) {
-    if (!session.transcript_path || !fs.existsSync(session.transcript_path)) {
+    const transcriptPath = session.transcript_path ? normalizeTranscriptPath(session.transcript_path) : '';
+    if (!transcriptPath || !fs.existsSync(transcriptPath)) {
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'transcript_missing' });
       continue;
     }
     let raw: Buffer;
     try {
-      raw = fs.readFileSync(session.transcript_path);
+      raw = fs.readFileSync(transcriptPath);
     } catch {
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'transcript_unreadable' });
       continue;
@@ -99,12 +129,12 @@ export async function depositSessions(
     }
     let events;
     try {
-      events = readTranscript(session.transcript_path);
+      events = readTranscript(transcriptPath);
     } catch {
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'transcript_parse_error' });
       continue;
     }
-    const pack = buildFactPack(events, session.session_id, session.cwd ?? events.cwd);
+    const pack = buildFactPack(events, session.session_id, session.cwd ?? events.cwd, config.pages);
     const hasContent =
       events.users.length > 0 ||
       events.assistants.length > 0 ||
@@ -115,7 +145,7 @@ export async function depositSessions(
       continue;
     }
     packs.push(pack);
-    processed.push({ session, hash });
+    processed.push({ session, transcriptPath, hash });
     summary.stage1.push({
       session_id: session.session_id,
       original_chars: pack.stats.original_chars,
@@ -143,34 +173,57 @@ export async function depositSessions(
     config,
   };
 
-  let signaledPages = 0;
-  let failedPages = 0;
+  const batchCandidates: Array<{ page: PageDef; evidenceCount: number }> = [];
+  const soloCandidates: Array<{ page: PageDef; evidenceCount: number }> = [];
+  const traceByPage = new Map<string, PageTrace>();
 
   for (const page of config.pages) {
     const sig = signals[page.id] ?? { active: false, evidence: [] };
     if (!sig.active) {
-      summary.pages.push(emptyTrace(page.id, sig.evidence.length));
+      traceByPage.set(page.id, emptyTrace(page.id, sig.evidence.length));
       continue;
     }
-    signaledPages++;
-    let trace: PageTrace;
+    if (page.prompt || config.prompts?.extract) {
+      soloCandidates.push({ page, evidenceCount: sig.evidence.length });
+    } else {
+      batchCandidates.push({ page, evidenceCount: sig.evidence.length });
+    }
+  }
+
+  const signaledPages = batchCandidates.length + soloCandidates.length;
+  let failedPages = 0;
+
+  if (batchCandidates.length >= 2) {
     try {
-      trace = await runPageDag(ctx, page, combinedFactPack, sig.evidence.length);
+      const batchTraces = await runBatchPageDags(ctx, batchCandidates, combinedFactPack);
+      for (const trace of batchTraces) {
+        if (trace.error) failedPages++;
+        traceByPage.set(trace.page, trace);
+      }
+    } catch (err: any) {
+      const errMsg = String(err?.message ?? err).slice(0, 200);
+      for (const c of batchCandidates) {
+        failedPages++;
+        traceByPage.set(c.page.id, errorTrace(c.page.id, c.evidenceCount, errMsg));
+      }
+    }
+  } else if (batchCandidates.length === 1) {
+    soloCandidates.push(batchCandidates[0]);
+  }
+
+  for (const c of soloCandidates) {
+    try {
+      const trace = await runPageDag(ctx, c.page, combinedFactPack, c.evidenceCount);
+      traceByPage.set(c.page.id, trace);
     } catch (err: any) {
       const errMsg = String(err?.message ?? err).slice(0, 200);
       failedPages++;
-      trace = {
-        page: page.id,
-        signal_active: true,
-        evidence_count: sig.evidence.length,
-        nodes: [{ name: 'extract', skipped: true, skip_reason: `error: ${errMsg}` }],
-        applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
-        guards: [],
-        tokens_in: 0,
-        tokens_out: 0,
-        error: errMsg,
-      };
+      traceByPage.set(c.page.id, errorTrace(c.page.id, c.evidenceCount, errMsg));
     }
+  }
+
+  for (const page of config.pages) {
+    const trace = traceByPage.get(page.id)!;
     summary.pages.push(trace);
     summary.totals.created += trace.applied.created;
     summary.totals.updated += trace.applied.updated;
@@ -194,7 +247,7 @@ export async function depositSessions(
         session_id: p.session.session_id,
         project_key: opts.projectKey,
         cwd: p.session.cwd,
-        transcript_path: p.session.transcript_path,
+        transcript_path: p.transcriptPath,
         transcript_hash: p.hash,
       });
     }

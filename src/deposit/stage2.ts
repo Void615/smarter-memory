@@ -2,8 +2,10 @@ import { AppConfig } from '../config';
 import { cleanPageFields, configLimits } from '../memory-config';
 import { Store } from '../store/store';
 import { ItemRecord, MemoryConfig, PageDef, PageTrace } from '../types';
-import { clip, estimateTokens, normalizeTitle } from '../util';
+import { clip, estimateTokens, normalizeTitle, tokenize } from '../util';
 import {
+  buildBatchExtractPrompt,
+  buildBatchOpsSchema,
   buildExtractPrompt,
   buildOpsSchema,
   buildReconcilePrompt,
@@ -97,15 +99,53 @@ export function validateOps(raw: unknown, page: PageDef, limits: { title_max: nu
   return out;
 }
 
-function mergeFields(target: Record<string, string>, incoming: Record<string, string> | undefined, fieldMax: number): Record<string, string> {
+function tokenCoverage(needle: string, haystack: string): number {
+  const a = tokenize(needle);
+  if (!a.length) return 0;
+  const b = new Set(tokenize(haystack));
+  let hits = 0;
+  for (const tok of a) {
+    if (b.has(tok)) hits++;
+  }
+  return hits / a.length;
+}
+
+export function mergeFields(
+  target: Record<string, string>,
+  incoming: Record<string, string> | undefined,
+  fieldMax: number,
+  mode: 'update' | 'merge' = 'merge',
+): Record<string, string> {
   if (!incoming) return target;
   const out: Record<string, string> = { ...target };
-  for (const [k, v] of Object.entries(incoming)) {
+  for (const [k, raw] of Object.entries(incoming)) {
+    const v = raw?.trim();
     if (!v) continue;
     const prev = out[k];
-    if (!prev) out[k] = v;
-    else if (prev.includes(v)) continue;
-    else out[k] = clip(`${prev}\n${v}`, fieldMax);
+    if (!prev) {
+      out[k] = clip(v, fieldMax);
+      continue;
+    }
+    if (mode === 'update') {
+      out[k] = clip(v, fieldMax);
+      continue;
+    }
+    const normPrev = normalizeTitle(prev);
+    const normV = normalizeTitle(v);
+    if (prev.includes(v) || (normV && normPrev.includes(normV))) continue;
+    if (v.includes(prev) || (normPrev && normV.includes(normPrev))) {
+      out[k] = clip(v, fieldMax);
+      continue;
+    }
+    // Skip near-duplicate merges instead of stacking paraphrased paragraphs with newlines.
+    if (tokenCoverage(v, prev) >= 0.8) {
+      if (tokenCoverage(prev, v) >= 0.8 && v.length > prev.length) {
+        out[k] = clip(v, fieldMax);
+      }
+      continue;
+    }
+    if (prev.length + 1 + v.length > fieldMax) continue;
+    out[k] = `${prev}\n${v}`;
   }
   return out;
 }
@@ -154,7 +194,7 @@ export function applyOps(
       if (activeMatch) {
         store.updateItem(activeMatch.id, {
           title: activeMatch.title,
-          fields: mergeFields(activeMatch.fields, fields, opts.field_max),
+          fields: mergeFields(activeMatch.fields, fields, opts.field_max, 'merge'),
           protection: 0,
           source: opts.source,
           action: 'merge',
@@ -197,7 +237,7 @@ export function applyOps(
       }
       store.updateItem(target.id, {
         title: op.title || target.title,
-        fields: mergeFields(target.fields, op.fields, opts.field_max),
+        fields: mergeFields(target.fields, op.fields, opts.field_max, 'update'),
         protection: 0,
         source: opts.source,
         action: 'update',
@@ -254,55 +294,16 @@ function summarizeTraceTokens(trace: PageTrace): void {
   trace.tokens_out = trace.nodes.reduce((s, n) => s + (n.tokens_out ?? 0), 0);
 }
 
-/**
- * Stage 2 — per-page local DAG driven by `.smemory/config.json`:
- *   extract (LLM) -> [reconcile (LLM) only when needed] -> applyOps (deterministic guards)
- * Output schema, field validation and prompts are all derived from the page definition.
- */
-export async function runPageDag(
+async function finishPageDag(
   ctx: DepositCtx,
   page: PageDef,
+  existing: ItemRecord[],
+  ops1: DepositOp[],
   factPack: string,
-  evidenceCount: number,
+  trace: PageTrace,
 ): Promise<PageTrace> {
-  const trace: PageTrace = {
-    page: page.id,
-    signal_active: true,
-    evidence_count: evidenceCount,
-    nodes: [],
-    applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
-    guards: [],
-    tokens_in: 0,
-    tokens_out: 0,
-  };
   const limits = configLimits(ctx.config);
   const schema = buildOpsSchema(page);
-  const existing = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
-
-  // Node 1: extract
-  const extractPrompt = buildExtractPrompt({ page, existing, factPack, config: ctx.config });
-  const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
-    purpose: 'deposit_extract',
-    system: SYSTEM_EXTRACT,
-    prompt: extractPrompt,
-    outputSchema: schema,
-  });
-  const ops1 = validateOps(extractRes.json, page, limits);
-  trace.nodes.push({
-    name: 'extract',
-    tokens_in: extractRes.tokens_in || estimateTokens(extractPrompt),
-    tokens_out: extractRes.tokens_out,
-    latency_ms: extractRes.latency_ms,
-    op_count: ops1.length,
-  });
-  ctx.llmLog.push({
-    purpose: 'deposit_extract',
-    tokens_in: extractRes.tokens_in,
-    tokens_out: extractRes.tokens_out,
-    latency_ms: extractRes.latency_ms,
-    channel: extractRes.channel,
-  });
-
   let ops = ops1;
 
   // Node 2: reconcile (conditional)
@@ -356,4 +357,170 @@ export async function runPageDag(
   trace.nodes.push({ name: 'apply', op_count: ops.length });
   summarizeTraceTokens(trace);
   return trace;
+}
+
+/** Validate batch operations grouped by target page id. */
+export function validateOpsByPage(
+  raw: unknown,
+  pages: PageDef[],
+  limits: { title_max: number; field_max: number },
+): Record<string, DepositOp[]> {
+  const out: Record<string, DepositOp[]> = {};
+  const pageMap = new Map<string, PageDef>();
+  const grouped = new Map<string, unknown[]>();
+  for (const p of pages) {
+    out[p.id] = [];
+    pageMap.set(p.id, p);
+    grouped.set(p.id, []);
+  }
+  const list = (raw as any)?.operations;
+  if (!Array.isArray(list)) return out;
+  for (const o of list) {
+    if (!o || typeof o !== 'object') continue;
+    const pid = typeof (o as any).page === 'string' ? (o as any).page.trim() : '';
+    if (!pageMap.has(pid)) continue;
+    grouped.get(pid)!.push(o);
+  }
+  for (const p of pages) {
+    const ops = grouped.get(p.id)!;
+    if (ops.length) out[p.id] = validateOps({ operations: ops }, p, limits);
+  }
+  return out;
+}
+
+function splitExact(total: number, parts: number, index: number): number {
+  const base = Math.floor(total / parts);
+  return base + (index < total % parts ? 1 : 0);
+}
+
+/**
+ * Stage 2 — per-page local DAG driven by `.smemory/config.json`:
+ *   extract (LLM) -> [reconcile (LLM) only when needed] -> applyOps (deterministic guards)
+ * Output schema, field validation and prompts are all derived from the page definition.
+ */
+export async function runPageDag(
+  ctx: DepositCtx,
+  page: PageDef,
+  factPack: string,
+  evidenceCount: number,
+): Promise<PageTrace> {
+  const trace: PageTrace = {
+    page: page.id,
+    signal_active: true,
+    evidence_count: evidenceCount,
+    nodes: [],
+    applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
+    guards: [],
+    tokens_in: 0,
+    tokens_out: 0,
+  };
+  const limits = configLimits(ctx.config);
+  const schema = buildOpsSchema(page);
+  const existing = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
+
+  // Node 1: extract
+  const extractPrompt = buildExtractPrompt({ page, existing, factPack, config: ctx.config });
+  const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
+    purpose: 'deposit_extract',
+    system: SYSTEM_EXTRACT,
+    prompt: extractPrompt,
+    outputSchema: schema,
+  });
+  const ops1 = validateOps(extractRes.json, page, limits);
+  trace.nodes.push({
+    name: 'extract',
+    tokens_in: extractRes.tokens_in || estimateTokens(extractPrompt),
+    tokens_out: extractRes.tokens_out,
+    latency_ms: extractRes.latency_ms,
+    op_count: ops1.length,
+  });
+  ctx.llmLog.push({
+    purpose: 'deposit_extract',
+    tokens_in: extractRes.tokens_in,
+    tokens_out: extractRes.tokens_out,
+    latency_ms: extractRes.latency_ms,
+    channel: extractRes.channel,
+  });
+
+  return finishPageDag(ctx, page, existing, ops1, factPack, trace);
+}
+
+/**
+ * Stage 2 (batched extract) — merge extract across multiple default-prompt signaled pages into
+ * 1 LLM call, then dispatch each page to conditional reconcile + deterministic applyOps.
+ * Token usage from the single extract call is partitioned exactly across participating PageTraces
+ * so totals sum cleanly without double counting.
+ */
+export async function runBatchPageDags(
+  ctx: DepositCtx,
+  items: Array<{ page: PageDef; evidenceCount: number }>,
+  factPack: string,
+): Promise<PageTrace[]> {
+  if (items.length === 0) return [];
+  if (items.length === 1) {
+    return [await runPageDag(ctx, items[0].page, factPack, items[0].evidenceCount)];
+  }
+  const limits = configLimits(ctx.config);
+  const pages = items.map((it) => it.page);
+  const existingByPage: Record<string, ItemRecord[]> = {};
+  for (const page of pages) {
+    existingByPage[page.id] = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
+  }
+
+  const schema = buildBatchOpsSchema(pages);
+  const extractPrompt = buildBatchExtractPrompt({
+    pages,
+    existingByPage,
+    factPack,
+    config: ctx.config,
+  });
+  const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
+    purpose: 'deposit_extract',
+    system: SYSTEM_EXTRACT,
+    prompt: extractPrompt,
+    outputSchema: schema,
+  });
+  const opsByPage = validateOpsByPage(extractRes.json, pages, limits);
+  const totalIn = extractRes.tokens_in || estimateTokens(extractPrompt);
+  const totalOut = extractRes.tokens_out;
+  ctx.llmLog.push({
+    purpose: 'deposit_extract',
+    tokens_in: extractRes.tokens_in,
+    tokens_out: extractRes.tokens_out,
+    latency_ms: extractRes.latency_ms,
+    channel: extractRes.channel,
+  });
+
+  const traces: PageTrace[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const { page, evidenceCount } = items[i];
+    const ops1 = opsByPage[page.id] ?? [];
+    const trace: PageTrace = {
+      page: page.id,
+      signal_active: true,
+      evidence_count: evidenceCount,
+      nodes: [
+        {
+          name: 'extract',
+          tokens_in: splitExact(totalIn, items.length, i),
+          tokens_out: splitExact(totalOut, items.length, i),
+          latency_ms: extractRes.latency_ms,
+          op_count: ops1.length,
+        },
+      ],
+      applied: { created: 0, updated: 0, invalidated: 0, skipped: 0 },
+      guards: [],
+      tokens_in: 0,
+      tokens_out: 0,
+    };
+    try {
+      traces.push(await finishPageDag(ctx, page, existingByPage[page.id], ops1, factPack, trace));
+    } catch (err: any) {
+      trace.error = String(err?.message ?? err).slice(0, 200);
+      trace.nodes.push({ name: 'reconcile', skipped: true, skip_reason: `error: ${trace.error}` });
+      summarizeTraceTokens(trace);
+      traces.push(trace);
+    }
+  }
+  return traces;
 }
