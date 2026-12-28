@@ -1,18 +1,29 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import type { HarnessId } from '../adapters';
+import { antigravityPluginDir } from '../adapters/antigravity';
 import { getConfig } from '../config';
 import { callDaemon } from '../daemon/client';
 import { RECALL_INSTRUCTIONS } from '../recall-instructions';
+import { isPathWithin } from '../util';
 import { VERSION } from '../version';
+
+const CWD_PROP = {
+  type: 'string',
+  description:
+    'Absolute path to the current project / workspace directory (optional; required when the MCP server process cwd is not inside the project, e.g. global Antigravity plugin).',
+};
 
 const TOOLS = [
   {
     name: 'memory_pages',
     description:
       'List the project memory pages (目录): what each page is for, which fields it has, and how many active items it holds. ' +
-      'Call this first to decide which page to search. No parameters.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+      'Call this first to decide which page to search. Pass `cwd` (current workspace absolute path) when running via a global plugin MCP server.',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { cwd: CWD_PROP } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
@@ -28,6 +39,7 @@ const TOOLS = [
         page: { type: 'string', description: 'Page id from memory_pages (e.g. nav, convention, pitfall, recent, experience, preference, environment, pointer, term).' },
         query: { type: 'string', description: 'What you want to recall, keywords or a short natural-language phrase.' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Max items to return (default 5).' },
+        cwd: CWD_PROP,
       },
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -51,11 +63,36 @@ const TOOLS = [
           additionalProperties: { type: 'string' },
         },
         reason: { type: 'string', description: 'Why the edit is needed (recorded in revision history).' },
+        cwd: CWD_PROP,
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
+
+function parseHarnessArg(argv: string[]): HarnessId | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--harness' && argv[i + 1]) {
+      const v = argv[++i].toLowerCase();
+      if (v === 'codex' || v === 'antigravity') return v;
+      continue;
+    }
+    if (a.startsWith('--harness=')) {
+      const v = a.slice('--harness='.length).toLowerCase();
+      if (v === 'codex' || v === 'antigravity') return v;
+    }
+  }
+  return undefined;
+}
+
+const HARNESS = parseHarnessArg(process.argv.slice(2));
+
+let clientSupportsRoots = false;
+let cachedRoots: string[] | null = null;
+let rootsFetchPromise: Promise<string[]> | null = null;
+let nextServerReqId = 1;
+const pendingServerRequests = new Map<string, (msg: any) => void>();
 
 function send(msg: unknown): void {
   try {
@@ -69,8 +106,123 @@ function toolText(text: string, isError = false): unknown {
   return { content: [{ type: 'text', text }], isError };
 }
 
+function isExistingDir(dirPath: string): boolean {
+  try {
+    return fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function parseRootUri(uri: unknown): string | null {
+  if (typeof uri !== 'string' || !uri.startsWith('file://')) return null;
+  try {
+    const localPath = fileURLToPath(uri);
+    return isExistingDir(localPath) ? localPath : null;
+  } catch {
+    return null;
+  }
+}
+
+function sendServerRequest(method: string, params: Record<string, unknown>, timeoutMs = 1500): Promise<any> {
+  const id = `sm-srv-${nextServerReqId++}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingServerRequests.delete(id);
+      reject(new Error(`MCP client request timed out: ${method}`));
+    }, timeoutMs);
+    pendingServerRequests.set(id, (msg) => {
+      clearTimeout(timer);
+      resolve(msg);
+    });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+
+async function queryClientRoots(): Promise<string[]> {
+  if (!clientSupportsRoots) return [];
+  if (cachedRoots !== null) return cachedRoots;
+  if (rootsFetchPromise) return rootsFetchPromise;
+  rootsFetchPromise = (async () => {
+    try {
+      const resp = await sendServerRequest('roots/list', {}, 1500);
+      if (resp?.error) {
+        cachedRoots = [];
+        return [];
+      }
+      const rawRoots = Array.isArray(resp?.result?.roots) ? resp.result.roots : [];
+      const dirs: string[] = [];
+      for (const r of rawRoots) {
+        const dir = parseRootUri(r?.uri);
+        if (dir) dirs.push(dir);
+      }
+      cachedRoots = dirs;
+      return dirs;
+    } catch {
+      cachedRoots = [];
+      return [];
+    } finally {
+      rootsFetchPromise = null;
+    }
+  })();
+  return rootsFetchPromise;
+}
+
+function isNonProjectManagedDir(dir: string, geminiHome: string, globalHome: string): boolean {
+  const pluginDir = antigravityPluginDir(geminiHome);
+  return isPathWithin(dir, pluginDir) || isPathWithin(dir, globalHome);
+}
+
+async function resolveMcpConfig(
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<{ cfg: ReturnType<typeof getConfig> } | { error: string }> {
+  const baseCfg = getConfig();
+  const explicitCwd = typeof args.cwd === 'string' ? args.cwd.trim() : '';
+  const envProject = (process.env.SMARTER_MEMORY_PROJECT || '').trim();
+
+  let targetCwd: string;
+  let source: 'arg' | 'env' | 'roots' | 'process_cwd';
+
+  if (explicitCwd) {
+    targetCwd = path.resolve(explicitCwd);
+    source = 'arg';
+    if (!isExistingDir(targetCwd)) {
+      return { error: `cwd does not exist or is not a directory: ${targetCwd}` };
+    }
+  } else if (envProject) {
+    targetCwd = path.resolve(envProject);
+    source = 'env';
+  } else {
+    const roots = await queryClientRoots();
+    if (roots.length > 0) {
+      targetCwd = path.resolve(roots[0]);
+      source = 'roots';
+    } else {
+      targetCwd = path.resolve(process.cwd());
+      source = 'process_cwd';
+    }
+  }
+
+  if (isNonProjectManagedDir(targetCwd, baseCfg.geminiHome, baseCfg.home)) {
+    const hint =
+      source === 'arg'
+        ? `cwd (${targetCwd}) points inside the smarter-memory plugin/home directory, not a project workspace.`
+        : `smarter-memory MCP server process cwd (${targetCwd}) is inside the plugin/home directory, not a project workspace. Pass cwd="<absolute_workspace_path>" to ${toolName} (or set SMARTER_MEMORY_PROJECT).`;
+    return { error: hint };
+  }
+
+  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM && HARNESS === 'antigravity' ? 'agy' : undefined;
+  const cfg = getConfig({ cwd: targetCwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
+  return { cfg };
+}
+
 async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-  const cfg = getConfig({ cwd: process.cwd() });
+  const resolved = await resolveMcpConfig(name, args);
+  if ('error' in resolved) {
+    return toolText(resolved.error, true);
+  }
+  const { cfg } = resolved;
   if (fs.existsSync(cfg.disableFlagPath)) {
     return toolText('smarter-memory is disabled. Run `smarter-memory enable` to re-enable.', true);
   }
@@ -79,7 +231,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
       'pages',
-      {},
+      { cwd: cfg.projectRoot },
       { timeoutMs: 60_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
@@ -93,7 +245,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
       'memory_search',
-      { page, query, limit: args.limit },
+      { page, query, limit: args.limit, cwd: cfg.projectRoot },
       { timeoutMs: 60_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
@@ -106,7 +258,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
       'memory_edit',
-      { id, title: args.title, fields: args.fields, reason: args.reason, actor: 'agent' },
+      { id, title: args.title, fields: args.fields, reason: args.reason, actor: 'agent', cwd: cfg.projectRoot },
       { timeoutMs: 30_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
@@ -119,12 +271,31 @@ async function handleMessage(msg: any): Promise<void> {
   if (!msg || typeof msg !== 'object') return;
   const hasId = msg.id !== undefined && msg.id !== null;
   const method = typeof msg.method === 'string' ? msg.method : '';
-  if (!hasId) return; // notifications (initialized, cancelled, ...) need no reply
+
+  // Response to a server-initiated JSON-RPC request (e.g. roots/list).
+  if (hasId && !method) {
+    const key = String(msg.id);
+    const waiter = pendingServerRequests.get(key);
+    if (waiter) {
+      pendingServerRequests.delete(key);
+      waiter(msg);
+    }
+    return;
+  }
+
+  if (!hasId) {
+    if (method === 'notifications/roots/list_changed') {
+      cachedRoots = null;
+    }
+    return; // notifications (initialized, cancelled, ...) need no reply
+  }
   const reply = (result: unknown) => send({ jsonrpc: '2.0', id: msg.id, result });
   const error = (code: number, message: string) => send({ jsonrpc: '2.0', id: msg.id, error: { code, message } });
 
   try {
     if (method === 'initialize') {
+      clientSupportsRoots = Boolean(msg.params?.capabilities?.roots);
+      cachedRoots = null;
       const requested = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '2025-06-18';
       reply({
         protocolVersion: requested,

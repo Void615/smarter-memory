@@ -137,14 +137,18 @@ function printBootstrap(r: BootstrapResult): void {
       console.log(`  [${pg.page}] no signal → skipped (0 LLM)`);
       continue;
     }
-    const nodes = pg.nodes.map((n) => (n.skipped ? `${n.name}:skip` : `${n.name}(${n.op_count ?? 0} ops)`)).join(' → ');
+    const nodes = pg.error
+      ? 'extract:error'
+      : pg.nodes.map((n) => (n.skipped ? `${n.name}:skip` : `${n.name}(${n.op_count ?? 0} ops)`)).join(' → ');
     console.log(
       `  [${pg.page}] ${nodes} | created=${pg.applied.created} updated=${pg.applied.updated} invalidated=${pg.applied.invalidated} skipped=${pg.applied.skipped} guards=${pg.guards.length} tokens=${pg.tokens_in}/${pg.tokens_out}`,
     );
+    if (pg.error) console.log(`      error: ${pg.error}`);
     for (const g of pg.guards) console.log(`      guard: ${g}`);
   }
   const t = r.totals;
-  console.log(`Totals: created=${t.created} updated=${t.updated} invalidated=${t.invalidated} skipped=${t.skipped} guards=${t.guards} llm_calls=${t.llm_calls} tokens=${t.tokens_in}/${t.tokens_out}`);
+  const errPart = t.errors ? ` errors=${t.errors}` : '';
+  console.log(`Totals: created=${t.created} updated=${t.updated} invalidated=${t.invalidated} skipped=${t.skipped} guards=${t.guards}${errPart} llm_calls=${t.llm_calls} tokens=${t.tokens_in}/${t.tokens_out}`);
   if (r.note) console.log(`Note: ${r.note}`);
 }
 

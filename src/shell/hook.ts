@@ -2,10 +2,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getAdapter, type HarnessId } from '../adapters';
+import { antigravityPluginDir } from '../adapters/antigravity';
 import { getConfig } from '../config';
 import { rawRequest, spawnDaemon } from '../daemon/client';
 import { HookPayload } from '../types';
-import { atomicWriteFileSync, safeJsonParse } from '../util';
+import { atomicWriteFileSync, isPathWithin, safeJsonParse } from '../util';
 
 interface HookRpcResult {
   hit: boolean;
@@ -88,8 +89,11 @@ async function main(): Promise<void> {
     return;
   }
 
-  const cfg = getConfig({ cwd: parsed.payload.cwd });
-  if (fs.existsSync(cfg.disableFlagPath) || parsed.skipEnqueue) {
+  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM && harness === 'antigravity' ? 'agy' : undefined;
+  const cfg = getConfig({ cwd: parsed.payload.cwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
+  const inPluginOrHome =
+    isPathWithin(cfg.projectRoot, antigravityPluginDir(cfg.geminiHome)) || isPathWithin(cfg.projectRoot, cfg.home);
+  if (fs.existsSync(cfg.disableFlagPath) || parsed.skipEnqueue || inPluginOrHome) {
     emitOutput(output);
     return;
   }

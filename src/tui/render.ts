@@ -417,6 +417,7 @@ function jobDetailLines(state: UiState, job: RecentJob, rw: number): Line[] {
         ),
       );
       for (const g of pg.guards) out.push(...wrapLines(g, rw - 6, '      guard: ', 'yellow'));
+      if (pg.error) out.push(...wrapLines(pg.error, rw - 6, '      error: ', 'red'));
     }
   }
   return out;

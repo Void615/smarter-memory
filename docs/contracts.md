@@ -112,7 +112,7 @@
 
 - stdin：Codex 事件 JSON，读取 `session_id`、`cwd`、`transcript_path`（兼容 `sessionId/transcriptPath` 与 `hook_event_name`）。
 - 只处理 `Stop`（大小写/分隔符归一化）；其它事件名直接静默退出 0（不发起 RPC、不计数）。
-- 行为：`disabled` 存在 → 退出；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`。
+- 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`（`--harness antigravity` 且未显式设置 `SMARTER_MEMORY_LLM` 时默认以 `agy` 通道启动 daemon）。
 - **输出**：Codex 静默无 stdout；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open）。
 - **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
 - daemon 侧 `handleHook`：只认 `Stop` → `enqueueJob('deposit', project_key, session_id, {session_id, transcript_path, cwd})`（同 session 已有 queued/running 则去重）→ `kickWorker()`；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
@@ -123,11 +123,12 @@
 
 | 工具 | 入参（`additionalProperties:false`） | 返回 |
 | --- | --- | --- |
-| `memory_pages` | 无 | `{project_key, config_source, pages:[{page,title,description,fields:[name],count}]}`（文本形式为 JSON 字符串） |
-| `memory_search` | `page`（必填）, `query`（必填）, `limit?`（1..50） | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
-| `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`；至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
+| `memory_pages` | `cwd?`（当前工作区绝对路径） | `{project_key, config_source, pages:[{page,title,description,fields:[name],count}]}`（文本形式为 JSON 字符串） |
+| `memory_search` | `page`（必填）, `query`（必填）, `limit?`（1..50）, `cwd?` | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
+| `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`, `cwd?`；`title`/`fields` 至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
 
-- MCP 进程以启动时 cwd 解析项目根；`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
+- **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。
+- Antigravity 插件 `mcp_config.json` 以 `--harness antigravity` 启动 MCP（未显式设置 `SMARTER_MEMORY_LLM` 时懒启动 daemon 默认走 `agy`）；`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
 - 无新增/删除/作废参数（schema 拒绝额外参数）。
 
 ## 7. Daemon RPC（Unix Socket / Windows Named Pipe，行分隔 JSON）
@@ -153,11 +154,11 @@
 | `shutdown` | — | `{ok:true}`（随即退出） |
 | `onboarding_status` / `onboarding_plan` / `onboarding_complete` / `onboarding_reset` | 见 `src/protocol.ts` | 引导状态与计划 |
 
-`PageTrace`：`{page, signal_active, evidence_count, nodes:[{name, skipped?, skip_reason?, tokens_in?, tokens_out?, latency_ms?, op_count?}], applied:{created,updated,invalidated,skipped}, guards:[string], tokens_in, tokens_out}`。守卫字符串：`blocked_protected:<item_id>` / `blocked_resurrect:<item_id>` / `missing_item:<item_id|none>`。
+`PageTrace`：`{page, signal_active, evidence_count, nodes:[{name, skipped?, skip_reason?, tokens_in?, tokens_out?, latency_ms?, op_count?}], applied:{created,updated,invalidated,skipped}, guards:[string], tokens_in, tokens_out, error?}`。守卫字符串：`blocked_protected:<item_id>` / `blocked_resurrect:<item_id>` / `missing_item:<item_id|none>`。
 
 `MetricsSummary`：`{llm_calls, llm_tokens_in, llm_tokens_out, hooks, hook_hits, searches, deposits, deposit_skipped, job_errors, markdown_human_edits(恒 0), mutations, by_kind}`。
 
-`jobs.payload.result`（job 完成时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards}]}`；`recent_jobs` 会把其中 `result` 解析后随 job 一起返回（TUI「生成记录」用它展示逐页 trace）。
+`jobs.payload.result`（job 完成或全页失败时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards, error?}]}`；当全部有信号页均抛错时，不向 `sessions` 写入已沉淀哈希（保留重试能力），且 daemon 将该 job 标为 `status='failed'` 并记入 `job_error` metric 与 `daemon.log`；`recent_jobs` 会把其中 `result` 解析后随 job 一起返回（TUI「生成记录」用它展示逐页 trace 与错误）。
 
 ## 8. SQLite schema v2
 

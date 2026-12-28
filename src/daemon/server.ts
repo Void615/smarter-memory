@@ -683,30 +683,47 @@ export class DaemonServer {
         sessions: [session],
         kind: 'deposit',
       });
+      const resultPayload = {
+        sessions_processed: summary.sessions_processed,
+        sessions_skipped: summary.sessions_skipped,
+        totals: summary.totals,
+        pages: summary.pages.map((p) => ({
+          page: p.page,
+          signal: p.signal_active,
+          applied: p.applied,
+          guards: p.guards,
+          ...(p.error ? { error: p.error } : {}),
+        })),
+      };
+      const signaledPages = summary.pages.filter((p) => p.signal_active);
+      const failedPages = signaledPages.filter((p) => Boolean(p.error));
+      if (signaledPages.length > 0 && failedPages.length === signaledPages.length) {
+        const msg = `all ${failedPages.length} signaled page(s) failed (${failedPages[0].page}: ${failedPages[0].error})`.slice(0, 500);
+        this.store.updateJob(job.id, {
+          status: 'failed',
+          error: msg,
+          finished_at: nowMs(),
+          payload: JSON.stringify({ ...payload, result: resultPayload }),
+        });
+        this.store.addMetric('job_error', {
+          project_key: job.project_key,
+          detail: { kind: job.kind, session_id: job.session_id, error: msg },
+        });
+        this.log(`job ${job.id} deposit failed in ${nowMs() - started}ms: ${msg}`);
+        return;
+      }
       this.store.updateJob(job.id, {
         status: 'done',
         finished_at: nowMs(),
-        payload: JSON.stringify({
-          ...payload,
-          result: {
-            sessions_processed: summary.sessions_processed,
-            sessions_skipped: summary.sessions_skipped,
-            totals: summary.totals,
-            pages: summary.pages.map((p) => ({
-              page: p.page,
-              signal: p.signal_active,
-              applied: p.applied,
-              guards: p.guards,
-            })),
-          },
-        }),
+        payload: JSON.stringify({ ...payload, result: resultPayload }),
       });
       const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
       if (changed > 0) {
         this.maybeEnqueueAutoDream(project.project_key, 'deposit', changed);
       }
+      const errNote = failedPages.length > 0 ? ` errors=${failedPages.length} (${failedPages[0].page}: ${failedPages[0].error})` : '';
       this.log(
-        `job ${job.id} deposit done in ${nowMs() - started}ms: created=${summary.totals.created} updated=${summary.totals.updated} skipped=${summary.sessions_skipped.length}`,
+        `job ${job.id} deposit done in ${nowMs() - started}ms: created=${summary.totals.created} updated=${summary.totals.updated} skipped=${summary.sessions_skipped.length}${errNote}`,
       );
     } catch (err: any) {
       const msg = String(err?.message ?? err).slice(0, 500);
