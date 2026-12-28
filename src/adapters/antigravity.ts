@@ -53,7 +53,7 @@ function buildPluginFiles(): Record<string, string> {
       JSON.stringify(
         {
           name: AGY_PLUGIN_NAME,
-          description: 'Project-local structured memory (.smemory/) with Stop-hook generation and page-catalog MCP recall',
+          description: 'Project-local structured memory (.smemory/) with SessionStart catch-up generation and page-catalog MCP recall',
         },
         null,
         2,
@@ -62,10 +62,10 @@ function buildPluginFiles(): Record<string, string> {
       JSON.stringify(
         {
           [AGY_PLUGIN_NAME]: {
-            Stop: [
+            SessionStart: [
               {
                 type: 'command',
-                command: formatHookCommand(nodeBin, hookJs, ['Stop', '--harness', 'antigravity']),
+                command: formatHookCommand(nodeBin, hookJs, ['SessionStart', '--harness', 'antigravity']),
                 timeout: 10,
               },
             ],
@@ -242,9 +242,11 @@ export function antigravityInstallStatus(cfg: AppConfig, geminiHome?: string): A
   };
 }
 
-function normalizeStopEvent(raw: string): 'Stop' | null {
+function normalizeHookEvent(raw: string): HookEvent | null {
   const s = raw.replace(/[_\-.\s]/g, '').toLowerCase();
-  return s === 'stop' ? 'Stop' : null;
+  if (s === 'sessionstart') return 'SessionStart';
+  if (s === 'stop') return 'Stop';
+  return null;
 }
 
 function asNonEmptyString(v: unknown): string | undefined {
@@ -298,7 +300,7 @@ export const antigravityAdapter: HarnessAdapter = {
   },
 
   parseHookInput(eventArg, rawInput): ParsedHookInput | null {
-    const event = normalizeStopEvent(
+    const event = normalizeHookEvent(
       eventArg || String(rawInput.hookEventName ?? rawInput.hook_event_name ?? rawInput.event ?? ''),
     );
     if (!event) return null;
@@ -312,6 +314,10 @@ export const antigravityAdapter: HarnessAdapter = {
       transcript_path: asNonEmptyString(rawInput.transcriptPath ?? rawInput.transcript_path),
       received_at: nowMs(),
     };
+    if (event === 'Stop') {
+      // Legacy Stop hook before reload/reinstall: stay silent & return {} without enqueuing.
+      return { harness: 'antigravity', event, payload, skipEnqueue: true, skipReason: 'legacy_stop_ignored' };
+    }
     const terminationReason = asNonEmptyString(rawInput.terminationReason);
     if (terminationReason === 'USER_CANCELED') {
       return { harness: 'antigravity', event, payload, skipEnqueue: true, skipReason: 'user_canceled' };
@@ -320,7 +326,7 @@ export const antigravityAdapter: HarnessAdapter = {
   },
 
   formatHookOutput(event: HookEvent): string {
-    return event === 'Stop' ? '{}' : '';
+    return event === 'SessionStart' || event === 'Stop' ? '{}' : '';
   },
 
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[] {

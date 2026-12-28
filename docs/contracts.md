@@ -13,7 +13,7 @@
 | `<projectRoot>/.smemory/wiki/*.md` | L2 主题知识表征（按真实模块/问题域自然涌现，禁止镜像 L1 页 ID，单向派生） |
 | `<projectRoot>/.smemory/PINNED.md` | 可选：人类只写、机器只读的永久置顶背景/红线（作为 Dreaming 最高权威输入，`clear` 绝不删除） |
 | `<projectRoot>/.smemory/runtime/` | `daemon.pid`、`daemon.log` |
-| `<projectRoot>/.smemory/spool/` | daemon 不可达时 Stop 落盘 `<ts>-<pid>.json` |
+| `<projectRoot>/.smemory/spool/` | daemon 不可达时 SessionStart 落盘 `<ts>-<pid>.json` |
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 Stop 条目）、`config.toml`（MCP 托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
 | `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
@@ -108,14 +108,14 @@
 
 `edit --fields` 必须是 JSON 对象且 key 属于该页字段，否则退出码非 0；`edit` 失败信息来自 daemon 错误（`not_found / invalidated / unknown_field / empty_edit`）。
 
-## 5. Stop Hook（`dist/shell/hook.js Stop`）
+## 5. SessionStart Hook（`dist/shell/hook.js SessionStart`）
 
-- stdin：Codex 事件 JSON，读取 `session_id`、`cwd`、`transcript_path`（兼容 `sessionId/transcriptPath` 与 `hook_event_name`）。
-- 只处理 `Stop`（大小写/分隔符归一化）；其它事件名直接静默退出 0（不发起 RPC、不计数）。
+- stdin：Codex / Antigravity 事件 JSON，读取 `session_id`（或 `conversationId`）、`cwd`（或 `workspacePaths[0]`）。
+- 只触发 `SessionStart`（大小写/分隔符归一化）；旧版 `Stop` 与其它事件不再入队（Codex 静默退出 0；Antigravity 仍严格输出 `{}` 以保兼容）。
 - 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`（`--harness antigravity` 且未显式设置 `SMARTER_MEMORY_LLM` 时默认以 `agy` 通道启动 daemon）。
-- **输出**：Codex 静默无 stdout；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open）。
+- **输出**：Codex 静默无 stdout；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open、零注入）。
 - **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
-- daemon 侧 `handleHook`：只认 `Stop` → `enqueueJob('deposit', project_key, session_id, {session_id, transcript_path, cwd})`（同 session 已有 queued/running 则去重）→ `kickWorker()`；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
+- daemon 侧 `handleHook`：只认 `SessionStart` → `enqueueJob('catchup', project_key, null, {exclude_session_id, cwd})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`，后台扫描本项目最近 `defaultK` 条历史会话（排除当前刚启动的 `exclude_session_id`）并调用 `depositSessions`（命中 `isLowSignalSession` 的单轮低信号会话 0-LLM 跳过）；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
 
 ## 6. MCP（stdio，`dist/shell/mcp.js`）
 
@@ -138,7 +138,7 @@
 | method | params | 返回 |
 | --- | --- | --- |
 | `ping` | — | `{pong:true, pid, uptime_ms}` |
-| `hook` | Stop payload | `{event, project_key, hit:false, note, server_ms}` |
+| `hook` | SessionStart payload | `{event, project_key, hit:false, note, server_ms}` |
 | `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, dream?:DreamStatus, onboarding}` |
 | `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `PagesResult`：`{project_key, config_source, pages:[PageCatalogEntry], memory_md:{exists,path,last_run_at}, wiki:[WikiPageSummary]}` |
@@ -191,12 +191,16 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_SOCKET` | 派生 | daemon IPC 端点（Unix Socket / Named Pipe）路径覆盖 |
 | `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `auto`（探测 codex → agy）/ `mock` |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | codex 可执行文件 |
+| `SMARTER_MEMORY_CODEX_MODEL` | — | 覆盖 `codex exec -m` 使用的模型 |
+| `SMARTER_MEMORY_CODEX_EFFORT` | `low` / `medium` | 覆盖 `codex exec` 推理强度（`deposit` 默认 `low`，`dream` 默认 `medium`，`off`/`default` 不传） |
 | `SMARTER_MEMORY_CODEX_TIMEOUT_MS` | `180000` | 单次 `codex exec` 超时 |
 | `SMARTER_MEMORY_AGY_BIN` | `agy` | Antigravity CLI 可执行文件 |
+| `SMARTER_MEMORY_AGY_MODEL` | — | 覆盖 `agy -p --model` 使用的模型 |
+| `SMARTER_MEMORY_AGY_EFFORT` | `low` / `medium` | 覆盖 `agy -p --effort` 推理强度（`deposit` 默认 `low`，`dream` 默认 `medium`，`off`/`default` 不传） |
 | `SMARTER_MEMORY_AGY_TIMEOUT_MS` | `180000` | 单次 `agy -p` 超时 |
 | `SMARTER_MEMORY_IDLE_TIMEOUT_MS` | `60000` | daemon 空闲退出 |
-| `SMARTER_MEMORY_DEBOUNCE_MS` | `1500` | Stop 入队后 worker 去抖 |
-| `SMARTER_MEMORY_HOOK_BUDGET_STOP_MS` | `200` | Stop Hook 等 daemon RPC 的预算 |
+| `SMARTER_MEMORY_DEBOUNCE_MS` | `1500` | 入队后 worker 去抖 |
+| `SMARTER_MEMORY_HOOK_BUDGET_STOP_MS` | `200` | Hook 等 daemon RPC 的预算 |
 | `SMARTER_MEMORY_START_WAIT_MS` | `2500` | 懒启动 daemon 等待上限 |
 | `SMARTER_MEMORY_K` | `5` | bootstrap 默认会话数 |
 | `SMARTER_MEMORY_SEARCH_LIMIT` | `5` | memory_search 默认 limit |
@@ -208,13 +212,13 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 
 - CLI 安装参数：`--target codex|antigravity|all|auto`（默认 `codex`；仅传 `--gemini-home` 时推断 `antigravity`）、`--codex-home DIR`、`--gemini-home DIR`、`--no-agents-md`、`--dry-run`。
 - **Codex**：
-  - `hooks.json`：只管理 `Stop` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条）；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
+  - `hooks.json`：只管理 `SessionStart` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条），重装时自动清理旧版 `Stop` 托管条目；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
   - `config.toml`：只增删 `# >>> smarter-memory (managed) >>> … # <<< smarter-memory (managed) <<<` 块（`[mcp_servers.smarter-memory]`，`command = node`，`args = [<abs>/dist/shell/mcp.js]`）。
   - `AGENTS.md`（除非 `--no-agents-md`）：在 `~/.codex/AGENTS.md` 写入 `<!-- >>> smarter-memory (managed) >>> … <!-- <<< smarter-memory (managed) <<< -->` 浅召回指令块；uninstall 精确剥离，原本不存在且无剩余内容时删除。
   - skills（2 个）：`<agentsHome>/skills/smarter-memory/SKILL.md`（使用）与 `<agentsHome>/skills/smarter-memory-ops/SKILL.md`（运维），均带 marker 注释识别托管；manifest 的 `skills[]` 逐 skill 记录快照，uninstall 逐个删除/恢复/保留用户修改。
 - **Antigravity**：
-  - 安装为原生 Plugin 目录 `<geminiHome>/config/plugins/smarter-memory/`，包含 `plugin.json`、`hooks.json`（扁平 `Stop` 数组，无 `matcher` 包装，命令带 `--harness antigravity`）、`mcp_config.json`、`rules/AGENTS.md`（共享 `RECALL_INSTRUCTIONS`）及两个 skill 副本。
+  - 安装为原生 Plugin 目录 `<geminiHome>/config/plugins/smarter-memory/`，包含 `plugin.json`、`hooks.json`（扁平 `SessionStart` 数组，无 `matcher` 包装，命令带 `--harness antigravity`）、`mcp_config.json`、`rules/AGENTS.md`（共享 `RECALL_INSTRUCTIONS`）及两个 skill 副本。
   - manifest 在 `antigravity.files[]` 中记录每个文件的 SHA-256；uninstall 只删除未修改文件、保留用户修改、清理空目录；Codex 仍在装时保留共享 manifest。
 - **MCP 召回引导**：`initialize` 响应包含 `instructions` 字段，与 `~/.codex/AGENTS.md` 和 Antigravity `rules/AGENTS.md` 同源（`src/recall-instructions.ts`）。
-- **Hook 协议差异**：Codex `Stop` 静默无 stdout；Antigravity `Stop` 无论是否入队（含 `SMARTER_MEMORY_INTERNAL=1` / `disabled` / `USER_CANCELED`）都输出 `{}` 以通过严格 protojson 解析。
+- **Hook 协议差异**：Codex `SessionStart` 静默无 stdout；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `SMARTER_MEMORY_INTERNAL=1` / `disabled` / `USER_CANCELED`）都输出 `{}` 以通过严格 protojson 解析。
 - manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/agentsMdExisted/skills[]/antigravity/...`）；旧版单 skill manifest 在下次 install/uninstall 时兼容迁移。

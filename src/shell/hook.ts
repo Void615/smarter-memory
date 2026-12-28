@@ -58,7 +58,7 @@ function emitOutput(output: string): void {
   }
 }
 
-function spoolStop(cfg: ReturnType<typeof getConfig>, payload: HookPayload): void {
+function spoolHookEvent(cfg: ReturnType<typeof getConfig>, payload: HookPayload): void {
   try {
     const file = path.join(cfg.spoolDir, `${Date.now()}-${process.pid}.json`);
     atomicWriteFileSync(file, JSON.stringify(payload));
@@ -68,9 +68,9 @@ function spoolStop(cfg: ReturnType<typeof getConfig>, payload: HookPayload): voi
 }
 
 /**
- * Stop-only hook bridge supporting both Codex and Antigravity.
- * - Codex Stop: silent (no stdout).
- * - Antigravity Stop: always emits `{}` so strict protojson parsing succeeds even when skipped/disabled.
+ * SessionStart-only hook bridge supporting both Codex and Antigravity (zero injection).
+ * - Codex SessionStart: silent (no stdout).
+ * - Antigravity SessionStart (and legacy Stop): always emits `{}` so strict protojson parsing succeeds even when skipped/disabled.
  */
 async function main(): Promise<void> {
   const { eventArg: rawEventArg, harnessArg } = parseHookArgv(process.argv.slice(2));
@@ -106,9 +106,9 @@ async function main(): Promise<void> {
       cfg.hookBudgetStopMs,
     );
   } catch (err: any) {
-    // Daemon unreachable: fail-open. Spool the Stop event and lazily start the daemon.
+    // Daemon unreachable: fail-open. Spool the SessionStart event and lazily start the daemon.
     if (err?.code === 'ENOENT' || err?.code === 'ECONNREFUSED' || err?.code === 'TIMEOUT') {
-      spoolStop(cfg, parsed.payload);
+      spoolHookEvent(cfg, parsed.payload);
       spawnDaemon(cfg);
     }
   } finally {

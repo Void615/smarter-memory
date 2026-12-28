@@ -39,14 +39,14 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 | 层级 | 角色 | 存储形态 | 内容粒度与抽象度 | 服务对象与典型场景 | 更新与消费机制 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主原生日志（Codex `sessions/*.jsonl`、Antigravity `transcript.jsonl`） | 完整会话、命令与工具调用；抽象度最低 | 只读溯源、冷启扫描、离线复盘 | 宿主产生；Smarter Memory 只读消费 | ✅ 已接入 |
-| **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `Stop` 钩子异步增量沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
+| **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `SessionStart` 钩子异步捞取历史会话沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
 | **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值且过冷却期 / 手动触发） | 🧪 **Phase 2 已实现（[Unreleased]）** |
 | **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 手动 `smarter-memory dream` 与后台低频自动触发（可经 `dream.enabled` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭） | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
 
 ### 层间流动与相比 Native Memory 的核心护栏
 
 ```text
-L0 原始会话 ──(Stop / bootstrap, 向前捕获)──► L1 SQLite 事实账本（可配结构 · 溯源 · 防回滚锁 · 命中热度）
+L0 原始会话 ──(SessionStart / bootstrap, 向前捕获)──► L1 SQLite 事实账本（可配结构 · 溯源 · 防回滚锁 · 命中热度）
                                                      │
                    ┌─── L1 护栏（protection=1/2 强制保留 · invalidated 反例黑名单 · use_count 客观热度）
                    ▼
@@ -73,8 +73,8 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
   - 业务字段由每页配置声明（如 `convention` 的 `rule/scope/why`），不做置信度/过期时间等功能预设。
 - 生成 prompt、输出 JSON Schema、字段校验、0-LLM 门控正则（`signals`）与页目录全部从同一份配置派生；改 `config.json` 按请求即时生效，无需重启 daemon。
 
-### F2. Stop-Only 异步生成与一次性冷启
-- **仅注册 `Stop` 钩子**：会话结束时只把事件入队，不输出上下文、不阻塞交互；daemon 不可达时落盘 `spool/` 并懒启动补沉淀，严格 Fail-open。
+### F2. SessionStart 惰性异步生成与一次性冷启
+- **仅注册 `SessionStart` 钩子（零注入）**：新会话启动时异步入队去重 `catchup` 任务，扫描本项目最近未沉淀历史会话（排除当前刚启动会话），不输出上下文、不阻塞交互；daemon 不可达时落盘 `spool/` 并懒启动补沉淀，严格 Fail-open。
 - **冷启（`bootstrap`）**：按项目扫描最近 $k$（默认 5）个历史会话（支持 Codex `sessions/*.jsonl` 与 Antigravity `conversation_summaries.db` / `transcript.jsonl`），经 Stage1 确定性压缩 → 按页信号门控 → Stage2 逐页 `extract`（必要时 `reconcile`）→ 守卫 `applyOps` 落库。
 - `sessions.transcript_hash` 保证重复执行幂等跳过。
 
@@ -94,8 +94,8 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ### F6. 跨宿主适配、双 Skill 与交互式 TUI
 - **多宿主共享项目记忆**：
-  - **Codex**：增量注册 `Stop` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 双 Skill。
-  - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `Stop` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 双 Skill），不改用户已有配置。
+  - **Codex**：增量注册 `SessionStart` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 双 Skill。
+  - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `SessionStart` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 双 Skill），不改用户已有配置。
   - 两者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|all|auto`。
 - **双 Agent Skill**：`smarter-memory`（日常召回与纠偏工作流）与 `smarter-memory-ops`（从零到环境 Ready 的双路径安装 SOP、配置调优与排障手册）。
 - **交互式 TUI（`smarter-memory tui`）**：首次启动提供四步一次性引导（概述 → 环境自检与一键安装 → 选择项目与会话数 → 冷启与结果）；主界面采用「左导航树 + 右内容」四入口（记忆与 9 页目录、生成记录 trace、状态自检、运维），支持 `/` 页内/跨页检索与 `e` 行内编辑（`Ctrl+S` 保存并锁定 `protection=2`）。

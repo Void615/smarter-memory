@@ -9,11 +9,23 @@ import { LLMRequest, LLMResult, LLMRunner } from './runner';
 
 export const INTERNAL_PROMPT_MARKER = '[SMARTER_MEMORY_INTERNAL]';
 
+export function resolveAgyEffort(purpose: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const override = env.SMARTER_MEMORY_AGY_EFFORT?.trim().toLowerCase();
+  if (override !== undefined && override !== '') {
+    if (override === 'default' || override === 'off') return undefined;
+    return override;
+  }
+  if (purpose === 'deposit_extract' || purpose === 'deposit_reconcile') return 'low';
+  if (purpose === 'dream_l3') return 'medium';
+  return 'low';
+}
+
 export function buildAgyArgs(opts: {
   schemaPath: string;
   prompt: string;
   timeoutMs: number;
   model?: string;
+  effort?: string;
 }): string[] {
   const timeoutSec = Math.max(10, Math.ceil(opts.timeoutMs / 1000));
   const args = [
@@ -27,6 +39,7 @@ export function buildAgyArgs(opts: {
     `${timeoutSec}s`,
   ];
   if (opts.model) args.push('--model', opts.model);
+  if (opts.effort) args.push('--effort', opts.effort);
   // `-p` takes the prompt as its argument value in agy CLI.
   args.push('-p', opts.prompt);
   return args;
@@ -35,7 +48,12 @@ export function buildAgyArgs(opts: {
 export function parseAgyJson(stdout: string): {
   json: unknown;
   raw: string;
-  usage: { input_tokens: number; output_tokens: number };
+  usage: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_tokens?: number;
+    thinking_tokens?: number;
+  };
 } {
   const trimmed = stdout.trim();
   if (!trimmed) throw new Error('agy returned empty stdout');
@@ -65,9 +83,13 @@ export function parseAgyJson(stdout: string): {
     throw new Error(`agy failed with status=${String(envelope.status)}: ${String(envelope.error ?? envelope.response ?? '').slice(0, 240)}`);
   }
 
+  const cacheRead = Number(envelope.usage?.cache_read_tokens ?? envelope.usage?.cached_input_tokens ?? NaN);
+  const thinking = Number(envelope.usage?.thinking_tokens ?? NaN);
   const usage = {
     input_tokens: Number(envelope.usage?.input_tokens ?? envelope.usage?.input ?? 0),
     output_tokens: Number(envelope.usage?.output_tokens ?? envelope.usage?.output ?? 0),
+    ...(Number.isFinite(cacheRead) && cacheRead >= 0 ? { cache_read_tokens: cacheRead } : {}),
+    ...(Number.isFinite(thinking) && thinking >= 0 ? { thinking_tokens: thinking } : {}),
   };
 
   if (envelope.structured_output !== undefined && envelope.structured_output !== null) {
@@ -114,6 +136,7 @@ export class AgyRunner implements LLMRunner {
       prompt,
       timeoutMs,
       model: process.env.SMARTER_MEMORY_AGY_MODEL || undefined,
+      effort: resolveAgyEffort(req.purpose),
     });
 
     try {

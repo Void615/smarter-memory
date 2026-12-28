@@ -21,12 +21,12 @@
 ```mermaid
 flowchart TB
     subgraph Hosts["1. 宿主控制面（通过 src/adapters/ 隔离差异）"]
-        C["Codex CLI / Desktop<br/>Stop Hook (PS/sh) · config.toml MCP · ~/.codex/AGENTS.md · 双 Skill"]
-        A["Antigravity<br/>原生 Plugin (~/.gemini/config/plugins/smarter-memory/)<br/>扁平 Stop Hook · mcp_config.json · rules/AGENTS.md · 双 Skill"]
+        C["Codex CLI / Desktop<br/>SessionStart Hook (PS/sh) · config.toml MCP · ~/.codex/AGENTS.md · 双 Skill"]
+        A["Antigravity<br/>原生 Plugin (~/.gemini/config/plugins/smarter-memory/)<br/>扁平 SessionStart Hook · mcp_config.json · rules/AGENTS.md · 双 Skill"]
     end
 
     subgraph Shells["2. 极薄接入壳（单 npm 包 · 零原生依赖）"]
-        HB["dist/shell/hook.js<br/>Stop-only · Fail-open · spool 兜底"]
+        HB["dist/shell/hook.js<br/>SessionStart-only · Fail-open · spool 兜底"]
         MB["dist/shell/mcp.js<br/>stdio JSON-RPC · initialize.instructions<br/>memory_pages / memory_search / memory_edit"]
         CLI["dist/cli.js & TUI<br/>install / init / bootstrap / pages / search / edit / doctor / tui"]
     end
@@ -71,10 +71,10 @@ flowchart TB
 ### 3.2 多宿主适配器层（`src/adapters/`）
 通过 `HarnessAdapter` 接口（`codex.ts`、`antigravity.ts`、`index.ts`）隔离宿主差异：
 - **安装与卸载**：
-  - `codexAdapter`：增量更新 `~/.codex/hooks.json`（仅 `Stop`）、`~/.codex/config.toml`（MCP 托管块）、`~/.codex/AGENTS.md`（浅召回托管块，可 `--no-agents-md` 关闭）与 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
-  - `antigravityAdapter`：安装自包含原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（`plugin.json`、扁平 `Stop` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 Skill）。
+  - `codexAdapter`：增量更新 `~/.codex/hooks.json`（仅 `SessionStart`，重装自动清理旧 `Stop`）、`~/.codex/config.toml`（MCP 托管块）、`~/.codex/AGENTS.md`（浅召回托管块，可 `--no-agents-md` 关闭）与 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
+  - `antigravityAdapter`：安装自包含原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（`plugin.json`、扁平 `SessionStart` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 Skill）。
   - 统一记录首次快照到 `~/.smarter-memory/install-manifest.json`，卸载精确还原并保留用户手动改动过的文件。
-- **Hook 契约差异**：Codex `Stop` 静默无 stdout；Antigravity `Stop` 无论是否入队（含 `disabled` / `SMARTER_MEMORY_INTERNAL=1` / `USER_CANCELED`）均输出 `{}`。
+- **Hook 契约差异**：Codex `SessionStart` 静默无 stdout；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `disabled` / `SMARTER_MEMORY_INTERNAL=1` / `USER_CANCELED`）均输出 `{}`。
 - **会话与轨迹解析**：统一读取 Codex `sessions/*.jsonl`（16KB 分块流式解析超大 `session_meta`）与 Antigravity `conversation_summaries.db` + `transcript.jsonl`，按项目根归并后供给 `bootstrap`。
 
 ### 3.3 L1 配置驱动生成链路（`src/memory-config.ts`、`src/deposit/`）
@@ -120,7 +120,7 @@ flowchart TB
 │   └── <slug>.md        # slug 匹配 /^[a-z0-9][a-z0-9-]{0,48}$/ 且禁止镜像 L1 页 ID
 ├── PINNED.md            # [Phase 1] 可选：人类只写、机器只读的永久置顶背景/红线
 ├── runtime/             # Daemon pid / log
-└── spool/               # Stop 兜底队列
+└── spool/               # SessionStart 兜底队列
 ```
 
 ### 4.2 Dreaming 任务管线

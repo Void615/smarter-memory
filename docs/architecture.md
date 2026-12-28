@@ -5,7 +5,7 @@
 ## 1. 不可破坏的设计约束
 
 1. **项目内自洽**：配置、数据库、运行时产物都在 `<project>/.smemory/`；不写用户项目其它文件（不改 `.gitignore`、不写指令文件）。
-2. **生成只在会话结束**：唯一钩子是 `Stop`，只入队、不输出；失败一律 fail-open。
+2. **惰性异步生成**：唯一钩子是 `SessionStart`，只入队捞取历史未沉淀会话、不输出上下文；失败一律 fail-open。
 3. **生成侧可配置，引擎不变量不可配置**：页/字段/规则/prompt 来自 config；守卫、状态机、溯源写死在引擎。
 4. **数据不可回滚**：agent / 人工编辑过（protection>0）的条目不被自动覆盖；invalidated 不复活。
 5. **召回 0-LLM**：页目录与页内检索都不调 LLM；只有生成调 LLM。
@@ -15,22 +15,22 @@
 
 ```
 ┌────────────── Codex 侧 ──────────────┐        ┌──────── 项目目录 <project>/.smemory/ ────────┐
-│ hooks.json: Stop → dist/shell/hook.js│        │ config.json   页 / 字段 / 规则 / prompt / limits       │
+│ hooks.json: SessionStart → hook.js   │        │ config.json   页 / 字段 / 规则 / prompt / limits       │
 │ config.toml: [mcp_servers.smarter-memory] ──┐  │ memory.db     SQLite (items, revisions, sessions,     │
 └──────────────────────────────────────┘        │               jobs, projects, metrics, meta)          │
                                                 │ runtime/      daemon.pid · daemon.log · socket 派生    │
-CLI (dist/cli.js) / TUI ── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 Stop 落盘                │
+CLI (dist/cli.js) / TUI ── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 SessionStart 落盘        │
                                           ├──► 单项目 daemon（懒启动 · 空闲 60s 退出）                    │
 MCP (dist/shell/mcp.js: memory_pages /    ┘      └──────────────────────────────────────────────────────┘
      memory_search / memory_edit)
 ```
 
 - **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、doctor 自检与 LLM Runner）。
-- **hook.js**（`src/shell/hook.ts`）：只识别 `Stop`；支持 `--harness codex|antigravity` 与自动识别；Codex 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
+- **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity` 与自动识别；Codex 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|all|auto`、`--gemini-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
-- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 Stop、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）和/或 `antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
+- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）和/或 `antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
 
 ## 3. 进程与文件模型
 
@@ -56,7 +56,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 ## 5. 生成链路（L1）
 
 ```
-Stop hook → daemon: enqueueJob(deposit)（同 session 去重 queued/running）
+SessionStart hook → daemon: enqueueJob(catchup)（同项目去重 queued/running，排除当前会话）
           → worker 去抖 debounceMs 后 claim → processJob → depositSessions
 bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目根, mtime desc).slice(k) → depositSessions
 ```

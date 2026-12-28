@@ -44,19 +44,19 @@ test('installer: incremental install preserves user hooks/config and uninstall r
 
   // real install
   const res = install(cfg);
-  assert.deepEqual(res.hooksAdded, ['Stop']);
+  assert.deepEqual(res.hooksAdded, ['SessionStart']);
   const installedHooks = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(installedHooks.customKey, 1);
   assert.equal(installedHooks.description, 'my own hooks');
-  // user hook preserved untouched; only Stop gets a managed entry (injection hooks removed in v0.2)
+  // user hook preserved untouched; only SessionStart gets a managed entry
   assert.deepEqual(installedHooks.hooks.PreToolUse, originalHooks.hooks.PreToolUse);
-  assert.deepEqual(Object.keys(installedHooks.hooks).sort(), ['PreToolUse', 'Stop']);
-  assert.equal(installedHooks.hooks.Stop.length, 1);
+  assert.deepEqual(Object.keys(installedHooks.hooks).sort(), ['PreToolUse', 'SessionStart']);
+  assert.equal(installedHooks.hooks.SessionStart.length, 1);
   {
-    const entry = installedHooks.hooks.Stop[0];
+    const entry = installedHooks.hooks.SessionStart[0];
     assert.equal(entry.hooks[0].type, 'command');
     assert.match(entry.hooks[0].command, /shell[\\/]hook\.js/);
-    assert.match(entry.hooks[0].command, /Stop/);
+    assert.match(entry.hooks[0].command, /SessionStart/);
     assert.equal(entry.hooks[0].statusMessage, 'smarter-memory');
   }
   const installedConfig = fs.readFileSync(configPath, 'utf8');
@@ -72,8 +72,8 @@ test('installer: incremental install preserves user hooks/config and uninstall r
   install(cfg);
   const installedAgain = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(installedAgain.hooks.PreToolUse.length, 1);
-  assert.equal(installedAgain.hooks.Stop.length, 1);
-  assert.equal(installedAgain.hooks.SessionStart, undefined);
+  assert.equal(installedAgain.hooks.SessionStart.length, 1);
+  assert.equal(installedAgain.hooks.Stop, undefined);
   const configAgain = fs.readFileSync(configPath, 'utf8');
   assert.equal((configAgain.match(/\[mcp_servers\.smarter-memory\]/g) ?? []).length, 1);
   const agentsAgain = fs.readFileSync(agentsMdPath, 'utf8');
@@ -84,7 +84,7 @@ test('installer: incremental install preserves user hooks/config and uninstall r
   assert.equal(status.mcpConfigured, true);
   assert.equal(status.agentsMdInstalled, true);
   assert.equal(status.hookEvents.length, 1);
-  assert.deepEqual(status.hookEvents, ['Stop']);
+  assert.deepEqual(status.hookEvents, ['SessionStart']);
 
   // uninstall restores the exact prior data
   const un = uninstall(cfg);
