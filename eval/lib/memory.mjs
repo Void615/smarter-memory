@@ -14,9 +14,13 @@ function runMemoryCli(cfg, args, env, timeoutMs = 60000) {
       `Smarter Memory CLI not found at ${cfg.memory.cli}. Run \`npm run build\` in the repository root first (condition=smarter-memory needs dist/cli.js).`,
     );
   }
+  const cwd = env?.SMARTER_MEMORY_PROJECT && fs.existsSync(env.SMARTER_MEMORY_PROJECT)
+    ? env.SMARTER_MEMORY_PROJECT
+    : undefined;
   const res = spawnSync(process.execPath, [cfg.memory.cli, ...args], {
     encoding: 'utf8',
     timeout: timeoutMs,
+    cwd,
     env,
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -87,16 +91,20 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
     localCodexHome: localHome,
     env,
     memoryHome: null,
+    projectDir: null,
     socketPath: null,
     projects: new Map(), // cwd(workspace) -> project name recorded when first seen
   };
 
   if (condition === 'smarter-memory') {
+    const projectDir = path.join(base, 'project');
+    fs.mkdirSync(projectDir, { recursive: true });
     const memoryHome = path.join(base, 'memory');
     const socketPath = path.join(base, 'memory.sock');
     const memEnv = {
       ...env,
       SMARTER_MEMORY_HOME: memoryHome,
+      SMARTER_MEMORY_PROJECT: projectDir,
       SMARTER_MEMORY_SOCKET: socketPath,
       SMARTER_MEMORY_AGENTS_HOME: path.join(base, 'agents'),
       SMARTER_MEMORY_CODEX_HOME: codexHome,
@@ -109,6 +117,7 @@ export function prepareSeqEnv({ cfg, runDir, sequence, condition = cfg.condition
       );
     }
     result.memoryHome = memoryHome;
+    result.projectDir = projectDir;
     result.socketPath = socketPath;
     result.env = memEnv;
     log(`[memory] prepared smarter-memory condition for ${sequence.id} (home=${memoryHome})`);
