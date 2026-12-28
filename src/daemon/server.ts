@@ -488,12 +488,6 @@ export class DaemonServer {
       const lastDreamRev = Number(this.store.getMeta('dream_last_revision_id') ?? '0');
       const delta = latestRev - lastDreamRev;
       if (delta < limits.min_changes) return false;
-
-      const lastRunAt = this.store.getMeta('dream_last_run_at');
-      if (lastRunAt) {
-        const parsed = Date.parse(lastRunAt);
-        if (Number.isFinite(parsed) && nowMs() - parsed < limits.cooldown_ms) return false;
-      }
     }
 
     const enq = this.store.enqueueJob('dream', projectKey, null, { trigger, force: false });

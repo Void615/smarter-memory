@@ -408,10 +408,10 @@ test('E2E 07 anti-rollback (protected): later deposit cannot overwrite an agent-
   runHook(sb, 'SessionStart', { session_id: 'sess-5-next', cwd: sb.projectDir });
   await daemonCall(sb, 'drain', {}, 20_000);
 
-  const jobs = latestJobs(1);
-  assert.equal(jobs[0].kind, 'catchup');
-  assert.equal(jobs[0].status, 'done');
-  const convPage = jobs[0].payload.result!.pages.find((p) => p.page === 'convention')!;
+  const catchupJob = latestJobs(5).find((j) => j.kind === 'catchup');
+  assert.ok(catchupJob, 'expected a catchup job');
+  assert.equal(catchupJob.status, 'done');
+  const convPage = catchupJob.payload.result!.pages.find((p) => p.page === 'convention')!;
   assert.ok(convPage, 'convention page should run');
   assert.ok(
     convPage.guards.includes(`blocked_protected:${convId}`),
@@ -472,13 +472,13 @@ test('E2E 08 anti-rollback (invalidated): deposit cannot resurrect an invalidate
   runHook(sb, 'SessionStart', { session_id: 'sess-6-next', cwd: sb.projectDir });
   await daemonCall(sb, 'drain', {}, 20_000);
 
-  const jobs = latestJobs(1);
-  assert.equal(jobs[0].kind, 'catchup');
-  const pitPage = jobs[0].payload.result!.pages.find((p) => p.page === 'pitfall')!;
+  const catchupJob = latestJobs(5).find((j) => j.kind === 'catchup');
+  assert.ok(catchupJob, 'expected a catchup job');
+  const pitPage = catchupJob.payload.result!.pages.find((p) => p.page === 'pitfall')!;
   assert.ok(pitPage, 'pitfall page should run');
   assert.ok(
     pitPage.guards.includes(`blocked_resurrect:${invId}`),
-    `expected blocked_resurrect guard, got ${JSON.stringify(jobs[0].payload)}`,
+    `expected blocked_resurrect guard, got ${JSON.stringify(catchupJob.payload)}`,
   );
   assert.equal(pitPage.applied.created, 0);
   assert.equal(runCliJson(sb, ['show', invId]).item.status, 'invalidated');

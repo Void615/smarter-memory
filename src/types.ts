@@ -36,12 +36,10 @@ export interface MemoryConfigLimits {
 }
 
 export interface DreamConfig {
-  /** Whether low-frequency background auto-triggering is enabled (default true). */
+  /** Whether background auto-triggering is enabled (default true). */
   enabled?: boolean;
   /** Minimum revision delta since last dream before deposit auto-triggers (default 5, clamped [1, 100]). */
   min_changes?: number;
-  /** Minimum cooldown ms between auto-triggered dream runs on deposit (default 1_800_000, clamped [0, 86_400_000]). */
-  cooldown_ms?: number;
   /** Hard line budget for L3 MEMORY.md (default 120, clamped [30, 300]). */
   max_lines?: number;
   /** Hard character budget for L3 MEMORY.md (default 6000, clamped [1000, 20000]). */

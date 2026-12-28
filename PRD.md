@@ -126,7 +126,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 - **低频异步触发（去重队列 `kind='dream'`）**：
   - 手动触发：`smarter-memory dream [--dry-run] [--force]`；
   - `bootstrap` 结束且有新增/更新/作废时自动入队；
-  - `deposit` 结束且累计修订增量 `>= dream.min_changes`（默认 5）并超过冷却期 `dream.cooldown_ms`（默认 30 分钟）时自动入队；
+  - `deposit` 结束且累计修订增量 `>= dream.min_changes`（默认 5）时自动入队；
   - 可通过 `config.json` `dream.enabled: false` 或环境变量 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
 - **四项核心动作**：
   1. **消歧与纠错**：跨会话识别矛盾条目，以高保护条目和更新事实为准；

@@ -146,7 +146,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 | `pages[].prompt` | 页级提取提示词覆盖 | 优先级：页级 `prompt` > 全局 `prompts.extract` > 内置默认模板 |
 | `limits.title_max` / `limits.field_max` | 标题 / 单字段长度上限 | 默认 60 / 400；范围 8–200 / 20–4000；写入时截断 |
 | `dream.enabled` | 后台低频自动触发 Dream 开关 | 默认 `true`；`SMARTER_MEMORY_DREAM_AUTO=0` 可全局覆盖关闭 |
-| `dream.min_changes` / `dream.cooldown_ms` | `deposit` 后自动触发门槛与冷却期 | 默认 `5` 条修订 / `1800000` ms（30 分钟）；范围 1–100 / 0–86400000 |
+| `dream.min_changes` | `deposit` 后自动触发 Dreaming 所需修订增量 | 默认 `5` 条修订；范围 1–100 |
 | `dream.max_lines` / `dream.max_chars` | L3 `MEMORY.md` 篇幅硬上限 | 默认 120 行 / 6000 字；范围 30–300 / 1000–20000 |
 | `dream.max_wiki_pages` / `wiki_max_lines` / `wiki_max_chars` | L2 `wiki/*.md` 数量与单篇上限 | 默认 6 篇 / 160 行 / 8000 字；范围 0–20 / 30–400 / 1000–30000 |
 | `prompts.extract` / `prompts.reconcile` | 全局提取 / 冲突消解模板 | 占位符：`{{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}`，reconcile 另有 `{{ops}}` |
