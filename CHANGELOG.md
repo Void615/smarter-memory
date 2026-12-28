@@ -75,6 +75,11 @@
 
 ### Fixed
 
+- **上游 L0 → Stage 1 → L1 沉淀修复与单次多页合并抽取降本**：
+  - `src/deposit/stage1.ts`：跳过 Antigravity 工具输出首行 `Created At:` / `Command exited with code` 等元信息；命令与文件截断改为保留失败命令 + 末尾最近记录；助手回复摘录从 300 字放宽至 1000 字；`Key Lines` 支持对齐页面信号配置。
+  - `src/deposit/engine.ts`、`src/deposit/stage2.ts`、`src/llm/prompts.ts`、`src/llm/mock-runner.ts`、`src/memory-config.ts`：`transcript_full.jsonl` 自动规范化为同目录 `transcript.jsonl` 防双路径重复沉淀；`mergeFields` 区分显式更新替换与去重合并；移除默认信号里硬编码的 `lark-cli`；未自定义 `page.prompt` 的命中页合并为 1 次 LLM 抽取并补充项目作用域边界、过滤瞬时状态与过期动态收口约束。
+- **Daemon 活跃 RPC 防超时与同会话并发串行化**：
+  - `src/daemon/server.ts`：新增 `activeRequests` 计数阻止 `bootstrap` / `dream` 长耗时调用期间误触发 `idle_timeout`；新增按 `session_id` 串行锁防止 `bootstrap` 与后台 `Stop` deposit 并发重复沉淀。
 - **修复 Antigravity 下 MCP 读写目录分裂与非项目目录污染**：
   - `src/shell/mcp.ts` 新增三层项目目录解析：工具可选 `cwd` 参数（`memory_pages` / `memory_search` / `memory_edit`，保持 `additionalProperties: false`）→ `SMARTER_MEMORY_PROJECT` → 标准 MCP `roots/list`（含 `notifications/roots/list_changed`）→ `process.cwd()`。
   - 当回退目录落在 Antigravity 插件目录（`~/.gemini/config/plugins/smarter-memory`）或全局 `SMARTER_MEMORY_HOME` 时，MCP 拒绝启动 daemon / 创建 `.smemory/` 并返回明确错误提示传入 `cwd`；`Stop` Hook 同步增加同款防污染守卫并支持 `file://` URI 格式的 `workspacePaths`。
@@ -85,6 +90,9 @@
 
 ### Added
 
+- **零注入 L2/L3 入口暴露、L1 召回增强与多轮 Dreaming 防退化护栏**：
+  - `src/daemon/server.ts`、`src/shell/mcp.ts`、`src/recall.ts`、`src/protocol.ts`：`pages` RPC 与 MCP `memory_pages` 附带只读 `memory_md` 与 `wiki` 入口索引（不塞全文、不增工具）；`memory_search` 支持空/省略 `query` 列出页内条目并按 `protection` 权威度加权排序；同步更新 `RECALL_INSTRUCTIONS`、`skills/smarter-memory/SKILL.md` 与 `docs/contracts.md`。
+  - `src/dream/{prompts,guard,engine}.ts`：已有 wiki 总摘录预算提升至 16000 字、L1 字段摘要提升至 240 字，并强化防全局偏好/瞬时状态混入规则；`MEMORY.md` 预算裁剪优先保护 `## L2 专题文档` 指针与代码块闭合；新增 `protection=1`（Agent 纠偏）确定性兜底检查及 L2 `cited_item_ids` 真实性过滤。
 - **Phase 2 L2/L3 Dreaming（L2 `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）**：
   - `src/config.ts` / `src/types.ts` / `src/memory-config.ts` / `src/protocol.ts`：新增 `wikiDir`、`dreamAuto`（`SMARTER_MEMORY_DREAM_AUTO`，默认 `true`），扩展 `DreamConfig`（`enabled` / `min_changes` / `cooldown_ms` / `max_wiki_pages` / `wiki_max_lines` / `wiki_max_chars`）与 `DreamStatus`（`auto_enabled` / `wiki_pages`），向后兼容现有 `config.json`；保持 `SCHEMA_VERSION = 2` 与零新增 MCP 工具。
   - `src/dream/{prompts,guard,engine}.ts`：严格 JSON Schema 扩展 `wiki_ops[]`（`upsert` / `archive`）并注入现有 wiki 摘录；新增 `isValidWikiSlug` / `applyWikiGuards` 护栏（禁止路径穿越与 1:1 镜像 9 个 L1 页 ID、后操作胜出 deduplication、已作废引用净化、空内容丢弃、`wiki_max_lines`/`wiki_max_chars` 截断与 `max_wiki_pages` 总量上限）；`applyDreamGuards` 兜底追加缺失的 L2 专题向下索引（`## L2 专题文档`）；`engine.ts` 新增 `listWikiPages`、`recordJob` 开关、安全路径校验与 `dream_last_wiki_hash` 状态追踪。
