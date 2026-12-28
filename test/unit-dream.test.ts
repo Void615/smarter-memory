@@ -51,7 +51,6 @@ test('dream config: defaults and normalization clamps', () => {
   assert.deepEqual(dreamLimits(base), {
     enabled: true,
     min_changes: 5,
-    cooldown_ms: 1_800_000,
     max_lines: 120,
     max_chars: 6000,
     max_wiki_pages: 6,
@@ -64,7 +63,6 @@ test('dream config: defaults and normalization clamps', () => {
     dream: {
       enabled: false,
       min_changes: 0,
-      cooldown_ms: -5,
       max_lines: 5,
       max_chars: 100,
       max_wiki_pages: -2,
@@ -75,7 +73,6 @@ test('dream config: defaults and normalization clamps', () => {
   assert.deepEqual(low?.dream, {
     enabled: false,
     min_changes: 1,
-    cooldown_ms: 0,
     max_lines: 30,
     max_chars: 1000,
     max_wiki_pages: 0,
@@ -88,7 +85,6 @@ test('dream config: defaults and normalization clamps', () => {
     dream: {
       enabled: true,
       min_changes: 999,
-      cooldown_ms: 999_999_999,
       max_lines: 999,
       max_chars: 99999,
       max_wiki_pages: 99,
@@ -99,7 +95,6 @@ test('dream config: defaults and normalization clamps', () => {
   assert.deepEqual(high?.dream, {
     enabled: true,
     min_changes: 100,
-    cooldown_ms: 86_400_000,
     max_lines: 300,
     max_chars: 20000,
     max_wiki_pages: 20,
@@ -112,7 +107,6 @@ test('dream config: defaults and normalization clamps', () => {
   assert.deepEqual(dreamLimits(omitted), {
     enabled: true,
     min_changes: 5,
-    cooldown_ms: 1_800_000,
     max_lines: 120,
     max_chars: 6000,
     max_wiki_pages: 6,
@@ -659,13 +653,13 @@ test('Store.enqueueJob deduplicates NULL session_id jobs and DaemonServer enforc
     assert.ok(j4, 'once done, a new dream job can be enqueued');
     store.updateJob(j4.id, { status: 'done', finished_at: Date.now() });
 
-    // Seed items & configure low min_changes + 0 cooldown
+    // Seed items & configure low min_changes
     fs.mkdirSync(cfg.projectDir, { recursive: true });
     fs.writeFileSync(
       cfg.configPath,
       JSON.stringify({
         pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 3, cooldown_ms: 0 },
+        dream: { enabled: true, min_changes: 3 },
       }),
     );
     server = new DaemonServer(cfg, store, new MockRunner());
@@ -687,23 +681,24 @@ test('Store.enqueueJob deduplicates NULL session_id jobs and DaemonServer enforc
     assert.equal(dreamJobs.length, 3);
     assert.equal(dreamJobs[0].status, 'done');
 
-    // Cooldown check
+    // Once min_changes is reached again immediately after a prior dream, auto-dream enqueues without artificial cooldown
     fs.writeFileSync(
       cfg.configPath,
       JSON.stringify({
         pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 1, cooldown_ms: 3_600_000 },
+        dream: { enabled: true, min_changes: 1 },
       }),
     );
     store.createItem({ project_key: project.project_key, page: 'recent', title: 'Item 4', fields: { event: '4' }, source: 'test' });
-    assert.equal(server.maybeEnqueueAutoDream(project.project_key, 'deposit', 1), false, 'cooldown blocks deposit auto-dream');
+    assert.equal(server.maybeEnqueueAutoDream(project.project_key, 'deposit', 1), true, 'auto-dream triggers immediately when min_changes is met');
+    await (server as any).drain();
 
     // dream.enabled=false disables auto-trigger (even bootstrap)
     fs.writeFileSync(
       cfg.configPath,
       JSON.stringify({
         pages: defaultMemoryConfig().pages,
-        dream: { enabled: false, min_changes: 1, cooldown_ms: 0 },
+        dream: { enabled: false, min_changes: 1 },
       }),
     );
     assert.equal(server.maybeEnqueueAutoDream(project.project_key, 'bootstrap', 1), false);
@@ -713,7 +708,7 @@ test('Store.enqueueJob deduplicates NULL session_id jobs and DaemonServer enforc
       cfg.configPath,
       JSON.stringify({
         pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 1, cooldown_ms: 0 },
+        dream: { enabled: true, min_changes: 1 },
       }),
     );
     disabledServer = new DaemonServer({ ...cfg, dreamAuto: false }, store, new MockRunner());

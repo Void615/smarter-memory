@@ -30,7 +30,6 @@
   "dream": {                            // 可选，均为缺省默认与夹取上限
     "enabled": true,                    // 后台低频自动触发开关（SMARTER_MEMORY_DREAM_AUTO=0 可全局关闭）
     "min_changes": 5,                   // deposit 后触发最小修订增量，夹取 1..100
-    "cooldown_ms": 1800000,             // deposit 后触发冷却时间 ms，夹取 0..86400000
     "max_lines": 120,                   // L3 MEMORY.md 最大行数，夹取 30..300
     "max_chars": 6000,                  // L3 MEMORY.md 最大字符数，夹取 1000..20000
     "max_wiki_pages": 6,                // L2 wiki/*.md 最大活跃篇数，夹取 0..20

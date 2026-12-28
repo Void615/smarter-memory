@@ -140,7 +140,7 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 ## 12. L2 / L3 Dreaming（`src/dream/`，Phase 1–2）
 
 - **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）；后台低频自动触发经 `DaemonServer.maybeEnqueueAutoDream()` 入队去重 `jobs(kind='dream', session_id=NULL)`（`Store.enqueueJob` 使用 `project_key IS ? AND session_id IS NULL` 正确去重）。
-- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.json` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）且距 `dream_last_run_at >= dream.cooldown_ms`（默认 30 分钟）。
+- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.json` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）。
 - **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）、现有 `wiki/*.md` 摘录（总预算 ~4000 字）与上一版 `MEMORY.md`（≤6000 字）。
 - **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId`、`PINNED.md` SHA-256 与 `wiki/*.md` 状态哈希均未变化 → `up_to_date`。
 - **确定性护栏**（`src/dream/guard.ts`）：

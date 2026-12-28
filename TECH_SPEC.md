@@ -128,7 +128,7 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 1. **触发策略（低频、可控成本）**：
    - 手动：`smarter-memory dream [--dry-run] [--force]`；
-   - 自动：`bootstrap` 结束且有变更时立即入队；`deposit` 结束且 `latestRev - dream_last_revision_id >= dream.min_changes`（默认 5）并满足 `now - dream_last_run_at >= dream.cooldown_ms`（默认 1_800_000 ms）时入队；可通过 `dream.enabled: false` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
+   - 自动：`bootstrap` 结束且有变更时立即入队；`deposit` 结束且 `latestRev - dream_last_revision_id >= dream.min_changes`（默认 5）时入队；可通过 `dream.enabled: false` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
 2. **输入组装（确定性准备）**：
    - L1 `active` 条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）；
    - 近期 `invalidated` 条目清单（前 30 条，作为**负向黑名单**）；
