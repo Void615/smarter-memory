@@ -44,10 +44,10 @@ test('prepareSeqEnv (smarter-memory): installs hooks + MCP into isolated CODEX_H
     const hooks = JSON.parse(fs.readFileSync(path.join(seqEnv.codexHome, 'hooks.json'), 'utf8'));
     const hookText = JSON.stringify(hooks);
     assert.match(hookText, /smarter-memory/);
-    // v0.2: Stop-only hook (generation at session end); recall is agent-driven via MCP tools.
-    assert.deepEqual(Object.keys(hooks.hooks).filter((k) => k !== 'PreToolUse').sort(), ['Stop']);
-    assert.ok(hookText.includes('Stop'), 'hooks.json should contain Stop');
-    for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
+    // SessionStart-only hook (lazy catch-up at session start); recall is agent-driven via MCP tools.
+    assert.deepEqual(Object.keys(hooks.hooks).filter((k) => k !== 'PreToolUse').sort(), ['SessionStart']);
+    assert.ok(hookText.includes('SessionStart'), 'hooks.json should contain SessionStart');
+    for (const ev of ['Stop', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse']) {
       assert.ok(!hookText.includes(ev), `hooks.json must not contain legacy hook ${ev}`);
     }
     const toml = fs.readFileSync(path.join(seqEnv.codexHome, 'config.toml'), 'utf8');
