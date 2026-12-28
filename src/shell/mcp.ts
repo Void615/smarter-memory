@@ -21,8 +21,9 @@ const TOOLS = [
   {
     name: 'memory_pages',
     description:
-      'List the project memory pages (目录): what each page is for, which fields it has, and how many active items it holds. ' +
-      'Call this first to decide which page to search. Pass `cwd` (current workspace absolute path) when running via a global plugin MCP server.',
+      'List the project memory pages (目录): what each page is for, which fields it has, and how many active items it holds, ' +
+      'along with read-only L3/L2 entry indexes (`memory_md` and `wiki` metadata, without full file contents). ' +
+      'Call this first to decide which doc to read or which page to search. Pass `cwd` (current workspace absolute path) when running via a global plugin MCP server.',
     inputSchema: { type: 'object', additionalProperties: false, properties: { cwd: CWD_PROP } },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -30,14 +31,16 @@ const TOOLS = [
     name: 'memory_search',
     description:
       'Search one memory page of the current project (in-page lexical retrieval, 0-LLM). ' +
-      'Returns matching active items with item_id, title, fields and updated_at; empty items means nothing recorded on that page for the query.',
+      'Returns matching active items with item_id, title, fields and updated_at (weighted toward higher protection levels). ' +
+      'Omit `query` or pass an empty string to list the top active items on that page ordered by protection and recency. ' +
+      'Empty items means nothing recorded on that page for the query.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['page', 'query'],
+      required: ['page'],
       properties: {
         page: { type: 'string', description: 'Page id from memory_pages (e.g. nav, convention, pitfall, recent, experience, preference, environment, pointer, term).' },
-        query: { type: 'string', description: 'What you want to recall, keywords or a short natural-language phrase.' },
+        query: { type: 'string', description: 'Optional keywords or a short natural-language phrase. Omit or leave empty to list top active items by authority and recency.' },
         limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Max items to return (default 5).' },
         cwd: CWD_PROP,
       },
@@ -241,7 +244,6 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
     const page = typeof args.page === 'string' ? args.page.trim() : '';
     const query = typeof args.query === 'string' ? args.query : '';
     if (!page) return toolText('page is required (call memory_pages to see available pages)', true);
-    if (!query.trim()) return toolText('query is required', true);
     const res = await callDaemon<Record<string, unknown>>(
       cfg,
       'memory_search',
