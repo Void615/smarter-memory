@@ -119,7 +119,7 @@ export const DEFAULT_PAGES: PageDef[] = [
     ],
     include: '本机环境、工具链的正确用法、凭证位置、网络与权限限制、依赖版本',
     exclude: '密钥明文、通用软件常识',
-    signals: ['环境|路径|CLI|lark-cli|凭证|token|代理|proxy|端口|安装|版本|npm|node|python|brew|PATH|HOME'],
+    signals: ['环境|路径|CLI|凭证|token|代理|proxy|端口|安装|版本|npm|node|python|brew|PATH|HOME'],
   },
   {
     id: 'pointer',

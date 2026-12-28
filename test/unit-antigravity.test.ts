@@ -607,14 +607,28 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
     (daemon as any).server?.close();
   }
 
-  // 3) Partial failure: 1 page throws, remaining pages succeed -> writes kept, session recorded, error surfaced.
+  // 3) Partial failure: 1 solo custom-prompt page throws while batched default pages succeed -> writes kept, session recorded, error surfaced.
+  const { defaultMemoryConfig } = await import('../src/memory-config');
+  const baseMemCfg = defaultMemoryConfig();
+  const partialCfg = {
+    ...baseMemCfg,
+    pages: [
+      ...baseMemCfg.pages,
+      {
+        id: 'custom_fail',
+        title: '自定义失败页',
+        description: '验证部分失败',
+        fields: [{ name: 'note' }],
+        signals: ['main'],
+        prompt: 'CUSTOM_FAIL_PROMPT {{page}}\n{{fact_pack}}',
+      },
+    ],
+  };
   const mock = new MockRunner();
-  let calls = 0;
   const partialRunner: LLMRunner = {
     name: 'partial',
     async run(req) {
-      calls++;
-      if (calls === 1) throw new Error('single page timeout');
+      if (req.prompt.startsWith('PAGE: custom_fail')) throw new Error('single page timeout');
       return mock.run(req);
     },
   };
@@ -622,6 +636,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
     projectKey: project.project_key,
     sessions: [{ session_id: 'sess-fail-1', transcript_path: sessionPath, cwd: sb.projectDir }],
     kind: 'deposit',
+    config: partialCfg,
   });
   assert.equal(partialSummary.totals.errors, 1);
   assert.notEqual(partialSummary.note, 'all_pages_failed');

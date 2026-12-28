@@ -73,7 +73,7 @@ const PAGE_LINE_RE: Record<string, RegExp> = {
   recent: /(决定|决策|取舍|重构|迁移|切换|改为|待续|TODO|decided|decision|next step)/i,
   experience: /(经验|做法|套路|复盘|下次|以后|有效|奏效|learned|lesson|practice|pattern|playbook)/i,
   preference: /(偏好|喜欢|习惯|风格|口味|称呼|叫我|prefer|preference|style)/i,
-  environment: /(环境|路径|CLI|lark-cli|凭证|token|代理|proxy|端口|安装|版本|npm|node|python|brew|PATH|HOME)/i,
+  environment: /(环境|路径|CLI|凭证|token|代理|proxy|端口|安装|版本|npm|node|python|brew|PATH|HOME)/i,
   pointer: /(https?:\/\/|\.feishu\.|docx|wiki|看板|文档|链接|space_id|入口)/i,
   term: /(术语|简称|缩写|别名|指的是|含义|\baka\b|meaning)/i,
 };
@@ -93,10 +93,7 @@ function dirOf(p: string): string {
   return i > 0 ? p.slice(0, i) : p;
 }
 
-function mockExtract(pageId: string, prompt: string): { operations: any[] } {
-  const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
-  if (!factPack) return { operations: [] };
-  const allowed = parseFieldNames(prompt);
+function mockExtractForPage(pageId: string, factPack: string, allowed: string[]): { operations: any[] } {
   const files = sectionLines(factPack, 'Files');
   const commands = parseCommands(factPack);
   const lines = textLines(factPack);
@@ -104,7 +101,7 @@ function mockExtract(pageId: string, prompt: string): { operations: any[] } {
   const ok = commands.filter((c) => c.status === 'OK');
   const failed = commands.find((c) => c.status === 'FAILED');
 
-  const mk = (title: string, fields: Record<string, string>, reason: string) => {
+  const mk = (title: string, fields: Record<string, string>, _reason: string) => {
     const picked = pickFields(fields, allowed);
     if (!Object.keys(picked).length) return { operations: [] };
     return {
@@ -187,6 +184,50 @@ function mockExtract(pageId: string, prompt: string): { operations: any[] } {
       return mk(`${pageId} · ${clip(l, 24)}`, fields, `mock:${pageId}`);
     }
   }
+}
+
+function mockExtract(pageId: string, prompt: string): { operations: any[] } {
+  const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
+  if (!factPack) return { operations: [] };
+  return mockExtractForPage(pageId, factPack, parseFieldNames(prompt));
+}
+
+function parseBatchSections(prompt: string): Array<{ pageId: string; allowed: string[] }> {
+  const out: Array<{ pageId: string; allowed: string[] }> = [];
+  const blockMatch = /# 页面定义与已有条目\n([\s\S]*?)(?:\n# |\n<<<|$)/.exec(prompt);
+  if (!blockMatch) return out;
+  for (const chunk of blockMatch[1].split(/(?=^## PAGE:)/m)) {
+    const header = /^## PAGE:\s*([a-zA-Z][a-zA-Z0-9_-]*)\b[^\n]*\n([\s\S]*)$/.exec(chunk);
+    if (!header) continue;
+    const pageId = header[1];
+    const body = header[2];
+    const fieldStart = body.search(/^- 字段[^\n]*\n/m);
+    const allowed: string[] = [];
+    if (fieldStart >= 0) {
+      const afterHeader = body.slice(fieldStart).replace(/^- 字段[^\n]*\n/, '');
+      const fieldEnd = afterHeader.search(/^- 已有条目|\n## |\n# /m);
+      const fieldBlock = fieldEnd >= 0 ? afterHeader.slice(0, fieldEnd) : afterHeader;
+      for (const line of fieldBlock.split('\n')) {
+        const fm = /^-\s*([a-zA-Z][a-zA-Z0-9_]*)\s*[：:]/.exec(line.trim());
+        if (fm) allowed.push(fm[1]);
+      }
+    }
+    out.push({ pageId, allowed });
+  }
+  return out;
+}
+
+function mockBatchExtract(prompt: string): { operations: any[] } {
+  const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
+  if (!factPack) return { operations: [] };
+  const operations: any[] = [];
+  for (const section of parseBatchSections(prompt)) {
+    const res = mockExtractForPage(section.pageId, factPack, section.allowed);
+    for (const op of res.operations) {
+      operations.push({ page: section.pageId, ...op });
+    }
+  }
+  return { operations };
 }
 
 function mockReconcile(prompt: string): { operations: any[] } {
@@ -384,8 +425,12 @@ export class MockRunner implements LLMRunner {
     const started = Date.now();
     let json: unknown;
     if (req.purpose === 'deposit_extract') {
-      const m = /^PAGE:\s*(\S+)/m.exec(req.prompt);
-      json = mockExtract(m?.[1] ?? 'nav', req.prompt);
+      if (/^PAGES:\s*/m.test(req.prompt)) {
+        json = mockBatchExtract(req.prompt);
+      } else {
+        const m = /^PAGE:\s*(\S+)/m.exec(req.prompt);
+        json = mockExtract(m?.[1] ?? 'nav', req.prompt);
+      }
     } else if (req.purpose === 'deposit_reconcile') {
       json = mockReconcile(req.prompt);
     } else if (req.purpose === 'dream_l3') {
