@@ -123,8 +123,8 @@
 
 | 工具 | 入参（`additionalProperties:false`） | 返回 |
 | --- | --- | --- |
-| `memory_pages` | `cwd?`（当前工作区绝对路径） | `{project_key, config_source, pages:[{page,title,description,fields:[name],count}]}`（文本形式为 JSON 字符串） |
-| `memory_search` | `page`（必填）, `query`（必填）, `limit?`（1..50）, `cwd?` | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
+| `memory_pages` | `cwd?`（当前工作区绝对路径） | `{project_key, config_source, pages:[{page,title,description,fields:[name],count}], memory_md:{exists,path,last_run_at}, wiki:[{slug,title,path}]}`（文本形式为 JSON 字符串；L2/L3 仅返回只读入口索引，不注入全文） |
+| `memory_search` | `page`（必填）, `query?`（可选；空/省略时按 `protection DESC` → `updated_at DESC` → `id ASC` 列出 top `limit` active 条目）, `limit?`（1..50）, `cwd?` | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；非空检索对 `protection>=2` 加 `+1.0`、`protection=1` 加 `+0.5`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
 | `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`, `cwd?`；`title`/`fields` 至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
 
 - **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。
@@ -141,8 +141,8 @@
 | `hook` | Stop payload | `{event, project_key, hit:false, note, server_ms}` |
 | `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, dream?:DreamStatus, onboarding}` |
 | `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
-| `pages` | — | `{project_key, config_source, pages:[PageCatalogEntry]}` |
-| `memory_search` | `{page, query, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误） |
+| `pages` | — | `PagesResult`：`{project_key, config_source, pages:[PageCatalogEntry], memory_md:{exists,path,last_run_at}, wiki:[WikiPageSummary]}` |
+| `memory_search` | `{page, query?, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误；`query` 为空或省略时列出页内 active 条目，按权威度与更新时间排序） |
 | `memory_edit` | `{id, title?, fields?, reason?, actor?}`（`actor='human'` 为 CLI；否则 agent） | `{item, protection}` |
 | `list_items` | `{page?, all?}` | `{project, count, items}` |
 | `show_item` | `{item_id}` | `{item, page: PageDef\|null, latest_source, revisions}` |

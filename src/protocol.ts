@@ -105,3 +105,15 @@ export interface OnboardingPlan {
 
 export type BootstrapResult = DepositSummary & { project: { project_key: string; name: string } };
 export type SearchRpcResult = SearchResult;
+
+export interface PagesResult {
+  project_key: string;
+  config_source: 'project' | 'default' | 'invalid_fallback';
+  pages: PageCatalogEntry[];
+  memory_md: {
+    exists: boolean;
+    path: string;
+    last_run_at: string | null;
+  };
+  wiki: WikiPageSummary[];
+}

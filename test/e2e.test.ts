@@ -314,7 +314,7 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
     const pagesTool = tools.result.tools.find((t: any) => t.name === 'memory_pages');
     assert.equal(pagesTool.annotations?.readOnlyHint, true);
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
-    assert.deepEqual(searchTool.inputSchema.required, ['page', 'query']);
+    assert.deepEqual(searchTool.inputSchema.required, ['page']);
     assert.equal(searchTool.inputSchema.additionalProperties, false);
     assert.equal(searchTool.annotations?.readOnlyHint, true);
     const editTool = tools.result.tools.find((t: any) => t.name === 'memory_edit');

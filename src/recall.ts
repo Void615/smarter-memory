@@ -32,6 +32,12 @@ export function listPageCatalog(store: Store, config: MemoryConfig, projectKey: 
   }));
 }
 
+function protectionBoost(protection: number): number {
+  if (protection >= 2) return 1.0;
+  if (protection === 1) return 0.5;
+  return 0;
+}
+
 function scoreItem(item: ItemRecord, tokens: string[], rawQuery: string): number {
   const title = item.title.toLowerCase();
   const values = Object.values(item.fields).map((v) => v.toLowerCase());
@@ -43,18 +49,20 @@ function scoreItem(item: ItemRecord, tokens: string[], rawQuery: string): number
     if (title.includes(t)) score += 3;
     else if (values.some((v) => v.includes(t))) score += 1.5;
   }
+  if (score > 0) score += protectionBoost(item.protection);
   return Math.round(score * 100) / 100;
 }
 
 /**
  * 召回第二步：页内检索（0-LLM 词法打分）。只搜 active 条目；命中即 markItemUsed。
+ * query 为空/省略时列出页内条目，按权威度（protection DESC）→ updated_at DESC → id ASC 排序。
  */
 export function searchPage(
   store: Store,
   config: MemoryConfig,
   projectKey: string,
   pageId: string,
-  query: string,
+  query?: string,
   limit?: number,
 ): SearchResult {
   const started = nowMs();
@@ -70,12 +78,24 @@ export function searchPage(
   let scored: Array<{ item: ItemRecord; score: number }>;
   if (!tokens.length) {
     scored = active.map((item) => ({ item, score: 0 }));
+    scored.sort(
+      (a, b) =>
+        b.item.protection - a.item.protection ||
+        b.item.updated_at - a.item.updated_at ||
+        a.item.id.localeCompare(b.item.id),
+    );
   } else {
     scored = active
       .map((item) => ({ item, score: scoreItem(item, tokens, q) }))
       .filter((s) => s.score > 0);
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.item.protection - a.item.protection ||
+        b.item.updated_at - a.item.updated_at ||
+        a.item.id.localeCompare(b.item.id),
+    );
   }
-  scored.sort((a, b) => b.score - a.score || b.item.updated_at - a.item.updated_at || a.item.id.localeCompare(b.item.id));
   const picked = scored.slice(0, max);
 
   for (const p of picked) store.markItemUsed(p.item.id);

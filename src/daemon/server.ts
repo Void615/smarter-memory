@@ -8,7 +8,7 @@ import { listWikiPages, runDream } from '../dream/engine';
 import { dreamLimits, findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
-import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, StatusResult } from '../protocol';
+import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesResult, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
 import { fileExists, JobRecord, Store } from '../store/store';
 import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
@@ -21,6 +21,8 @@ export class DaemonServer {
   private startedAt = nowMs();
   private idleTimer: NodeJS.Timeout | null = null;
   private workerRunning = false;
+  private activeRequests = 0;
+  private sessionLocks = new Map<string, Promise<void>>();
   private lastEnqueueAt = 0;
   private shuttingDown = false;
   private drainWaiters: Array<() => void> = [];
@@ -91,7 +93,12 @@ export class DaemonServer {
 
   private onIdle(): void {
     if (this.shuttingDown) return;
-    if (this.workerRunning || this.store.countQueuedJobs() > 0 || this.drainWaiters.length > 0) {
+    if (
+      this.activeRequests > 0 ||
+      this.workerRunning ||
+      this.store.countQueuedJobs() > 0 ||
+      this.drainWaiters.length > 0
+    ) {
       this.touch();
       return;
     }
@@ -165,51 +172,92 @@ export class DaemonServer {
   }
 
   private async handleOne(req: DaemonRequest): Promise<unknown> {
+    this.activeRequests++;
     this.touch();
-    const params = req.params ?? {};
-    switch (req.method) {
-      case 'ping':
-        return { pong: true, pid: process.pid, version: VERSION, uptime_ms: nowMs() - this.startedAt };
-      case 'hook':
-        return this.handleHook(params);
-      case 'status':
-        return this.handleStatus();
-      case 'onboarding_status':
-        return this.handleOnboardingStatus(params);
-      case 'onboarding_plan':
-        return this.handleOnboardingPlan(params);
-      case 'onboarding_complete':
-        return this.handleOnboardingComplete(params);
-      case 'onboarding_reset':
-        return this.handleOnboardingReset(params);
-      case 'bootstrap':
-        return this.handleBootstrap(params);
-      case 'dream':
-        return this.handleDream(params);
-      case 'pages':
-        return this.handlePages();
-      case 'memory_search':
-        return this.handleSearch(params);
-      case 'memory_edit':
-        return this.handleEdit(params);
-      case 'list_items':
-        return this.handleListItems(params);
-      case 'show_item':
-        return this.handleShowItem(params);
-      case 'recent_jobs':
-        return this.handleRecentJobs(params);
-      case 'clear_project':
-        return this.handleClearProject(params);
-      case 'metrics':
-        return this.store.summaryMetrics();
-      case 'drain':
-        await this.drain();
-        return { drained: true };
-      case 'shutdown':
-        setImmediate(() => void this.shutdown('rpc'));
-        return { ok: true };
-      default:
-        throw Object.assign(new Error(`unknown method: ${req.method}`), { code: 'UNKNOWN_METHOD' });
+    try {
+      const params = req.params ?? {};
+      switch (req.method) {
+        case 'ping':
+          return { pong: true, pid: process.pid, version: VERSION, uptime_ms: nowMs() - this.startedAt };
+        case 'hook':
+          return this.handleHook(params);
+        case 'status':
+          return this.handleStatus();
+        case 'onboarding_status':
+          return this.handleOnboardingStatus(params);
+        case 'onboarding_plan':
+          return this.handleOnboardingPlan(params);
+        case 'onboarding_complete':
+          return this.handleOnboardingComplete(params);
+        case 'onboarding_reset':
+          return this.handleOnboardingReset(params);
+        case 'bootstrap':
+          return await this.handleBootstrap(params);
+        case 'dream':
+          return await this.handleDream(params);
+        case 'pages':
+          return this.handlePages();
+        case 'memory_search':
+          return this.handleSearch(params);
+        case 'memory_edit':
+          return this.handleEdit(params);
+        case 'list_items':
+          return this.handleListItems(params);
+        case 'show_item':
+          return this.handleShowItem(params);
+        case 'recent_jobs':
+          return this.handleRecentJobs(params);
+        case 'clear_project':
+          return this.handleClearProject(params);
+        case 'metrics':
+          return this.store.summaryMetrics();
+        case 'drain':
+          await this.drain();
+          return { drained: true };
+        case 'shutdown':
+          setImmediate(() => void this.shutdown('rpc'));
+          return { ok: true };
+        default:
+          throw Object.assign(new Error(`unknown method: ${req.method}`), { code: 'UNKNOWN_METHOD' });
+      }
+    } finally {
+      this.activeRequests = Math.max(0, this.activeRequests - 1);
+      this.touch();
+    }
+  }
+
+  /** Serialize concurrent bootstrap / background deposit work targeting the same session_id(s). */
+  private async withSessionLocks<T>(sessionIds: string[], fn: () => Promise<T>): Promise<T> {
+    const unique = [...new Set(sessionIds.filter(Boolean))].sort();
+    if (unique.length === 0) return fn();
+
+    const prevWaits: Promise<void>[] = [];
+    const releases: Array<() => void> = [];
+    const mine: Array<{ id: string; promise: Promise<void> }> = [];
+
+    for (const id of unique) {
+      const prev = this.sessionLocks.get(id);
+      if (prev) prevWaits.push(prev);
+      let release!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      this.sessionLocks.set(id, promise);
+      mine.push({ id, promise });
+      releases.push(release);
+    }
+
+    if (prevWaits.length > 0) await Promise.all(prevWaits);
+    try {
+      return await fn();
+    } finally {
+      for (let i = 0; i < mine.length; i++) {
+        const { id, promise } = mine[i];
+        if (this.sessionLocks.get(id) === promise) {
+          this.sessionLocks.delete(id);
+        }
+        releases[i]();
+      }
     }
   }
 
@@ -412,11 +460,15 @@ export class DaemonServer {
     const sessions = sessionId
       ? listRecentSessions(project, Number.MAX_SAFE_INTEGER, this.cfg).filter((s) => s.session_id === sessionId)
       : listRecentSessions(project, k, this.cfg);
-    const summary = await depositSessions(this.store, this.runner, this.cfg, {
-      projectKey: project.project_key,
-      sessions,
-      kind: 'bootstrap',
-    });
+    const summary = await this.withSessionLocks(
+      sessions.map((s) => s.session_id),
+      () =>
+        depositSessions(this.store, this.runner, this.cfg, {
+          projectKey: project.project_key,
+          sessions,
+          kind: 'bootstrap',
+        }),
+    );
     const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
     if (summary.sessions_processed > 0 && changed > 0) {
       this.maybeEnqueueAutoDream(project.project_key, 'bootstrap', changed);
@@ -466,12 +518,18 @@ export class DaemonServer {
   }
 
   // ---------------------------------------------------------------- pages
-  private handlePages(): unknown {
+  private handlePages(): PagesResult {
     const loaded = this.config();
     return {
       project_key: this.project.project_key,
       config_source: loaded.source,
       pages: listPageCatalog(this.store, loaded.config, this.project.project_key),
+      memory_md: {
+        exists: fileExists(this.cfg.memoryMdPath),
+        path: this.cfg.memoryMdPath,
+        last_run_at: this.store.getMeta('dream_last_run_at'),
+      },
+      wiki: listWikiPages(this.cfg.wikiDir),
     };
   }
 
@@ -487,7 +545,6 @@ export class DaemonServer {
       );
     }
     const query = typeof params.query === 'string' ? params.query : '';
-    if (!query.trim()) throw Object.assign(new Error('query is required'), { code: 'INVALID_ARGUMENT' });
     const limit = params.limit !== undefined ? Number(params.limit) : undefined;
     const loaded = this.config();
     return searchPage(this.store, loaded.config, project.project_key, page, query, Number.isFinite(limit) ? limit : undefined);
@@ -678,11 +735,13 @@ export class DaemonServer {
         transcript_path: transcriptPath,
         cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
       };
-      const summary = await depositSessions(this.store, this.runner, this.cfg, {
-        projectKey: project.project_key,
-        sessions: [session],
-        kind: 'deposit',
-      });
+      const summary = await this.withSessionLocks([sessionId], () =>
+        depositSessions(this.store, this.runner, this.cfg, {
+          projectKey: project.project_key,
+          sessions: [session],
+          kind: 'deposit',
+        }),
+      );
       const resultPayload = {
         sessions_processed: summary.sessions_processed,
         sessions_skipped: summary.sessions_skipped,
