@@ -563,20 +563,20 @@ test('joint acceptance: two hosts share one shop landing, agree on 5+3 preview, 
       cfg,
       lines: [
         '', // understand
-        '1,2', // sources: codex + claude
-        '', // project adjust
+        '3', // default all -> keep codex + claude
+        '', // continue
         '4', // provider: api
         stub.baseUrl,
         'chosen',
         keyEnv,
-        '', '', '', '', '', // five modules: defaults on
-        '', // git ignore: default on
+        '', // authorization accept all
         '', // cold start mode: default recent
         '', // limit: default 5
         '', // new project policy: default auto
         'q', // cancel at confirm (preview only)
       ],
       isTTY: true,
+      color: false,
       write: (s) => {
         termOut += s;
       },

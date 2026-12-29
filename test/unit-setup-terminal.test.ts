@@ -8,6 +8,7 @@ import { getConfig } from '../src/config';
 import { sourceKeyFor } from '../src/discovery';
 import { applySetup, buildSetupOptions, inspectSetup, planSetup } from '../src/setup';
 import { runSetupTerminal, type SetupIO } from '../src/setup-terminal';
+import { stripAnsi } from '../src/terminal-style';
 import { defaults, loadSettings, saveSettings } from '../src/settings';
 import type { SetupApplyResult, SetupPlan, SetupTrialResult } from '../src/protocol';
 import type { HarnessModules, Settings } from '../src/types';
@@ -180,6 +181,7 @@ async function runTerminal(
     cfg,
     lines,
     isTTY: true,
+    color: false,
     write: (s) => {
       output += s;
     },
@@ -228,14 +230,13 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand: continue
-      '1,2', // sources
-      '', // project adjust
+      '3', // sources: default all -> toggle Antigravity off
+      '', // continue
       '4', // provider: api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
-      '', '', '', '', '', // five modules: defaults on
-      '', // git ignore: default on
+      '', // authorization: accept all
       '', // cold start mode: default recent
       '', // limit: default 5
       '', // new project policy: default auto
@@ -277,7 +278,12 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
       assert.ok(applied.verification.retrieval.suggested_question);
       assert.match(run.output, /真实记忆样例/);
       assert.match(run.output, /核验建议/);
-      assert.match(run.output, /trust-hooks/);
+      assert.match(run.output, /信任 smarter-memory 钩子/);
+      assert.doesNotMatch(
+        run.output,
+        /overrides\[sourceKey\]|pending_trust|trigger=|not-git|generate\/done|\bavailable\b|\bapplied\b/,
+        'user-facing output has no internal enums or field names',
+      );
       assert.equal(run.output.includes('sk-test-terminal-secret'), false, 'key value never echoed');
       assert.ok(diffPaths(saved, snapshotTree(sb.root)).length > 0, 'confirmed apply writes files');
     } finally {
@@ -294,7 +300,7 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
     assert.equal(secondRun.questions.length, 0);
     assert.equal(writes, 0);
     assert.equal(secondRun.applies.length, 0);
-    assert.match(secondRun.output, /Smarter Memory 概览/);
+    assert.match(secondRun.output, /Smarter Memory ·/);
     assert.match(secondRun.output, /宿主与来源/);
     assert.match(secondRun.output, /模型/);
     assert.match(secondRun.output, /最近整理/);
@@ -319,20 +325,22 @@ test('terminal back-to-modify re-renders the plan with updated choices; cancel p
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand
-      '1', // sources
-      '', // project adjust
+      '2,3', // sources: default all -> keep codex only
+      '', // continue
       '4', // provider api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
-      '', 'n', '', '', '', // modules: MCP off
+      '?1', // show module details
+      '2', // toggle MCP off
+      '', // accept authorization
       '', // cold start mode
       '', // limit
       '', // new project policy
       'b', // confirm -> back
       '2', // modify provider
       '', // keep current provider
-      '', '', '', '', '', // modules again (MCP stays off)
+      '', // accept authorization again (MCP stays off)
       '', // cold start mode
       '', // limit
       '', // new project policy
@@ -342,11 +350,14 @@ test('terminal back-to-modify re-renders the plan with updated choices; cancel p
     const run = await runTerminal(cfg, lines);
     assert.equal(run.code, 0, run.errorOutput + run.output);
     assert.ok(run.questions.some((q) => q.includes('返回修改哪一步')));
-    assert.equal(run.questions.filter((q) => q.startsWith('选择模型 ')).length, 2);
+    assert.equal(run.questions.filter((q) => q.includes('选择模型 ')).length, 2);
     assert.equal(run.plans.length, 2);
     assert.equal(run.plans[0].draft.modules.codex.mcp, false);
     assert.equal(run.plans[1].draft.modules.codex.mcp, false);
     assert.match(run.output, /宿主不提供这些 MCP 工具/);
+    assert.match(run.output, /开启后/);
+    assert.match(run.output, /写入位置/);
+    assert.match(run.output, /AGENTS\.md/);
     assert.match(run.output, /不会处理 \/ 被忽略/);
     assert.equal(run.applies.length, 0);
     assert.match(run.output, /已取消|已退出/);
@@ -376,8 +387,8 @@ test('try first: runs one extraction with usage feedback and no Dreaming/writes,
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       't', // understand: try first
-      '1', // sources
-      '', // project adjust
+      '2,3', // default all -> keep codex only
+      '', // continue
       '4', // provider api
       base,
       'chosen',
@@ -385,7 +396,7 @@ test('try first: runs one extraction with usage feedback and no Dreaming/writes,
       '', // choose session 1
       'y', // trial consent
       '', // continue to formal setup
-      '', '', '', '', '', // modules
+      '', // authorization accept all
       '', // cold start
       '', // limit
       '', // new project policy
@@ -426,12 +437,13 @@ test('empty project: can configure without history; explains ignored items and n
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand
-      '1', // sources (no project -> no adjust prompt)
+      '2,3', // default all -> keep codex only
+      '', // continue
       '4', // provider api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
-      '', '', '', '', '', // modules
+      '', // authorization accept all
       '', // cold start
       '', // limit
       '', // new project policy
@@ -471,19 +483,15 @@ test('provider failure stays on the provider step with API key env guidance, nev
     const secret = 'sk-test-never-echo-this';
     async function* lines(): AsyncGenerator<string> {
       yield ''; // understand
-      yield '1'; // sources
-      yield ''; // project adjust
+      yield '2,3'; // default all -> keep codex only
+      yield ''; // continue
       yield '4'; // provider api
       yield base;
       yield 'chosen';
       yield missingKey;
       process.env[missingKey] = secret;
       yield ''; // retry validation
-      yield ''; // modules x5
-      yield '';
-      yield '';
-      yield '';
-      yield '';
+      yield ''; // authorization accept all
       yield ''; // cold start
       yield ''; // limit
       yield ''; // new project policy
@@ -496,7 +504,7 @@ test('provider failure stays on the provider step with API key env guidance, nev
     assert.match(run.output, /未配置/);
     assert.match(run.output, /本机检查：通过/);
     assert.equal(run.output.includes(secret), false);
-    assert.equal(run.questions.filter((q) => q.startsWith('选择模型 ')).length, 1, 'stays on the provider step');
+    assert.equal(run.questions.filter((q) => q.includes('选择模型 ')).length, 1, 'stays on the provider step');
     assert.ok(run.questions.some((q) => q.includes('重试本配置')));
     assert.equal(run.applies.length, 0);
     assert.match(run.output, /已取消|已退出/);
@@ -542,9 +550,8 @@ test('explicit setup reconfigure keeps incremental boundary, does not repeat col
     const lines = [
       '', // understand
       '', // sources: keep current
-      '', // project adjust
       '', // provider: keep current
-      '', '', '', '', '', // modules keep off
+      '', // authorization: keep current
       '', // cold start
       '', // limit
       '', // new project policy
@@ -560,7 +567,7 @@ test('explicit setup reconfigure keeps incremental boundary, does not repeat col
     const rePlan = run.plans[run.plans.length - 1];
     assert.equal(rePlan.selection.mode, 'incremental');
     assert.equal(rePlan.selection.selected.length, 0);
-    assert.equal(run.questions.length, 13);
+    assert.equal(run.questions.length, 8);
     assert.equal(diffPaths(before, snapshotTree(sb.root)).length, 0, 'reconfigure writes nothing when unchanged');
     const inspectAfter = inspectSetup(cfg);
     assert.equal(inspectAfter.status.totals.active, inspectBefore.status.totals.active);
@@ -686,7 +693,7 @@ test('CLI bare command is nonblocking without a TTY (guide then status); install
     const status = await spawnBare();
     assert.equal(status.timedOut, false, 'configured bare command must not wait on stdin without a TTY');
     assert.equal(status.status, 0, status.stderr);
-    assert.match(status.stdout, /Smarter Memory 概览/);
+    assert.match(status.stdout, /Smarter Memory ·/);
     assert.match(status.stdout, /宿主与来源/);
     assert.match(status.stdout, /模型/);
     assert.match(status.stdout, /最近整理/);
@@ -715,13 +722,13 @@ test('terminal manual new-project policy keeps currently selected projects expli
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand
-      '1', // sources
-      '', // project adjust
+      '2,3', // default all -> keep codex only
+      '', // continue
       '4', // provider api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
-      '', '', '', '', '', // five modules (single host defaults)
+      '', // authorization accept all (single host)
       '', // cold start mode
       '', // limit
       '2', // future new-project policy: manual
@@ -737,7 +744,7 @@ test('terminal manual new-project policy keeps currently selected projects expli
     assert.equal(plan.selection.skipped.some((s) => s.sessionId === 'manual-a' && s.reason === 'not_enabled'), false);
     assert.equal(run.applies.length, 1);
     assert.equal(run.applies[0].ok, true, JSON.stringify(run.applies[0].error ?? run.applies[0].steps));
-    assert.ok(run.questions.some((q) => /启用「MCP」 \[Y\/n\]/.test(q)), 'single-host authorization keeps the simple prompt');
+    assert.ok(run.questions.some((q) => q.includes('Enter 接受') && q.includes('e 按宿主设置')), 'authorization is a single-screen prompt');
     assert.ok(diffPaths(before, snapshotTree(sb.root)).length > 0);
     const saved = loadSettings(sb.home)!;
     assert.equal(saved.autoEnable, false);
@@ -761,9 +768,8 @@ test('terminal manual new-project policy keeps currently selected projects expli
     const reconfLines = [
       '', // understand
       '', // sources: keep current
-      '', // project adjust (single optional prompt for both projects)
       '', // provider: keep current
-      '', '', '', '', '', // modules: keep current
+      '', // authorization: keep current
       '', // cold start
       '', // limit
       '', // new project policy: keep manual
@@ -772,7 +778,7 @@ test('terminal manual new-project policy keeps currently selected projects expli
     const beforeReconf = snapshotTree(sb.root);
     const reconf = await runTerminal(cfg, reconfLines, { entry: 'setup' });
     assert.equal(reconf.code, 0, reconf.errorOutput + reconf.output);
-    assert.equal(reconf.questions.filter((q) => q.includes('项目启停调整')).length, 1, 'no per-project forced questions');
+    assert.equal(reconf.questions.filter((q) => q.includes('p 按项目调整')).length, 1, 'one optional project entry, no per-project questions');
     const reconfPlan = reconf.plans[reconf.plans.length - 1];
     assert.equal(reconfPlan.draft.autoEnable, false);
     assert.equal(reconfPlan.draft.overrides[keyA], 'on');
@@ -826,18 +832,19 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand
-      '1,2', // sources: codex + claude
-      '', // project adjust
+      '3', // default all -> keep codex + claude
+      '', // continue
       '4', // provider api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
+      'e', // per-host authorization
       '', // guidance: keep on for both
-      'e', '', 'n', // mcp: codex on, claude off
-      'e', '', 'n', // hook: codex on, claude off
+      '1', // mcp: codex on, claude off
+      '1', // hook: codex on, claude off
       '', // dreaming: keep on for both
       '', // skill: keep on for both
-      '', // git ignore
+      '', // accept authorization after re-render
       '', // cold start mode
       '', // limit
       '', // new project policy
@@ -872,14 +879,8 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
     const reconfLines = [
       '', // understand
       '', // sources: keep
-      '', // project adjust
       '', // provider: keep
-      '', // guidance: Enter keeps current
-      '', // mcp: Enter keeps differing host values
-      '', // hook: Enter keeps differing host values
-      '', // dreaming: Enter keeps current
-      '', // skill: Enter keeps current
-      '', // git ignore
+      '', // authorization: Enter keeps differing host values
       '', // cold start
       '', // limit
       '', // new project policy
@@ -887,7 +888,7 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
     ];
     const reconf = await runTerminal(cfg, reconfLines, { entry: 'setup' });
     assert.equal(reconf.code, 0, reconf.errorOutput + reconf.output);
-    assert.equal(reconf.questions.filter((q) => q.startsWith('启用「')).length, 5, 'one prompt per module, not per host');
+    assert.equal(reconf.questions.filter((q) => q.includes('Enter 接受') && q.includes('e 按宿主设置')).length, 1, 'one authorization screen, not per module/host');
     const reconfPlan = reconf.plans[reconf.plans.length - 1];
     assert.equal(reconfPlan.draft.modules.codex.mcp, true);
     assert.equal(reconfPlan.draft.modules.claude.mcp, false, 'Enter must keep differing MCP authorization');
@@ -918,26 +919,26 @@ test('confirm summary lists each landing root, session counts, write locations a
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand
-      '1', // sources: codex
-      '', // one optional aggregate project adjustment prompt
+      '2,3', // default all -> keep codex only
+      '', // continue
       '4', // provider api
       base,
       'chosen',
       'SM_TEST_TERMINAL_KEY',
-      '', '', '', '', '', // five modules (single host)
-      '', // git ignore
+      '', // authorization accept all
       '', // cold start
       '', // limit
       '', // new project policy
+      'v', // expand full file list
       'q', // cancel at confirm (preview only)
     ];
     const before = snapshotTree(sb.root);
     const run = await runTerminal(cfg, lines);
     assert.equal(run.code, 0, run.errorOutput + run.output);
-    assert.equal(run.questions.filter((q) => q.includes('项目启停调整')).length, 1, 'no per-project forced Q&A');
+    assert.ok(run.questions.some((q) => q.includes('p 按项目调整')), 'project adjustment stays an optional entry, not per-project questions');
     const plan = run.plans[run.plans.length - 1];
     assert.equal(plan.targets.length, 2);
-    const confirmIndex = run.output.lastIndexOf('[6/7] 确认');
+    const confirmIndex = run.output.lastIndexOf('6/7  确认');
     assert.ok(confirmIndex >= 0);
     const confirmText = run.output.slice(confirmIndex);
     assert.ok(confirmText.includes(path.join(rootA, '.smemory')));
@@ -946,7 +947,7 @@ test('confirm summary lists each landing root, session counts, write locations a
     assert.match(confirmText, /分布写入 2 个落点/);
     assert.match(confirmText, /落点变更/);
     assert.match(confirmText, /修改 \.gitignore（追加 \.smemory\/）/);
-    assert.match(confirmText, /跳过 \.gitignore（not-git）/);
+    assert.match(confirmText, /跳过 \.gitignore（非 Git 项目）/);
     const configA = path.join(rootA, '.smemory', 'config.yaml');
     const configB = path.join(rootB, '.smemory', 'config.yaml');
     const gitignoreA = path.join(rootA, '.gitignore');
@@ -977,6 +978,22 @@ test('confirm summary lists each landing root, session counts, write locations a
     assert.match(help.stdout ?? '', /Codex, Claude Code and Antigravity/);
   } finally {
     restoreEnv();
+    cleanupSandbox(sb);
+  }
+});
+
+test('terminal color honors explicit switch and degrades to identical plain text', async () => {
+  const sb = makeSandbox('terminal-color');
+  const cfg = cfgFor(sb);
+  try {
+    const plain = await runTerminal(cfg, [], { isTTY: false, entry: 'bare', color: false });
+    assert.equal(plain.code, 0, plain.errorOutput + plain.output);
+    assert.equal(plain.output.includes('\x1b['), false, 'plain mode emits no ANSI escapes');
+    const colored = await runTerminal(cfg, [], { isTTY: false, entry: 'bare', color: true });
+    assert.equal(colored.code, 0, colored.errorOutput + colored.output);
+    assert.ok(colored.output.includes('\x1b['), 'explicit color enables ANSI styling');
+    assert.equal(stripAnsi(colored.output), plain.output, 'color changes presentation only');
+  } finally {
     cleanupSandbox(sb);
   }
 });

@@ -78,7 +78,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 - **Codex / Antigravity / Claude Code → 记忆**：MCP 4 工具 `memory_pages` → `memory_search(page, query)` → `memory_add(page, title, fields, reason?)` / `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与单一 Skill。
 - **记忆 → 自动生成**：唯一入口 `SessionStart` 钩子异步入队捞取历史会话；`bootstrap` 用于一次性冷启。
-- **人 → 记忆**：裸命令 `smarter-memory` 行式引导与一屏状态、`setup` 重配；CLI `pages/list/show/search/edit/clear`；`edit` 固定 `actor=human`（`protection=2`）。
+- **人 → 记忆**：裸命令 `smarter-memory` 行式引导（一屏来源/授权表格、确认折叠详情、中文状态）与一屏状态、`setup` 重配；CLI `pages/list/show/search/edit/clear`；`edit` 固定 `actor=human`（`protection=2`）。
 - **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。
 
 ## 8. 术语表
