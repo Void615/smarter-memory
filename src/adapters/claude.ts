@@ -13,9 +13,11 @@ import {
 import {
   detectExitCode,
   extractFilePaths,
+  isAtOrBeforeBoundary,
   looksFailed,
   objectToText,
   parseCallCommand,
+  type ReadTranscriptOptions,
   type TranscriptEvents,
 } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
@@ -395,7 +397,7 @@ function readClaudeSessionMeta(file: string): ClaudeSessionMeta | null {
  * Noise records (attachments, queue ops, system/summary), `isSidechain` subagent records
  * and `isMeta` injected messages are ignored.
  */
-export function parseClaudeTranscript(raw: string): TranscriptEvents {
+export function parseClaudeTranscript(raw: string, opts?: ReadTranscriptOptions): TranscriptEvents {
   const lines = raw.split('\n');
   const events: TranscriptEvents = {
     users: [],
@@ -419,6 +421,7 @@ export function parseClaudeTranscript(raw: string): TranscriptEvents {
     if (!line.trim()) continue;
     const rec = safeJsonParse<any>(line);
     if (!rec || typeof rec !== 'object') continue;
+    if (isAtOrBeforeBoundary(rec, opts)) continue;
     if (rec.isSidechain === true) continue;
     if (rec.type !== 'user' && rec.type !== 'assistant') continue;
     const msg = rec.message;
@@ -641,8 +644,8 @@ export const claudeAdapter: HarnessAdapter = {
     );
   },
 
-  parseTranscript(raw: string): TranscriptEvents {
-    return parseClaudeTranscript(raw);
+  parseTranscript(raw: string, opts): TranscriptEvents {
+    return parseClaudeTranscript(raw, opts);
   },
 
   collectDoctorChecks(cfg, opts): DoctorCheck[] {

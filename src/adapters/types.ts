@@ -1,7 +1,7 @@
 import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import type { LLMRunner } from '../llm/runner';
-import type { TranscriptEvents } from '../session-reader';
+import type { ReadTranscriptOptions, TranscriptEvents } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
 
 export type HarnessId = 'codex' | 'antigravity' | 'claude';
@@ -194,7 +194,7 @@ export interface HarnessAdapter {
   /** Read-only project/session discovery from local index or transcript headers; never creates files or starts daemons. */
   listSessionRefs(cfg: AppConfig): HarnessSessionRef[];
   canParseTranscript(firstRecord: unknown): boolean;
-  parseTranscript(raw: string): TranscriptEvents;
+  parseTranscript(raw: string, opts?: ReadTranscriptOptions): TranscriptEvents;
   collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string }): DoctorCheck[];
   createRunner(cfg: AppConfig): LLMRunner;
 }

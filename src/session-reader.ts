@@ -22,6 +22,50 @@ export interface TranscriptEvents {
   lines: number;
 }
 
+/** Incremental read contract: when `afterMs` is set, content records at or before the boundary are dropped. */
+export interface ReadTranscriptOptions {
+  afterMs?: number;
+}
+
+const RECORD_TIMESTAMP_KEYS = ['timestamp', 'created_at', 'createdAt', 'time'];
+
+function parseRecordTime(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/** Timestamp of a transcript record in epoch ms, checking common top-level and payload fields. */
+export function recordTimestampMs(rec: unknown): number | null {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
+  const obj = rec as Record<string, unknown>;
+  for (const key of RECORD_TIMESTAMP_KEYS) {
+    const ts = parseRecordTime(obj[key]);
+    if (ts !== null) return ts;
+  }
+  const payload = obj.payload;
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const p = payload as Record<string, unknown>;
+    for (const key of RECORD_TIMESTAMP_KEYS) {
+      const ts = parseRecordTime(p[key]);
+      if (ts !== null) return ts;
+    }
+  }
+  return null;
+}
+
+/** True when the record is timestamped at or before the incremental boundary. Untimestamped records are kept. */
+export function isAtOrBeforeBoundary(rec: unknown, opts?: ReadTranscriptOptions): boolean {
+  if (!opts || opts.afterMs === undefined) return false;
+  const ts = recordTimestampMs(rec);
+  return ts !== null && ts <= opts.afterMs;
+}
+
 const FILE_RE =
   /(?:^|[\s"'`(=,:：，、])((?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w.@-]+[\\/])+[\w.@-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|c|h|cpp|hpp|json|md|toml|yaml|yml|sql|sh|graphql|proto|css|html|vue|svelte))/g;
 
@@ -127,7 +171,7 @@ export function looksFailed(output: string, exit: number | null): boolean {
   return /(error:|error\b|exception|traceback|assertionerror|failed|failing|✗|command failed)/i.test(head);
 }
 
-export function parseCodexTranscript(raw: string): TranscriptEvents {
+export function parseCodexTranscript(raw: string, opts?: ReadTranscriptOptions): TranscriptEvents {
   const lines = raw.split('\n');
   const events: TranscriptEvents = {
     users: [],
@@ -153,6 +197,7 @@ export function parseCodexTranscript(raw: string): TranscriptEvents {
       if (p.cwd) events.cwd = String(p.cwd);
       continue;
     }
+    if (isAtOrBeforeBoundary(rec, opts)) continue;
     const p = rec.payload ?? rec;
     const t = p.type ?? rec.type;
     const role = p.role ?? rec.role;
@@ -251,16 +296,16 @@ export function parseCodexTranscript(raw: string): TranscriptEvents {
   return events;
 }
 
-export function readTranscript(file: string): TranscriptEvents {
+export function readTranscript(file: string, opts?: ReadTranscriptOptions): TranscriptEvents {
   const raw = fs.readFileSync(file, 'utf8');
   let checked = 0;
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     const rec = safeJsonParse<unknown>(line);
-    if (antigravityAdapter.canParseTranscript(rec)) return antigravityAdapter.parseTranscript(raw);
-    if (claudeAdapter.canParseTranscript(rec)) return claudeAdapter.parseTranscript(raw);
+    if (antigravityAdapter.canParseTranscript(rec)) return antigravityAdapter.parseTranscript(raw, opts);
+    if (claudeAdapter.canParseTranscript(rec)) return claudeAdapter.parseTranscript(raw, opts);
     // Codex transcripts are the fallback; only scan a bounded header before falling back.
     if (++checked >= 40) break;
   }
-  return parseCodexTranscript(raw);
+  return parseCodexTranscript(raw, opts);
 }

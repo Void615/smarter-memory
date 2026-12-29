@@ -11,8 +11,10 @@ import { RULE_MARKER, renderPluginRuleFile } from '../recall-instructions';
 import {
   detectExitCode,
   extractFilePaths,
+  isAtOrBeforeBoundary,
   looksFailed,
   type CommandEvent,
+  type ReadTranscriptOptions,
   type TranscriptEvents,
 } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
@@ -524,7 +526,7 @@ export const antigravityAdapter: HarnessAdapter = {
     return typeof rec.step_index === 'number' && typeof rec.type === 'string' && AGY_STEP_TYPES.has(rec.type);
   },
 
-  parseTranscript(raw: string): TranscriptEvents {
+  parseTranscript(raw: string, opts?: ReadTranscriptOptions): TranscriptEvents {
     const lines = raw.split('\n');
     const events: TranscriptEvents = {
       users: [],
@@ -542,6 +544,7 @@ export const antigravityAdapter: HarnessAdapter = {
       if (!line.trim()) continue;
       const rec = safeJsonParse<any>(line);
       if (!rec || typeof rec !== 'object') continue;
+      if (isAtOrBeforeBoundary(rec, opts)) continue;
       const type = String(rec.type ?? '');
 
       if (type === 'USER_INPUT') {

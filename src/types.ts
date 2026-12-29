@@ -180,6 +180,8 @@ export interface ResolvedSession {
   transcript_path: string;
   cwd?: string;
   recency?: number;
+  /** Incremental selection boundary (epoch ms): only transcript records after it are extracted. */
+  incrementalFromMs?: number;
 }
 
 /** 自动沉淀仅注册 SessionStart（新会话启动时异步捞取历史未沉淀会话）；Stop 保留类型仅用于向后兼容旧钩子静默忽略。 */
