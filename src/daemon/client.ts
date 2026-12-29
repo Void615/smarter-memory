@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
@@ -69,6 +70,11 @@ export function rawRequest<T = unknown>(
 
 export function daemonEntryPath(): string {
   return path.join(__dirname, 'entry.js');
+}
+
+/** Read-only check for an initialized project store; never creates directories or the database. */
+export function hasProjectStore(cfg: AppConfig): boolean {
+  return fs.existsSync(cfg.dbPath);
 }
 
 export function spawnDaemon(cfg: AppConfig): void {

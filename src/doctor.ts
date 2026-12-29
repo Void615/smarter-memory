@@ -11,7 +11,6 @@ import { isDaemonAlive } from './daemon/client';
 import { formatIssues, legacyMemoryConfigPath, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { checkProvider, selectProvider } from './llm';
 import { loadSettings, type Settings } from './settings';
-import { ensureDir } from './util';
 
 /** `SKIP` marks an intentionally disabled or unselected module (distinct from a missing enabled one). */
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
@@ -54,9 +53,17 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   }
 
   try {
-    ensureDir(cfg.home);
-    fs.accessSync(cfg.home, fs.constants.W_OK);
-    checks.push({ name: 'data_home', group: 'runtime', status: 'PASS', detail: `global home ${cfg.home} writable` });
+    if (fs.existsSync(cfg.home)) {
+      fs.accessSync(cfg.home, fs.constants.W_OK);
+      checks.push({ name: 'data_home', group: 'runtime', status: 'PASS', detail: `global home ${cfg.home} writable` });
+    } else {
+      checks.push({
+        name: 'data_home',
+        group: 'runtime',
+        status: 'PASS',
+        detail: `global home ${cfg.home} not created yet`,
+      });
+    }
   } catch (e: any) {
     checks.push({ name: 'data_home', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
@@ -104,9 +111,17 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
   }
 
   try {
-    ensureDir(cfg.projectDir);
-    fs.accessSync(cfg.projectDir, fs.constants.W_OK);
-    checks.push({ name: 'memory_dir', group: 'runtime', status: 'PASS', detail: `${cfg.projectDir} writable` });
+    if (fs.existsSync(cfg.projectDir)) {
+      fs.accessSync(cfg.projectDir, fs.constants.W_OK);
+      checks.push({ name: 'memory_dir', group: 'runtime', status: 'PASS', detail: `${cfg.projectDir} writable` });
+    } else {
+      checks.push({
+        name: 'memory_dir',
+        group: 'runtime',
+        status: 'PASS',
+        detail: `no ${cfg.projectDir} yet — created on first generation`,
+      });
+    }
   } catch (e: any) {
     checks.push({ name: 'memory_dir', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }

@@ -242,6 +242,11 @@ test('memory_pages RPC & MCP expose read-only memory_md and wiki entry indexes w
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
     assert.deepEqual(searchTool.inputSchema.required, ['page'], 'query is optional in memory_search schema');
 
+    // Initialize the project store so MCP and daemon RPC read the same landing project.
+    const dbPath = path.join(sb.projectDir, '.smemory', 'memory.db');
+    const store = new Store(dbPath);
+    store.close();
+
     // Before Dream artifacts exist
     const pagesBefore = await client.callTool('memory_pages', {});
     assert.equal(pagesBefore.isError, false);
@@ -261,12 +266,11 @@ test('memory_pages RPC & MCP expose read-only memory_md and wiki entry indexes w
     fs.writeFileSync(authWikiPath, '# Auth Flow\n\nSECRET_WIKI_BODY\n');
     fs.writeFileSync(dbWikiPath, '# DB Schema\n\nDetails\n');
 
-    const dbPath = path.join(sb.projectDir, '.smemory', 'memory.db');
-    const store = new Store(dbPath);
+    const store2 = new Store(dbPath);
     try {
-      store.setMeta('dream_last_run_at', '2026-12-28T10:00:00.000Z');
+      store2.setMeta('dream_last_run_at', '2026-12-28T10:00:00.000Z');
     } finally {
-      store.close();
+      store2.close();
     }
 
     // Check via both Daemon RPC and MCP

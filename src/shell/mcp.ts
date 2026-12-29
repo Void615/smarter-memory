@@ -6,8 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { antigravityPluginDir } from '../adapters/antigravity';
 import { claudePluginDir } from '../adapters/claude';
 import { getConfig } from '../config';
-import { callDaemon } from '../daemon/client';
+import { callDaemon, hasProjectStore } from '../daemon/client';
+import { listWikiPages } from '../dream/engine';
+import { findPage, loadMemoryConfig, pageFieldNames } from '../memory-config';
+import { resolveProject } from '../project-resolver';
 import { RECALL_INSTRUCTIONS } from '../recall-instructions';
+import { fileExists } from '../store/store';
 import { isPathWithin } from '../util';
 import { VERSION } from '../version';
 
@@ -202,6 +206,79 @@ async function resolveMcpConfig(
   return { cfg };
 }
 
+/**
+ * Empty/uninitialized projects are answered from read-only config without starting a daemon
+ * or creating `.smemory/` / `memory.db`. Existing knowledge stays readable regardless of
+ * current source activation settings.
+ */
+function emptyProjectToolResult(
+  name: string,
+  args: Record<string, unknown>,
+  cfg: ReturnType<typeof getConfig>,
+): unknown | null {
+  const loaded = loadMemoryConfig(cfg.projectRoot);
+  if (!loaded.ok) {
+    return toolText(`smarter-memory error: ${loaded.error}`, true);
+  }
+  const project = resolveProject({ cwd: cfg.projectRoot });
+  if (name === 'memory_pages') {
+    return toolText(
+      JSON.stringify(
+        {
+          project_key: project.project_key,
+          config_source: loaded.source,
+          pages: loaded.config.pages.map((p) => ({
+            page: p.id,
+            title: p.title,
+            description: p.description,
+            fields: pageFieldNames(p),
+            count: 0,
+          })),
+          memory_md: { exists: fileExists(cfg.memoryMdPath), path: cfg.memoryMdPath, last_run_at: null },
+          wiki: listWikiPages(cfg.wikiDir),
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  if (name === 'memory_search') {
+    const page = typeof args.page === 'string' ? args.page.trim() : '';
+    if (!page) return toolText('page is required (call memory_pages to see available pages)', true);
+    if (!findPage(loaded.config, page)) {
+      return toolText(
+        `smarter-memory error: 未知页面 "${page}"，可用页面：${loaded.config.pages.map((p) => p.id).join(', ')}`,
+        true,
+      );
+    }
+    const query = typeof args.query === 'string' ? args.query : '';
+    return toolText(
+      JSON.stringify(
+        {
+          project_key: project.project_key,
+          page,
+          query: query.trim(),
+          candidate_count: 0,
+          result_count: 0,
+          latency_ms: 0,
+          items: [],
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  if (name === 'memory_edit') {
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    if (!id) return toolText('id is required', true);
+    if (typeof args.title !== 'string' && !args.fields) {
+      return toolText('at least one of title / fields is required', true);
+    }
+    return toolText(`smarter-memory error: 条目不存在：${id}`, true);
+  }
+  return null;
+}
+
 async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
   const resolved = await resolveMcpConfig(name, args);
   if ('error' in resolved) {
@@ -210,6 +287,10 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
   const { cfg } = resolved;
   if (fs.existsSync(cfg.disableFlagPath)) {
     return toolText('smarter-memory is disabled. Run `smarter-memory enable` to re-enable.', true);
+  }
+  if (!hasProjectStore(cfg)) {
+    const empty = emptyProjectToolResult(name, args, cfg);
+    if (empty !== null) return empty;
   }
 
   if (name === 'memory_pages') {
