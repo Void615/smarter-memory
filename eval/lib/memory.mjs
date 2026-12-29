@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { expandHome } from './config.mjs';
@@ -190,6 +191,79 @@ export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+/** One daemon RPC over the sequence's isolated IPC endpoint (used for history reads only). */
+function daemonRpc(socketPath, method, params = {}, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let buf = '';
+    const sock = net.createConnection(socketPath);
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error(`daemon rpc timeout (${method})`)), timeoutMs);
+    sock.setEncoding('utf8');
+    sock.on('connect', () => {
+      try {
+        sock.write(JSON.stringify({ id: 1, method, params }) + '\n');
+      } catch (e) {
+        finish(e);
+      }
+    });
+    sock.on('data', (chunk) => {
+      buf += chunk;
+      const idx = buf.indexOf('\n');
+      if (idx < 0) return;
+      try {
+        const resp = JSON.parse(buf.slice(0, idx));
+        if (resp.ok) finish(null, resp.result);
+        else finish(new Error(resp.error?.message || 'daemon error'));
+      } catch (e) {
+        finish(e);
+      }
+    });
+    sock.on('error', (e) => finish(e));
+    sock.on('close', () => {
+      if (!settled) finish(new Error('socket closed before response'));
+    });
+  });
+}
+
+/**
+ * Consume `recent_jobs` result fields (source, result, duration, usage, skipped, errors)
+ * for eval observability. Best-effort: missing daemon/socket returns null.
+ */
+export async function readRecentMemoryJobs(seqEnv, cfg, { limit = 10, timeoutMs = 5000 } = {}) {
+  if (!seqEnv?.memoryHome || !seqEnv.socketPath) return null;
+  try {
+    const res = await daemonRpc(seqEnv.socketPath, 'recent_jobs', { limit, cwd: seqEnv.projectDir }, timeoutMs);
+    return (res?.jobs || []).map((j) => ({
+      id: j.id,
+      kind: j.kind,
+      status: j.status,
+      trigger: j.trigger,
+      source_keys: j.source_keys || [],
+      duration_ms: j.duration_ms,
+      usage: j.usage || null,
+      skipped: j.skipped || [],
+      errors: j.errors || [],
+      error: j.error || null,
+      result_status: j.result?.status ?? null,
+      sessions_processed: j.result?.sessions_processed ?? null,
+      sessions_failed: j.result?.sessions_failed ?? null,
+      batches: Array.isArray(j.result?.batches) ? j.result.batches.length : null,
+      tokens_in: j.result?.totals?.tokens_in ?? j.usage?.tokens_in ?? null,
+      tokens_out: j.result?.totals?.tokens_out ?? j.usage?.tokens_out ?? null,
+    }));
+  } catch {
+    return null;
+  }
+}
+
 /** Wait until the Smarter Memory daemon finished its queued extraction jobs (Stop hook deposits are async). */
 export async function drainMemory(seqEnv, cfg, { timeoutMs = cfg.memory?.drain_timeout_ms || 120000, log = () => {} } = {}) {
   if (!seqEnv?.memoryHome) return null;
@@ -220,6 +294,13 @@ export async function drainMemory(seqEnv, cfg, { timeoutMs = cfg.memory?.drain_t
       break;
     }
     await sleep(500);
+  }
+  if (last) {
+    try {
+      last.recent_jobs = await readRecentMemoryJobs(seqEnv, cfg, { limit: 10 });
+    } catch {
+      /* best effort */
+    }
   }
   return last;
 }

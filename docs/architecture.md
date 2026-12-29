@@ -61,28 +61,33 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 
 ```
 SessionStart hook → daemon: enqueueJob(catchup)（同项目去重 queued/running，按来源限定 sessionKey 排除当前会话）
-          → worker 去抖 debounceMs 后 claim → processJob → depositSessions
+          → worker 去抖 debounceMs 后 claim → processJob → depositSessions（按事实包分批）
 bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目根, mtime desc).slice(k) → depositSessions
+generate RPC → 调用方按 SourceProject.root 分发 selected（分组 helper：groupSelectedByRoot / generateSelectionByRoot）
+          → 对应落点 daemon: generate(selected, mode, trigger) → depositSessions（保留 sourceKey 与 incrementalFromMs）
 ```
 
-`depositSessions`（`src/deposit/engine.ts`）：
+`depositSessions`（`src/deposit/engine.ts`）与 `src/deposit/batches.ts`：
 
 1. `ensureProjectConfig` + `loadMemoryConfig`。
-2. 逐 session：按 `sessionKey({sourceKey, sessionId})` 定位进度；文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（同一来源键已沉淀则 `already_deposited` 跳过，跨来源同 ID 互不命中）→ `readTranscript`（增量项可传 `{ afterMs: incrementalFromMs }` 只解析边界后记录）→ `buildFactPack`（Stage1）。
-3. 合并 fact packs，`detectPageSignals(config.pages, combinedFactPack)`：按页 `signals` 正则做 0-LLM 门控；不命中或信号为空的页写 `signal_active=false` 的 trace 并跳过（0 LLM）。
-4. 对每个 active 页执行 `runPageDag`（`src/deposit/stage2.ts`）：
-   - **extract**：`buildExtractPrompt({page, existing, factPack, config})`，首行 `PAGE: <page.id>`，输出 schema `buildOpsSchema(page)`（`operations[].fields` 只允许页声明的字段）。
-   - **reconcile**（条件）：当 op 列表含非 create、同批重名、或与现有 active 标题冲突时执行；把候选 ops 与已有条目对齐。
-   - **validateOps**：丢弃非法 op、未知字段、超长值；create 需 title+至少一个字段，update 需 item_id+变化，invalidate 需 item_id。
-   - **applyOps**（确定性守卫）：
-     - create 撞到 **invalidated** 同标题 → 跳过，`blocked_resurrect:<id>`；
-     - create 撞到 **protection>0** 同标题 → 跳过，`blocked_protected:<id>`；
-     - create 撞到无保护 active 同标题 → 降级 merge（版本 +1，更新计数）；
-     - update/invalidate 目标不存在或跨页/跨项目 → `missing_item:<id>`；
-     - update/invalidate 受保护目标 → `blocked_protected:<id>`；
-     - update/invalidate 已作废目标 → `blocked_resurrect:<id>`；
-     - 否则执行并写 revision。
-5. 记录 `sessions`（按来源限定 `session_key` 幂等，保留原始 session_id 与 source_key）、`deposit` metric（含每页 trace 摘要）；返回 `DepositSummary`（stage1 压缩统计 + 每页 trace：signal/evidence/nodes/applied/guards/tokens + totals）。`applyOps` 写修订时把批次全部候选键写入 `session_keys`；仅当批次恰含一个会话时写单条精确引用 `session_id`，不再取首个 session 归因。
+2. 逐 session：按 `sessionKey({sourceKey, sessionId})` 定位进度；文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（同一来源键已沉淀则 `already_deposited` 跳过，跨来源同 ID 互不命中）→ `readTranscript`（有 `incrementalFromMs` 时传 `{ afterMs }` 只解析边界后记录；过滤后无内容记 `empty_transcript` 跳过且不写哈希）→ `buildFactPack`（Stage1）→ 低信号门控 0-LLM 跳过（记录哈希避免重复扫描）→ 产出 `FactPack`。
+3. `partitionPacks(packs, 16000)` 按事实包文本与分隔符 `\n\n---\n\n` 长度贪心分批，保持顺序与完整性；单条超长包独占一批并由 `combineFactPacks` 既有压缩规则保留头部。若渲染后的合并文本不再包含某会话头部（整段被截），该会话记 `truncated` 跳过且绝不标为成功。每个批次独立执行：
+   - `detectPageSignals(config.pages, combinedFactPack)`：按页 `signals` 正则做 0-LLM 门控；不命中或信号为空的页写 `signal_active=false` 的 trace 并跳过（0 LLM）。
+   - 对每个 active 页执行 `runPageDag`（`src/deposit/stage2.ts`）：
+     - **extract**：`buildExtractPrompt({page, existing, factPack, config})`，首行 `PAGE: <page.id>`，输出 schema `buildOpsSchema(page)`（`operations[].fields` 只允许页声明的字段）。
+     - **reconcile**（条件）：当 op 列表含非 create、同批重名、或与现有 active 标题冲突时执行；把候选 ops 与已有条目对齐。
+     - **validateOps**：丢弃非法 op、未知字段、超长值；create 需 title+至少一个字段，update 需 item_id+变化，invalidate 需 item_id。
+     - **applyOps**（确定性守卫）：
+       - create 撞到 **invalidated** 同标题 → 跳过，`blocked_resurrect:<id>`；
+       - create 撞到 **protection>0** 同标题 → 跳过，`blocked_protected:<id>`；
+       - create 撞到无保护 active 同标题 → 降级 merge（版本 +1，更新计数）；
+       - update/invalidate 目标不存在或跨页/跨项目 → `missing_item:<id>`；
+       - update/invalidate 受保护目标 → `blocked_protected:<id>`；
+       - update/invalidate 已作废目标 → `blocked_resurrect:<id>`；
+       - 否则执行并写 revision。
+   - 批次失败隔离：仅当本批全部有信号页均抛错时该批失败，不向 `sessions` 写入本批哈希（`hasSessionHash` 为 false，保留重试）；部分页/批次失败保留已成功部分并标记 `partial`/`partial_failure`。重试时成功批次的会话命中 `already_deposited` 直接跳过，不重复调用模型或重复写条目。
+4. 汇总全部批次：每页合并 trace（`applied/guards/tokens/nodes/error`）、`totals` 累加、每会话输出 `SessionOutcome`（`processed|skipped|failed` + `batch_index/reason/error/source_key/session_key`，失败批次中的尾部会话也有可追溯结果）、`batches:[{index, session_ids, session_keys, source_keys, status, error?, duration_ms, tokens_in/out, llm_calls, pages}]`；返回扩展后的 `DepositSummary`。记录 `sessions`（按来源限定 `session_key` 幂等，保留原始 session_id 与 source_key）、`deposit` metric（含每页 trace 摘要与批次数）。`applyOps` 写修订时把**本批**全部候选键写入 `session_keys`；仅当批次恰含一个会话时写单条精确引用 `session_id`，不再取首个 session 归因。
+5. 任务记录与 Dreaming：`generate` RPC（单个落点，按 root 分发，保留来源键）返回 `GenerationReport`（分别报告 `extraction` 与 `dream`）；`generate`/`bootstrap`（`trigger='manual'`）与 `catchup`/自动 `dream`（`trigger='auto'`）均写入 `jobs`，`dream` job 独立记录整理结果。全部批次结束后按落点汇总 `created+updated+invalidated`，按 `dream.enabled`、`SMARTER_MEMORY_DREAM_AUTO` 与既有 `min_changes` 阈值只安排一次去重 Dreaming（`cold/bootstrap` 立即入队，其余满足阈值才入队）。`recent_jobs` 返回来源、结果、耗时、用量、跳过、错误及 `trigger`。
 
 MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json ... -` 调用，prompt 经 stdin 传入（避开 Windows 命令行长度限制），并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。`AgyRunner` / `ClaudeRunner` 同理由 `runnerFor` 复用；`ApiRunner` 按用户级 provider 的 `baseUrl`/`model`/`keyEnv` 直连 OpenAI Compatible `/chat/completions`，不启动本地 Agent。生成与 Dreaming 均使用同一任务级选定的 runner；`SMARTER_MEMORY_LLM=mock` 或测试注入 runner 保留为离线路径。
 
@@ -141,13 +146,13 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 - `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。`llm_call` detail 记录 `purpose/channel/model` 与可选缓存/推理 token；API 响应缺失 `usage` 时 token 列为 0 占位并标 `usage_unknown: true`，runner 结果保持 `input_tokens/output_tokens: null`（未知），不冒充实测 0。
 - `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm`（`mode`、`provider` 及生效选择 `configured_provider`：`source/kind`、api 的 `model/baseUrl/keyEnv/keyConfigured`，不含密钥值）、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
-- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）以及手动 `dream` 的行数/字符数/护栏警告摘要，e2e 用它断言守卫。
+- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）、`sessions[]`（逐会话结果）、`batches[]`（批次状态与用量）、`usage/duration_ms/errors/source_keys/dream` 以及手动 `dream` 的行数/字符数/护栏警告摘要；`recent_jobs` 额外返回 `trigger/source_keys/duration_ms/usage/skipped/errors`，e2e/TUI/评测按这些字段读取结果。
 - 评测基础设施 `eval/` 见 [evaluation.md](./evaluation.md) 与 [eval/README.md](../eval/README.md)。
 
 ## 12. L2 / L3 Dreaming（`src/dream/`，Phase 1–2）
 
 - **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）；后台低频自动触发经 `DaemonServer.maybeEnqueueAutoDream()` 入队去重 `jobs(kind='dream', session_id=NULL)`（`Store.enqueueJob` 使用 `project_key IS ? AND session_id IS NULL` 正确去重）。
-- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.yaml` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）。
+- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.yaml` `dream.enabled` 控制；`bootstrap`（含 `generate mode=cold`）有变更时立即入队；其余变更需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）。同一落点一次生成的多批次只在全部完成后汇总变化并调用一次入队（`enqueueJob` 对 queued/running dream 去重），结果写入 `GenerationReport.dream` 与 job result。
 - **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）、现有 `wiki/*.md` 摘录（总预算 ~4000 字）与上一版 `MEMORY.md`（≤6000 字）。
 - **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId`、`PINNED.md` SHA-256 与 `wiki/*.md` 状态哈希均未变化 → `up_to_date`。
 - **确定性护栏**（`src/dream/guard.ts`）：

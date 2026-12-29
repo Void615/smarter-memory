@@ -18,6 +18,8 @@ export interface RunDreamOptions {
   dryRun?: boolean;
   force?: boolean;
   recordJob?: boolean;
+  /** Manual vs automatic task attribution recorded in the job payload. */
+  trigger?: 'manual' | 'auto';
 }
 
 function readTextIfExists(filePath: string): { exists: boolean; content: string } {
@@ -441,7 +443,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
       store.recordCompletedJob(
         'dream',
         project.project_key,
-        { force, dry_run: false },
+        { force, dry_run: false, trigger: opts.trigger ?? 'manual' },
         {
           summary: parsed.summary,
           line_count: combinedReport.line_count,
