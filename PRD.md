@@ -1,6 +1,6 @@
 # Smarter Memory 产品需求文档（PRD）
 
-> **文档状态**　开发分支已包含统一接入与会话生成（T01–T14）的完整交付；当前 npm 发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **适用版本 `0.1.0-alpha.3`**，包含统一接入、会话生成和 L2/L3 Dreaming。
 > **更新日期**　2026-12-29
 > **文档分工**：本文件定义产品定位、分层记忆模型、当前已落地功能与下一阶段规划；快速口径摘要见 [docs/product.md](docs/product.md)，高层技术方案见 [TECH_SPEC.md](TECH_SPEC.md)，字段级契约见 [docs/contracts.md](docs/contracts.md)。
 
@@ -22,7 +22,7 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 构建一款**面向个人开发者的跨宿主（Codex / Antigravity / Claude Code）、跨平台（macOS / Linux / Windows）、项目级本地分层记忆系统**：
 
 - **全部记忆资产留在项目内 `<project>/.smemory/`**：不依赖云端、无遥测、不锁死单一 Agent，Codex、Antigravity 与 Claude Code 在同一项目下共享同一份记忆。
-- **以分层记忆模型取代单一扁平存储**：L1 结构化事实账本（SQLite，已落地）负责高精度记录、长尾检索、全溯源与确定性防回滚；L2 主题知识表征（`wiki/*.md`）与 L3 顶层工作雷达（`MEMORY.md`）由低频后台 Dreaming 单向整合（已在 `[Unreleased]` 完成 Phase 1–2 实现），兼顾跨条目抽象、人类直读与 Agent 全局开场视野。
+- **以分层记忆模型取代单一扁平存储**：L1 结构化事实账本（SQLite，已落地）负责高精度记录、长尾检索、全溯源与确定性防回滚；L2 主题知识表征（`wiki/*.md`）与 L3 顶层工作雷达（`MEMORY.md`）由低频后台 Dreaming 单向整合（已在 `0.1.0-alpha.3` 完成 Phase 1–2 实现），兼顾跨条目抽象、人类直读与 Agent 全局开场视野。
 - **零额外密钥、轻量可逆**：复⽤本机已有 Codex / Antigravity CLI 与本地模型通道（含自定义网关/provider），单 npm 包一键安装、按 manifest 精确卸载还原。
 
 ### 1.3 核心产品原则
@@ -42,8 +42,8 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主原生日志（Codex `sessions/*.jsonl`、Antigravity `transcript.jsonl`） | 完整会话、命令与工具调用；抽象度最低 | 只读溯源、冷启扫描、离线复盘 | 宿主产生；Smarter Memory 只读消费 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `SessionStart` 钩子异步捞取历史会话沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
-| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值 / 手动触发） | 🧪 **Phase 2 已实现（[Unreleased]）** |
-| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 手动 `smarter-memory dream` 与后台低频自动触发（可经 `dream.enabled` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭） | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
+| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值 / 手动触发） | 🧪 **Phase 2 已实现** |
+| **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 手动 `smarter-memory dream` 与后台低频自动触发（可经 `dream.enabled` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭） | 🧪 **Phase 1–2 已实现** |
 
 ### 层间流动与相比 Native Memory 的核心护栏
 
@@ -66,7 +66,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ---
 
-## 3. 当前已落地能力（含开发分支的多宿主控制面）
+## 3. 当前已落地能力（含多宿主控制面）
 
 ### F1. 配置驱动的 L1 结构化事实层
 - 项目配置存于 `<project>/.smemory/config.yaml`，默认提供 **9 页预设**（`nav` 导航 / `convention` 约定 / `pitfall` 避坑 / `recent` 动态 / `experience` 经验 / `preference` 偏好 / `environment` 环境 / `pointer` 指针 / `term` 术语）。
@@ -110,9 +110,9 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ---
 
-## 4. L2 / L3 Markdown 表征与 Dreaming（Phase 1–2 已在 `[Unreleased]` 实现）
+## 4. L2 / L3 Markdown 表征与 Dreaming（Phase 1–2 已在 `0.1.0-alpha.3` 实现）
 
-> 本节描述的 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 自然涌现专题 + 后台低频自动触发 + 同源浅召回指引）** 均已在未发版分支实现，MCP 工具保持为 `memory_pages` / `memory_search` / `memory_add` / `memory_edit` 4 个。
+> 本节描述的 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 自然涌现专题 + 后台低频自动触发 + 同源浅召回指引）** 均已实现，MCP 工具保持为 `memory_pages` / `memory_search` / `memory_add` / `memory_edit` 4 个。
 
 ### 4.1 产物定位与边界
 1. **L3 顶层工作雷达：`<project>/.smemory/MEMORY.md`（Phase 1 已实现）**
@@ -150,7 +150,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 | --- | --- | --- |
 | **部署与归属** | 单机、个人开发者、项目内 `.smemory/` 隔离存储 | 云端同步、多人团队知识库、跨设备托管、遥测上报 |
 | **宿主与平台** | Codex + Antigravity + Claude Code 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
-| **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（开发分支） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
+| **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征 | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
 | **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_add` 主动新增 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
 | **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照）；项目内仅在授权时追加 `.smemory/` 到 `.gitignore` | 修改项目源码、Git 历史或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
 
@@ -184,4 +184,4 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 完整问答、默认值和例外见[产品设计](docs/superpowers/specs/2026-12-29-onboarding-design.md)。实施顺序与跨宿主样例见[独立任务清单](docs/superpowers/plans/2026-12-29-onboarding.md)。本期不增加常驻客户端、逐会话长期权限矩阵或跨目录知识同步。
 
-**交付状态**：T01–T14 已在本地开发分支集成并通过联合验收（详见计划索引与 `test/unit-onboarding.test.ts`），未发版；npm 版本与发布保持 `0.1.0-alpha.2`。
+**交付状态**　`0.1.0-alpha.3` 包含 T01–T14，联合验收见计划索引与 `test/unit-onboarding.test.ts`。

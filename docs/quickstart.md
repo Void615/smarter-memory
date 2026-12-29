@@ -1,6 +1,6 @@
 # 快速上手
 
-下文对应当前仓库代码，已包含[统一接入与会话生成](superpowers/specs/2026-12-29-onboarding-design.md)的 14 项任务（行式裸命令引导、单一 Skill、`setup` 机器接口，旧全屏入口已移除）。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
+本文适用于 `0.1.0-alpha.3`。运行 `npm install -g smarter-memory@alpha` 后，在项目目录运行 `smarter-memory` 进入[接入引导](superpowers/specs/2026-12-29-onboarding-design.md)。从旧版升级时请查看 [CHANGELOG](../CHANGELOG.md) 中的配置和会话进度变化。
 
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |

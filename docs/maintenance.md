@@ -71,7 +71,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity/Claude Code 三宿主适配 + Windows 原生支持 + 同源浅引导与单一 Skill（含按需 `references/` 分册）；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming、直接 API 与统一接入（行式裸命令、`setup` 机器接口、`memory_add`））」。测试数字统一写「`npm test` 192 项（29 个单测文件 176 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+产品名使用 Smarter Memory，命令和包名使用 `smarter-memory`。`0.1.0-alpha.3` 包含三宿主接入、单一 Skill、直接 API、`memory_add` 和 L2/L3 Dreaming。本地验收覆盖 `npm test` 192 项（176 个单测和 16 个 E2E 步骤）、`eval:test` 35 项（34 通过，1 项因缺少本地数据集跳过）、`eval:smoke` 13 项。
 
 ## 4. 写作规范
 
@@ -91,8 +91,8 @@
 3. **仅在明确发版时递进版本**：只有维护者显式决定向 npm 发布新包时，才单独在发版 PR（打 `release` 标签）中升版并在合并后打 tag。
 
 ### 5.2 版本号递进规则
-- **预发迭代期（当前基线 `0.1.0-alpha.2`）**：
-  - 每次向 npm 发布新的测试迭代包，递增预发序号：`0.1.0-alpha.1 → 0.1.0-alpha.2 → 0.1.0-alpha.3`（命令：`npm version prerelease --preid=alpha`，发布：`npm publish --tag alpha --registry=https://registry.npmjs.org`）。
+- **预发迭代期（当前基线 `0.1.0-alpha.3`）**：
+  - 每次向 npm 发布新的测试迭代包，递增预发序号：`0.1.0-alpha.1 → 0.1.0-alpha.2 → 0.1.0-alpha.3`（命令：`npm version prerelease --preid=alpha --no-git-tag-version`，发布：`npm publish --tag alpha --registry=https://registry.npmjs.org`）。
   - 达到稳定里程碑结束预发时，去后缀转正：`0.1.0-alpha.N → 0.1.0`（发布：`npm publish --registry=https://registry.npmjs.org`）。
 - **正式版后遵循 SemVer**：
   - **Patch（`0.1.0 → 0.1.1`）**：向后兼容的 Bug 修复或小幅体验修补；

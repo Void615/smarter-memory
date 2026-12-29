@@ -1,12 +1,12 @@
 # Smarter Memory
 
-**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统：跨宿主共享 · 可配结构化事实账本 · 零注入 0-LLM 精准召回 · 全溯源防回滚 · 迈向 Dreaming 分层表征。**
+**让 Codex、Claude Code 和 Antigravity 在同一个项目中共享记忆。**
 
-在当前开发分支中，新会话启动时，插件会在后台整理近期历史，把值得保留的事实按页写入项目的 `.smemory/memory.db`。不同 Agent 在同一项目中可以检索和纠正这些记忆。自动整理会保留人工或 Agent 已经改过的条目。记忆存储在本地，生成时使用配置的模型服务。
+启用 SessionStart Hook 后，新会话启动时，插件会在后台整理近期历史，把值得保留的事实按页写入项目的 `.smemory/memory.db`。不同 Agent 在同一项目中可以检索和纠正这些记忆。自动整理会保留人工或 Agent 已经改过的条目。记忆存储在本地，生成时使用配置的模型服务。
 
 `TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · macOS / Linux / Windows · 单 npm 包 · 本地存储
 
-> **当前版本**：`0.1.0-alpha.2`（npm `@alpha` 预发版）——已完成 **L1 结构化事实层**、**Codex + Antigravity 双宿主适配**、**Windows 原生支持**、**同源浅召回引导 + 单一 Skill（含按需参考资料）**；未发版分支（`[Unreleased]`）已落地 **Phase 1–2 L2/L3 Dreaming**（`.smemory/MEMORY.md` + `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）、**Claude Code 适配器**（skills-directory plugin + `ClaudeRunner`）与 **统一接入**（裸命令行式引导、`setup` 机器接口、直接 API、`memory_add`；旧全屏入口已移除）。
+> **`0.1.0-alpha.3`** 支持通过终端或单一 Skill 接入，按宿主选择项目与会话，使用本地 Agent 或直接 API 生成记忆和运行 Dreaming。用 `memory_add` 可以即时记住用户指定的项目事实。
 > **安装**：`npm install -g smarter-memory@alpha`（或从源码 `npm install && npm run build && npm link`）。
 
 ---
@@ -32,8 +32,8 @@ Smarter Memory 的核心观点是：**不同层级的记忆不是谁替代谁，
 | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl`） | 完整会话事件流；只读冷启与溯源 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | 高精度、可锁定的原子事实库 | `<project>/.smemory/memory.db`（可配页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实；供 Agent 精准召回与单条纠偏，同时作为上层 Dreaming 的**防回滚护栏与热度真源** | ✅ **已落地** |
-| **L2 · 主题知识表征** | 跨会话、跨页的连贯心智模型 | `<project>/.smemory/wiki/*.md`（按真实模块/问题域涌现，禁止 1:1 镜像 9 页） | 主题/模块级抽象；供人类直接阅读与 Agent 复杂任务深度参考 | 🧪 **Phase 2 已实现（[Unreleased]）** |
-| **L3 · 顶层工作雷达** | 极薄的开场全局地图与向下指针 | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 项目骨架 + 硬红线 + 当前主线 + 指向 L2/L1 的索引；供新会话开场快速建立视野 | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
+| **L2 · 主题知识表征** | 跨会话、跨页的连贯心智模型 | `<project>/.smemory/wiki/*.md`（按真实模块/问题域涌现，禁止 1:1 镜像 9 页） | 主题/模块级抽象；供人类直接阅读与 Agent 复杂任务深度参考 | 🧪 **Phase 2 已实现** |
+| **L3 · 顶层工作雷达** | 极薄的开场全局地图与向下指针 | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 项目骨架 + 硬红线 + 当前主线 + 指向 L2/L1 的索引；供新会话开场快速建立视野 | 🧪 **Phase 1–2 已实现** |
 
 > 相比纯文本型 Native Memory，**L1 确定性账本**保证了两件关键事：**① 长尾细节永不因文档压缩而丢失**（淡出上层摘要的条目仍可由 `memory_search` 精准捞回）；**② 离线 Dreaming 有硬护栏**（L1 的 `protection=1/2` 锁与 `invalidated` 黑名单约束整合过程，不回滚人工意图、不复活过期结论）。
 
@@ -150,9 +150,9 @@ CLI（薄客户端）───────────────► cli.js    
     ├── config.yaml          L1 页 / 字段 / 规则 / 信号 / L2-L3 章节结构（单一来源）
     ├── memory.db            L1 SQLite 真源（items / revisions / sessions / jobs / metrics）
     ├── runtime/ · spool/    Daemon pid / log 与断连兜底队列
-    ├── MEMORY.md   [Unreleased] L3 顶层工作雷达（Dreaming 单向派生，严格有界）
+    ├── MEMORY.md   L3 顶层工作雷达（Dreaming 单向派生，严格有界）
     ├── PINNED.md   [可选]       人类只写置顶红线（Dreaming 最高权威输入）
-    └── wiki/*.md   [Unreleased] L2 主题知识表征（Dreaming 跨页综合，禁止镜像 L1 页）
+    └── wiki/*.md   L2 主题知识表征（Dreaming 跨页综合，禁止镜像 L1 页）
 
   L1 生成：SessionStart 异步捞取历史会话 → Stage1 压缩 → 低信号门控 + 合并抽取 → applyOps 防回滚守卫
   L1 召回：同源浅引导 → memory_pages（页目录）→ memory_search（页内 0-LLM 词法）→ memory_add（主动新增）/ memory_edit（只编辑）
@@ -186,11 +186,11 @@ CLI（薄客户端）───────────────► cli.js    
 | **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_add` 主动新增与 `memory_edit` 只编辑、确定性防回滚守卫 |
 | **[统一接入与会话生成](docs/superpowers/specs/2026-12-29-onboarding-design.md)** | ✅ 已交付（T01–T14） | 裸命令行式引导与单一 Skill 共用同一套选项与执行语义：按 Agent 选择来源、共用一个模型（本机 Agent 或直接 API）、逐模块授权与可选 Git 忽略、预览/试用/确认、跨宿主共享知识；旧全屏入口已移除。[查看任务与验收](docs/superpowers/plans/2026-12-29-onboarding.md) |
 | **单一 Agent Skill 与终端引导** | ✅ 已落地 | `smarter-memory` 单入口 Skill（`references/` 按需读取 `onboarding` / `configuration` / `memory` / `troubleshooting`）；裸命令七阶段行式问答与日常一屏状态；`setup` 机器接口 |
-| **多宿主适配与同源浅引导** | ✅ 已落地（Claude Code 在 `[Unreleased]`） | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin + Claude Code skills-directory plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` / `ClaudeRunner` |
+| **多宿主适配与同源浅引导** | ✅ 已落地 | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin + Claude Code skills-directory plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` / `ClaudeRunner` |
 | **Windows 原生支持** | ✅ 已落地 | Named Pipe IPC、`src/platform.ts`、PowerShell Hook 语法、`codex exec` stdin 传参、MSIX Codex Desktop 自动探测、MCP annotations 与 `windows-latest` CI |
 | **评测基础设施（`eval/`）** | ✅ 已落地 | SWE-Bench-CL 序列 + 本地 Codex provider 复用 + `none / native / smarter-memory` 三条件 + 离线 smoke 与单测 |
-| **npm `@alpha` 发布** | ✅ `0.1.0-alpha.2` | 可通过 `npm install -g smarter-memory@alpha` 安装体验 |
-| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
+| **npm `@alpha` 发布** | ✅ `0.1.0-alpha.3` | 可通过 `npm install -g smarter-memory@alpha` 安装体验 |
+| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现 | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
 - `npm test` **192/192 通过**（29 个单测文件 176 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
