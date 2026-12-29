@@ -3,14 +3,25 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { antigravityAdapter, antigravityInstallStatus } from './adapters/antigravity';
 import { claudeAdapter, claudeInstallStatus } from './adapters/claude';
-import { codexAdapter } from './adapters/codex';
-import { resolveTargets, type InstallTarget } from './adapters/index';
+import { codexAdapter, codexInstallStatus } from './adapters/codex';
+import { getAdapter, resolveTargets, type InstallTarget } from './adapters/index';
+import { resolveModuleFlags, type HarnessId } from './adapters/types';
+import type { HarnessModules } from './types';
 import { resolveCodexProvider } from './codex-config';
 import { AppConfig } from './config';
 import { isDaemonAlive } from './daemon/client';
+import { planInstall } from './installer';
 import { formatIssues, legacyMemoryConfigPath, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { checkProvider, selectProvider } from './llm';
 import { loadSettings, type Settings } from './settings';
+import type { SetupDraft } from './types';
+import type { HostReadiness } from './protocol';
+
+export const HOST_LABELS: Record<HarnessId, string> = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+};
 
 /** `SKIP` marks an intentionally disabled or unselected module (distinct from a missing enabled one). */
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
@@ -31,6 +42,171 @@ export interface DoctorOptions {
   probeDaemon?: boolean;
   /** Override user settings; by default loaded from `<home>/config.yaml`. */
   settings?: Settings | null;
+}
+
+/**
+ * Per-host setup readiness: installed artifacts for the requested modules, host-required manual
+ * steps (hook trust / reload), and whether disabled or unselected modules are intentionally absent.
+ * Pure read-only: plans installation without writing and never calls a model.
+ */
+export function collectHostReadiness(
+  cfg: AppConfig,
+  settings: Settings | SetupDraft | null,
+  opts: DoctorOptions = {},
+): HostReadiness[] {
+  const harnesses: HarnessId[] = ['codex', 'antigravity', 'claude'];
+  let planManual = new Map<HarnessId, HostReadiness['manual_steps']>();
+  if (settings) {
+    try {
+      const plan = planInstall(cfg, settings, []);
+      for (const step of plan.manualSteps) {
+        const list = planManual.get(step.harness) ?? [];
+        list.push(step);
+        planManual.set(step.harness, list);
+      }
+    } catch {
+      planManual = new Map();
+    }
+  }
+  const codexStatus = codexInstallStatus(cfg, opts.codexHome);
+  const claudeStatus = claudeInstallStatus(cfg, opts.claudeHome, settings?.modules?.claude);
+  const agyStatus = antigravityInstallStatus(cfg, opts.geminiHome, settings?.modules?.antigravity);
+
+  return harnesses.map((harness): HostReadiness => {
+    const selected = Boolean(settings?.sources?.includes(harness));
+    const configured = resolveModuleFlags(settings?.modules?.[harness]);
+    const enabled = selected ? configured : { guidance: false, mcp: false, hook: false, dreaming: false, skill: false };
+    const missingModules: Array<keyof HarnessModules> = [];
+    const missingFiles: string[] = [];
+    let anyHostArtifact = false;
+    if (harness === 'codex') {
+      if (enabled.guidance) {
+        anyHostArtifact = true;
+        if (!codexStatus.agentsMdInstalled) {
+          missingModules.push('guidance');
+          missingFiles.push(codexStatus.agentsMdPath);
+        }
+      }
+      if (enabled.mcp) {
+        anyHostArtifact = true;
+        if (!codexStatus.mcpConfigured) {
+          missingModules.push('mcp');
+          missingFiles.push(`${codexStatus.codexHome}/config.toml`);
+        }
+      }
+      if (enabled.hook) {
+        anyHostArtifact = true;
+        if (!codexStatus.hooksInstalled) {
+          missingModules.push('hook');
+          missingFiles.push(`${codexStatus.codexHome}/hooks.json`);
+        }
+      }
+      if (enabled.skill) {
+        anyHostArtifact = true;
+        for (const skill of codexStatus.skills) {
+          if (!skill.installed) {
+            if (!missingModules.includes('skill')) missingModules.push('skill');
+            missingFiles.push(skill.path);
+          }
+        }
+      }
+    } else if (harness === 'claude') {
+      const present = new Set(claudeStatus.presentFiles);
+      const missing = new Set(claudeStatus.missingFiles);
+      if (enabled.guidance) {
+        anyHostArtifact = true;
+        if (!claudeStatus.claudeMdInstalled) {
+          missingModules.push('guidance');
+          missingFiles.push(claudeStatus.claudeMdPath);
+        }
+      }
+      if (enabled.mcp) {
+        anyHostArtifact = true;
+        if (missing.has('.mcp.json') || !present.has('.mcp.json')) {
+          missingModules.push('mcp');
+          missingFiles.push(`${claudeStatus.pluginDir}/.mcp.json`);
+        }
+      }
+      if (enabled.hook) {
+        anyHostArtifact = true;
+        if (missing.has('hooks/hooks.json') || !present.has('hooks/hooks.json')) {
+          missingModules.push('hook');
+          missingFiles.push(`${claudeStatus.pluginDir}/hooks/hooks.json`);
+        }
+      }
+      if (enabled.skill) {
+        anyHostArtifact = true;
+        for (const rel of claudeStatus.missingFiles) {
+          if (!rel.startsWith('skills/')) continue;
+          if (!missingModules.includes('skill')) missingModules.push('skill');
+          missingFiles.push(`${claudeStatus.pluginDir}/${rel}`);
+        }
+      }
+      if (anyHostArtifact && (missing.has('.claude-plugin/plugin.json') || !present.has('.claude-plugin/plugin.json'))) {
+        missingFiles.push(`${claudeStatus.pluginDir}/.claude-plugin/plugin.json`);
+      }
+    } else {
+      const present = new Set(agyStatus.presentFiles);
+      const missing = new Set(agyStatus.missingFiles);
+      if (enabled.guidance) {
+        anyHostArtifact = true;
+        if (missing.has('rules/AGENTS.md') || !present.has('rules/AGENTS.md')) {
+          missingModules.push('guidance');
+          missingFiles.push(`${agyStatus.pluginDir}/rules/AGENTS.md`);
+        }
+      }
+      if (enabled.mcp) {
+        anyHostArtifact = true;
+        if (missing.has('mcp_config.json') || !present.has('mcp_config.json')) {
+          missingModules.push('mcp');
+          missingFiles.push(`${agyStatus.pluginDir}/mcp_config.json`);
+        }
+      }
+      if (enabled.hook) {
+        anyHostArtifact = true;
+        if (missing.has('hooks.json') || !present.has('hooks.json')) {
+          missingModules.push('hook');
+          missingFiles.push(`${agyStatus.pluginDir}/hooks.json`);
+        }
+      }
+      if (enabled.skill) {
+        anyHostArtifact = true;
+        for (const rel of agyStatus.missingFiles) {
+          if (!rel.startsWith('skills/')) continue;
+          if (!missingModules.includes('skill')) missingModules.push('skill');
+          missingFiles.push(`${agyStatus.pluginDir}/${rel}`);
+        }
+      }
+      if (anyHostArtifact && (missing.has('plugin.json') || !present.has('plugin.json'))) {
+        missingFiles.push(`${agyStatus.pluginDir}/plugin.json`);
+      }
+    }
+    const manualSteps = planManual.get(harness) ?? [];
+    let detected = false;
+    try {
+      detected = getAdapter(harness).isDetected(cfg, {
+        codexHome: opts.codexHome,
+        geminiHome: opts.geminiHome,
+        claudeHome: opts.claudeHome,
+      });
+    } catch {
+      detected = false;
+    }
+    const installed = selected && missingModules.length === 0 && missingFiles.length === 0;
+    return {
+      harness,
+      label: HOST_LABELS[harness],
+      selected,
+      detected,
+      installed,
+      enabled_modules: enabled,
+      missing_modules: missingModules,
+      missing_files: [...new Set(missingFiles)],
+      tool_available: selected && missingModules.length === 0 && missingFiles.length === 0,
+      manual_steps: manualSteps,
+      trust: manualSteps.some((s) => s.action === 'trust-hooks') ? 'pending' : 'not_required',
+    };
+  });
 }
 
 /** Collect environment & harness checks shared by `smarter-memory doctor` and the TUI onboarding. */

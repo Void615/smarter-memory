@@ -29,11 +29,12 @@ import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesResult, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
-import { selectSessions, type SelectedSession, type SkippedSession } from '../selection';
+import { selectSessions, type SelectionPointer, type SelectionSettings, type SelectedSession, type SkippedSession } from '../selection';
 import { sessionKey, sessionKeyOf, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { loadSettings } from '../settings';
 import { fileExists, JobRecord, Store } from '../store/store';
 import {
+  ColdStartRule,
   DepositSummary,
   GenerationDream,
   GenerationMode,
@@ -764,15 +765,101 @@ export class DaemonServer {
   }
 
   // ------------------------------------------------------------- bootstrap
+  /**
+   * Legacy bootstrap selection layered on the unified selector: honours user source enablement,
+   * overrides, window and cold-start rules; when no user settings exist it keeps the permissive
+   * codex/claude/antigravity defaults. Deposit still deduplicates unchanged session hashes.
+   */
+  private bootstrapSessions(project: ResolvedProject, k: number, sessionId?: string): ResolvedSession[] {
+    let settings: Settings | null = null;
+    try {
+      settings = loadSettings(this.cfg.home);
+    } catch (err: any) {
+      throw new Error(`invalid user settings: ${String(err?.message ?? err)}`);
+    }
+    const selectionSettings: SelectionSettings = settings ?? {
+      sources: ['codex', 'antigravity', 'claude'],
+      autoEnable: true,
+      overrides: {},
+      windowDays: 7,
+      coldStart: { mode: 'recent', limit: k },
+    };
+    const coldStart: ColdStartRule = settings
+      ? { ...settings.coldStart, limit: k }
+      : { mode: 'recent', limit: Math.max(0, Math.floor(k)) };
+    const windowDays = Math.max(1, coldStart.windowDays ?? selectionSettings.windowDays ?? 7);
+    const landingRoots = new Set(
+      [...(project.roots.length ? project.roots : [this.cfg.projectRoot]), this.cfg.projectRoot].map((r) =>
+        canonicalPath(r),
+      ),
+    );
+    const collect = (sinceMs: number): SourceProject[] => {
+      const out: SourceProject[] = [];
+      const seen = new Set<string>();
+      for (const harness of [...new Set(selectionSettings.sources)]) {
+        let found: SourceProject[] = [];
+        try {
+          found = discover(harness, sinceMs, this.cfg);
+        } catch {
+          found = [];
+        }
+        for (const p of found) {
+          if (!landingRoots.has(canonicalPath(p.root))) continue;
+          if (seen.has(p.sourceKey)) continue;
+          seen.add(p.sourceKey);
+          out.push(p);
+        }
+      }
+      return out;
+    };
+    const now = nowMs();
+    let policy: Parameters<typeof selectSessions>[1];
+    if (sessionId) {
+      const projects = collect(0);
+      const matches = projects.flatMap((p) => p.sessions.filter((s) => s.sessionId === sessionId).map((s) => ({ p, s })));
+      if (matches.length === 0) return [];
+      const explicit: SelectionPointer[] = [];
+      for (const { s } of matches) explicit.push({ sourceKey: s.sourceKey, sessionId: s.sessionId });
+      policy = {
+        mode: 'manual',
+        settings: selectionSettings,
+        windowDays: selectionSettings.windowDays,
+        coldStart,
+        explicitSessions: explicit,
+      };
+    } else {
+      const projects = collect(now - windowDays * DAY_MS - 1);
+      policy = {
+        mode: 'cold',
+        settings: selectionSettings,
+        windowDays: selectionSettings.windowDays,
+        coldStart,
+        limit: k,
+      };
+      const res = selectSessions(projects, policy, now);
+      return res.selected.map((s) => ({
+        session_id: s.sessionId,
+        sourceKey: s.sourceKey,
+        transcript_path: s.path,
+        recency: s.lastActiveMs,
+      }));
+    }
+    const res = selectSessions(collect(0), policy, now);
+    return res.selected.map((s) => ({
+      session_id: s.sessionId,
+      sourceKey: s.sourceKey,
+      transcript_path: s.path,
+      recency: s.lastActiveMs,
+    }));
+  }
+
   private async handleBootstrap(params: Record<string, unknown>): Promise<unknown> {
     const startedAt = nowMs();
     const kRaw = Number(params.k ?? this.cfg.defaultK);
     const k = Math.max(1, Math.min(50, Number.isFinite(kRaw) ? Math.floor(kRaw) : this.cfg.defaultK));
     const project = this.resolveProjectFromParams(params);
     const sessionId = typeof params.session_id === 'string' && params.session_id.trim() ? params.session_id.trim() : undefined;
-    const sessions = sessionId
-      ? listRecentSessions(project, Number.MAX_SAFE_INTEGER, this.cfg).filter((s) => s.session_id === sessionId)
-      : listRecentSessions(project, k, this.cfg);
+    const sessions = this.bootstrapSessions(project, k, sessionId);
     const runner = this.runnerForTask();
     const summary = await this.withSessionLocks(
       sessions.map((s) => sessionKeyOf(s)),
@@ -1294,18 +1381,60 @@ export class DaemonServer {
           const excludeId =
             typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
               ? payload.exclude_session_id
-              : undefined;
+              : typeof payload.session_id === 'string' && payload.session_id
+                ? payload.session_id
+                : undefined;
           const excludeKey =
             typeof payload.exclude_session_key === 'string' && payload.exclude_session_key
               ? payload.exclude_session_key
               : excludeId
                 ? sessionKey({ sourceKey: sourceKeyFromPayload(payload), sessionId: excludeId })
                 : null;
-          sessions = listRecentSessions(project, this.cfg.defaultK, this.cfg).filter((s) => {
-            if (excludeKey && sessionKeyOf(s) === excludeKey) return false;
-            if (excludeId && s.session_id === excludeId) return false;
-            return true;
-          });
+          // Legacy unconfigured path keeps permissive host defaults but uses source-qualified
+          // discovery/selection so progress matches setup/bootstrap and per-source caps apply.
+          const legacySettings: SelectionSettings = {
+            sources: ['codex', 'antigravity', 'claude'],
+            autoEnable: true,
+            overrides: {},
+            windowDays: 7,
+            coldStart: { mode: 'recent', limit: this.cfg.defaultK },
+          };
+          const landingRoots = new Set(
+            [...(project.roots.length ? project.roots : [this.cfg.projectRoot]), this.cfg.projectRoot].map((r) =>
+              canonicalPath(r),
+            ),
+          );
+          const projects: SourceProject[] = [];
+          const seen = new Set<string>();
+          const legacyNow = nowMs();
+          for (const harness of legacySettings.sources) {
+            let found: SourceProject[] = [];
+            try {
+              found = discover(harness, legacyNow - 7 * DAY_MS - 1, this.cfg);
+            } catch {
+              found = [];
+            }
+            for (const p of found) {
+              if (!landingRoots.has(canonicalPath(p.root))) continue;
+              if (seen.has(p.sourceKey)) continue;
+              seen.add(p.sourceKey);
+              projects.push(p);
+            }
+          }
+          const picked = selectSessions(projects, { mode: 'cold', settings: legacySettings, limit: this.cfg.defaultK }, legacyNow);
+          sessions = picked.selected
+            .map((s) => ({
+              session_id: s.sessionId,
+              sourceKey: s.sourceKey,
+              transcript_path: s.path,
+              cwd: undefined,
+              recency: s.lastActiveMs,
+            }))
+            .filter((s) => {
+              if (excludeKey && sessionKeyOf(s) === excludeKey) return false;
+              if (excludeId && s.session_id === excludeId) return false;
+              return true;
+            });
         }
       } else {
         const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
