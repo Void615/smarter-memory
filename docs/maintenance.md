@@ -10,14 +10,16 @@
 | [README.md](../README.md) | 入口摘要 | 一句话定位、核心主打、L0–L3 分层概览、快速上手入口、文档导航、FAQ | 第一次来的人 |
 | [PRD.md](../PRD.md) | **产品需求文档（动态迭代）** | 问题洞察、L0–L3 分层记忆模型、当前已落地能力与 L2/L3 Dreaming 规划、范围与验收 | 产品/研发/对外沟通 |
 | [TECH_SPEC.md](../TECH_SPEC.md) | 高层技术架构方案（动态迭代） | 多宿主与跨平台架构、L1 底座总结、L2/L3 Dreaming 蓝图与验证现状 | 架构师、维护者 |
+| [接入设计](superpowers/specs/2026-12-29-onboarding-design.md) | 下一版产品决策 | 引导顺序、默认值、授权边界与取舍，待实现 | 产品、开发、测试 |
+| [接入计划](superpowers/plans/2026-12-29-onboarding.md) | 交付索引 | `plans/onboarding/` 任务分工、依赖、接口、用例与集成验收 | 开发、评审 |
 | [docs/product.md](./product.md) | 产品口径速查 | 精炼定位、L0–L3 概念表、9 页结构、F1–F7、边界/非目标、术语、表述红线 | 产品/文档/评测/对外沟通 |
 | [docs/architecture.md](./architecture.md) | 实现级技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、配置派生、成本杠杆、TUI、可观测 | 维护者、二次开发者 |
-| [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Stop Hook、MCP、Daemon RPC、config.yaml、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
+| [docs/contracts.md](./contracts.md) | 接口契约 | CLI、SessionStart Hook、MCP、Daemon RPC、config.yaml、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
 | [docs/quickstart.md](./quickstart.md) | 上手与排障 | 离线 demo / Codex / Antigravity / TUI 路径、可复制命令、排障表、卸载清单 | 首次使用者、遇到问题的人 |
 | [docs/tui.md](./tui.md) | TUI 与首次引导 | 四步首次引导、左树右内容四入口、统一键位、行内编辑、数据边界 | 使用者、维护者 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
 | [eval/README.md](../eval/README.md) | 评测运行手册（权威） | `eval/` CLI、配置字段、SWE-Bench-CL pin、三种条件、判分、指标、已验证/未验证 | 跑评测、接 provider、验收 M4 的人 |
-| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D24，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
+| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D27，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
 | [docs/maintenance.md](./maintenance.md) | 维护约定 | 本文件：改代码同步映射、口径词表、发版与体检清单 | 维护者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更日志 | 按版本记录 Added/Changed/Removed | 使用者、维护者 |
 | [scripts/demo.sh](../scripts/demo.sh) | 可执行快速上手 | 路径 A 的自动化实现（改 CLI/输出格式时需同步验证） | 首次使用者、CI |
@@ -28,6 +30,7 @@
 
 | 改动类型 | 必改 | 可能连带 |
 | --- | --- | --- |
+| 调整下一版接入流程或策略 | [接入设计](superpowers/specs/2026-12-29-onboarding-design.md)、[任务索引及对应卡片](superpowers/plans/2026-12-29-onboarding.md) | `PRD.md` §7、`TECH_SPEC.md` §6、`decisions.md`。实际交付时按下方对应契约同步 |
 | 改默认 9 页预设 / 字段 / 信号 / L2-L3 结构 | `contracts.md §2`、`product.md §4` | `README.md` 9 页表、`quickstart.md`、`src/llm/mock-runner.ts` 与测试 |
 | 改提示词文本模板（`src/**/prompts/*.md`） | `architecture.md §8` | 单测占位符/结构断言、`mock-runner` 必须继续仅依赖结构化 context |
 | 改 config 解析/校验/YAML 结构/limits | `contracts.md §2`、`architecture.md §8` | `product.md §3/§6`、`doctor` 与测试 |
@@ -69,7 +72,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming 与 Claude Code 适配器）」。测试数字统一写「`npm test` 104 项（17 个单测文件 88 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming 与 Claude Code 适配器）」。测试数字统一写「`npm test` 105 项（17 个单测文件 89 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 

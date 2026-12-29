@@ -1,11 +1,11 @@
 # 快速上手
 
-三条路径，按需选择：
+下文对应当前仓库代码。下一版[统一引导](superpowers/specs/2026-12-29-onboarding-design.md)尚未实现。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
 
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |
 | A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
-| B 接入真实 Codex / Antigravity / Claude Code | Codex CLI（含自定义网关/MSIX）、Antigravity 或 Claude Code | 3–5 分钟 | 真实项目里的 Stop 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
+| B 接入真实 Codex / Antigravity / Claude Code | Codex CLI（含自定义网关/MSIX）、Antigravity 或 Claude Code | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
 | C TUI 首次引导 | 同 B | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
@@ -22,13 +22,13 @@ bash scripts/demo.sh
 
 8 步与预期：
 
-1. **install**：`hooks.json` 只多 1 个 `Stop`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
+1. **install**：`hooks.json` 只多 1 个 `SessionStart`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
 2. **init + doctor**：`<project>/.smemory/config.yaml` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
 3. **bootstrap --k 1**：按页生成 L1 条目（MockRunner），输出 9 页 trace（有信号的页 `signal_active=true`）。
 4. **pages + list**：先看到 9 页目录（用途、字段、条数），再看到条目与业务字段。
 5. **search convention '启动入口'**：`page=convention results=1 candidates=1`，命中条目标题带 `(score=…)`。
 6. **edit + show**：人工改 `rule` → `[protected:2]`、`v2`、`Revisions` 出现 `human_edit source=human`。
-7. **Stop Hook**：`dist/shell/hook.js Stop` 无输出返回 0；daemon 异步沉淀，`status` 显示页目录与 `deposits=1`（等 1–2 秒后 `deposits` 再 +1）。
+7. **SessionStart Hook** 运行 `dist/shell/hook.js SessionStart` 后无输出并返回 0。daemon 异步整理未处理的历史，排除当前会话。
 8. **uninstall**：`hooks removed: 1`、`mcp block removed: true`、skill 已移除；记忆与配置留在 `<project>/.smemory`。
 
 ---
@@ -42,7 +42,7 @@ npm install -g smarter-memory@alpha       # 方式 A：直接安装 npm 预发�
 
 # 2. 安装到 Codex（幂等，可反复执行；不想要用户级 ~/.codex/AGENTS.md 托管块可加 --no-agents-md）
 smarter-memory install --dry-run          # 看会写什么
-smarter-memory install                    # ~/.codex/hooks.json（Stop）+ config.toml MCP 块 + ~/.codex/AGENTS.md 托管块 + 双 skill
+smarter-memory install                    # ~/.codex/hooks.json（SessionStart）+ config.toml MCP 块 + ~/.codex/AGENTS.md 托管块 + 双 skill
 smarter-memory doctor                     # 体检（codex 登录/自定义 provider、hooks、mcp、skill、项目配置等）
 
 # 3. 到你的项目目录
@@ -52,12 +52,12 @@ smarter-memory bootstrap --k 5            # 冷启：最近 5 个会话 → L1 �
 smarter-memory pages && smarter-memory list
 ```
 
-- **信任钩子**：运行一次 `codex`，在 `/hooks` 里信任 smarter-memory 的 `Stop` 钩子（Codex 硬性要求）；Windows 下安装器会自动使用 PowerShell 语法（`& '...'`），并自动探测 MSIX Codex Desktop 内置的 `codex.exe`。
+- **信任钩子**：运行一次 `codex`，在 `/hooks` 里信任 smarter-memory 的 `SessionStart` 钩子（Codex 硬性要求）；Windows 下安装器会自动使用 PowerShell 语法（`& '...'`），并自动探测 MSIX Codex Desktop 内置的 `codex.exe`。
 - **模型通道**：生成默认走 `codex exec`，复用 `~/.codex/config.toml`（含自定义 `[model_providers.*]` / `openai_base_url`）与 `auth.json`；`doctor` / `status` 显示解析结果；`SMARTER_MEMORY_LLM=mock` 可离线。
 - **验收**：
   1. 新会话里让 Codex「用 `memory_pages` 看看项目记忆」→ 返回 9 页目录（用途 / 字段 / 条数）。
   2. 「用 `memory_search` 在 convention 页查 xxx」→ 返回命中条目。
-  3. 结束会话等 2–3 秒，`smarter-memory status` 的 `deposits` +1；`list` 出现新条目。
+  3. 再开一个会话，等待后台整理上一段有效历史。用 `smarter-memory status` 和 `smarter-memory list` 核对实际结果。重复或低信号会话可能跳过。
 
 ---
 
@@ -70,7 +70,7 @@ smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 
 # 同时接入 Codex + Antigravity + Claude Code：smarter-memory install --target all
 ```
 
-- Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `Stop`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
+- Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `SessionStart`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
 - 生成通道可选：`SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
 
 ## 路径 B3：接入 Claude Code（skills-directory plugin）
@@ -120,7 +120,7 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 | --- | --- | --- |
 | `doctor` 的 `memory_config` FAIL | `config.yaml` 语法/字段错误，或仅存旧 `config.json` | 按 FAIL 详情修正 YAML；旧 JSON 需按 contracts §2 迁移为 YAML map 结构 |
 | `status.config_source = default` | 项目还没 `init`/还没生成过 | `smarter-memory init` |
-| Stop 后 `deposits` 不涨 | daemon 不可达（spool 已写）或该 session 已沉淀 | `smarter-memory doctor`、`daemon status`、`status`；看 `runtime/daemon.log`；检查 `list --all` |
+| SessionStart 后 `deposits` 不涨 | daemon 不可达（spool 已写）或该 session 已沉淀 | `smarter-memory doctor`、`daemon status`、`status`；看 `runtime/daemon.log`；检查 `list --all` |
 | `memory_search` 报未知页 | 页 id 不在配置里 | 先调 `memory_pages`；错误信息列出可用页 |
 | `memory_edit` 报 `unknown_field` | 字段名不在该页 fields 里 | 看 `show <id>` 的 `Page fields` |
 | `memory_edit` 报 `invalidated` | 条目已作废 | 不可编辑/复活；重新生成新条目（或等生成侧） |

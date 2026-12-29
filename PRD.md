@@ -1,8 +1,10 @@
 # Smarter Memory 产品需求文档（PRD）
 
-> **状态**：动态迭代版（对应代码基线 `0.1.0-alpha.2`，不再保留旧版数据兼容口径）  
-> **更新日期**：2026-12-27  
+> **文档状态**　现有实现与下一版定稿分列。当前发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **更新日期**　2026-12-29
 > **文档分工**：本文件定义产品定位、分层记忆模型、当前已落地功能与下一阶段规划；快速口径摘要见 [docs/product.md](docs/product.md)，高层技术方案见 [TECH_SPEC.md](TECH_SPEC.md)，字段级契约见 [docs/contracts.md](docs/contracts.md)。
+
+> **下一版 · 待实现**　[统一接入与会话生成设计](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张独立任务卡](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1 节起记录现有基线，新行为见文末及设计稿。
 
 ---
 
@@ -40,7 +42,7 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0 · 原始轨迹** | 客观证据底材 | 宿主原生日志（Codex `sessions/*.jsonl`、Antigravity `transcript.jsonl`） | 完整会话、命令与工具调用；抽象度最低 | 只读溯源、冷启扫描、离线复盘 | 宿主产生；Smarter Memory 只读消费 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | **高精度、可锁定的原子事实库** | `<project>/.smemory/memory.db`（可配置页 × 业务字段 + `revisions` + `protection` + `use_count`） | 单条原子事实（一条约定、一个报错根因、一个入口或环境限制）；低抽象、高保真 | **Agent 按需精准检索与单条纠偏**（`memory_pages → memory_search → memory_edit`）；同时是上层 Dreaming 的**可信原料与防回滚护栏** | `SessionStart` 钩子异步捞取历史会话沉淀 / `bootstrap` 一次性冷启 | ✅ **已落地** |
-| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值且过冷却期 / 手动触发） | 🧪 **Phase 2 已实现（[Unreleased]）** |
+| **L2 · 主题知识表征** | **跨会话、跨页的连贯心智模型** | `<project>/.smemory/wiki/*.md`（按真实模块/问题域自然涌现，**严禁按 9 页 1:1 镜像**） | 模块级 / 主题级 / 模式级（将分散在不同页的导航、约定、避坑综合成连贯脉络与因果） | **人类开发者**（IDE 直接审阅的项目活文档）+ **Agent 执行复杂/跨模块改动前的深度背景阅读** | 低频异步 **Dreaming**（`bootstrap` 后 / `deposit` 累计变化达阈值 / 手动触发） | 🧪 **Phase 2 已实现（[Unreleased]）** |
 | **L3 · 顶层工作雷达** | **极薄的开场全局地图与向下指针** | `<project>/.smemory/MEMORY.md`（严格有界，默认 ≤120 行 / 6000 字） | 最高抽象度、最低体积：项目骨架 + 硬红线 + 当前主线 + 指向 L2 专题与 L1 页的索引 | **每次新会话开场的 Agent**（消除冷场盲区，快速建立项目认知并知道该去哪查） | 手动 `smarter-memory dream` 与后台低频自动触发（可经 `dream.enabled` 或 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭） | 🧪 **Phase 1–2 已实现（[Unreleased]）** |
 
 ### 层间流动与相比 Native Memory 的核心护栏
@@ -64,7 +66,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ---
 
-## 3. 当前已落地能力（`0.1.0-alpha.2` · L1 底座与多宿主控制面）
+## 3. 当前已落地能力（含开发分支的多宿主控制面）
 
 ### F1. 配置驱动的 L1 结构化事实层
 - 项目配置存于 `<project>/.smemory/config.yaml`，默认提供 **9 页预设**（`nav` 导航 / `convention` 约定 / `pitfall` 避坑 / `recent` 动态 / `experience` 经验 / `preference` 偏好 / `environment` 环境 / `pointer` 指针 / `term` 术语）。
@@ -141,13 +143,13 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ---
 
-## 5. 范围边界（In Scope / Out of Scope）
+## 5. 当前实现的范围边界（In Scope / Out of Scope）
 
 | 维度 | 明确要做（In Scope） | 明确不做（Out of Scope） |
 | --- | --- | --- |
 | **部署与归属** | 单机、个人开发者、项目内 `.smemory/` 隔离存储 | 云端同步、多人团队知识库、跨设备托管、遥测上报 |
 | **宿主与平台** | Codex + Antigravity + Claude Code 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
-| **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（规划） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
+| **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（开发分支） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
 | **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
 | **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照） | 修改项目源码、Git 历史、`.gitignore` 或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
 
@@ -165,3 +167,18 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
    - **开场触达率**：Agent 借助 L3 `MEMORY.md` 减少冷场漏查和前期探索步数；
    - **压缩比与不回滚**：L2/L3 严格受控于篇幅预算，且 L1 `protection >= 1` 关键约束保留率达到预期；
    - **净总账**：在线探索节省的 Token 与轮次，整体抵消 L1 沉淀 + 低频 Dreaming 的离线开销。
+
+## 7. 下一版需求 · 统一接入与会话生成（定稿，待实现）
+
+用户在终端或对话里都能完成首次接入，清楚哪些会话将被读取、生成由谁计费、插件会改什么，有产出时能立即核验一条真实记忆。进入日常使用后，Agent 承担检索、记录、纠偏和排障，用户可以随时查看或修改授权。
+
+| 用户任务 | 本期交付 | 验收位置 |
+| --- | --- | --- |
+| 把安装交给已有 Agent，或自己在终端接入 | 仓库提供独立 Skill，裸命令提供行式引导。双入口复用同一套产品选项。替代双 Skill 与 TUI | T11–T14 |
+| 理解历史范围与未来行为 | 按 Agent → Project → Session 决定来源，分开选择一次性冷启与以后新项目的启用策略。相同目录共享已生成知识 | T01–T03、T05、T08 |
+| 控制用量和环境改动 | 生成与 Dreaming 共用一个明确选择的 Provider。本期支持本地 Agent 与直接 API。逐模块授权，Git 忽略只有是或否。可在正式接入前单次试用 | T04、T07、T10 |
+| 确认记住了什么 | 对照实际结果与生成历史，允许明确要求 Agent 当场新增受保护的条目 | T06、T09 |
+
+**交付判断**。同样的选择通过两个入口得到相同作用范围。两个宿主可共享一份知识，关闭其中一个来源后不会继续采集该来源。用户可以在确认前退出，也可以只体验一次，且能区分配置完成与真正生效。
+
+完整问答、默认值和例外见[产品设计](docs/superpowers/specs/2026-12-29-onboarding-design.md)。实施顺序与跨宿主样例见[独立任务清单](docs/superpowers/plans/2026-12-29-onboarding.md)。本期不增加常驻客户端、逐会话长期权限矩阵或跨目录知识同步。
