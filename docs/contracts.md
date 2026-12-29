@@ -142,10 +142,11 @@ dream:                                      # 可选，所有字段均有默认�
 
 - stdin：Codex / Antigravity / Claude Code 事件 JSON，读取 `session_id`（或 `conversationId`）、`cwd`（或 `workspacePaths[0]`）。
 - 只触发 `SessionStart`（大小写/分隔符归一化）；旧版 `Stop` 与其它事件不再入队（Codex 静默退出 0；Antigravity 仍严格输出 `{}` 以保兼容）。
-- 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`。触发宿主不再决定模型通道：daemon 按用户级 `config.yaml` 的 `provider` 或旧回退模式执行后续任务。
+- 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；**在写 spool / 唤起 daemon 前**由 hook 用 `JSON.stringify([harness, canonicalPath(cwd)])` 生成来源键、把 `harness` 与 `sourceKey` 写入 `HookPayload`（RPC 与 spool 同结构），并按用户级 `config.yaml` 判定 `resolveActivation(settings, sourceKey)`：手动模式未见来源、未选中宿主、显式 `off` 或无效配置均静默返回（不创建 `.smemory/`、spool 或 daemon，不发出任何生成请求）；其余在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`。未配置用户级 `config.yaml` 时保留旧版 hook 行为（不做来源门控）。触发宿主不再决定模型通道：daemon 按用户级 `config.yaml` 的 `provider` 或旧回退模式执行后续任务。
 - **输出**：Codex 与 Claude Code（`--harness claude`）静默无 stdout（Claude Code SessionStart 的 stdout 会被注入上下文）；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open、零注入）。
 - **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
-- daemon 侧 `handleHook`：只认 `SessionStart` → `enqueueJob('catchup', project_key, null, {exclude_session_key, exclude_session_id, source_key, cwd})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`，后台扫描本项目最近 `defaultK` 条历史会话（按来源限定 `sessionKey` 排除当前刚启动的会话；payload 可带 `source_key`/`sourceKey`，缺省为空来源键 `""`，旧 `exclude_session_id` payload 在重放时按同一规则换算）并调用 `depositSessions`（命中 `isLowSignalSession` 的单轮低信号会话 0-LLM 跳过）；按事实包批次执行，批次失败隔离且可重试，全部批次结束后按落点汇总变化只安排一次 Dreaming；该 job 以 `trigger='auto'` 写入 `jobs`，`recent_jobs` 可查来源、结果、耗时、用量、跳过与错误；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
+- daemon 侧 `handleHook`：只认 `SessionStart`，按当前用户设置重新计算 `resolveActivation(settings, sourceKey)`（payload 可带 `source_key`/`sourceKey`，缺省按 `harness` + `cwd` 换算；来源 `off`/配置无效/无法识别来源时记 `ignored`，不入队也不读会话）→ 对可用来源写入启用边界 `meta['source_activation:<sourceKey>'] = {enabledAt, historyApplied}`（首次符合条件启动以事件 `received_at` 为边界，重复触发不改写）→ `enqueueJob('catchup', project_key, null, {exclude_session_key, exclude_session_id, source_key, harness, cwd, received_at})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`。worker 按当前配置重新计算来源范围：只取 `settings.sources` 中、与当前 daemon 落点相同且 `resolveActivation !== 'off'` 的来源（显式关闭/未选中来源永不读取），按来源限定 `sessionKey` 排除当前触发会话；`historyApplied=false` 的来源走一次 `settings.coldStart` 冷启策略（`skip` 只置空历史），其余来源走 `incremental` 并以各自 `enabledAt` 作为 `incrementalFromMs`（边界前旧会话记 `before_enable`，不补录）；已处理未变会话按 `sessionKey` 跳过。选定会话经 `depositSessions` 按事实包分批（批次失败隔离且可重试，低信号 0-LLM 跳过），冷启策略仅在批次非全失败/非部分失败后标记已应用；全部批次结束后按落点汇总变化只安排一次 Dreaming。该 job 以 `trigger='auto'`、`mode='catchup'` 写入 `jobs`，result 含 `selection_skipped` 及逐会话 `incremental_from_ms`，`recent_jobs` 可查来源、结果、耗时、用量、跳过与错误；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id/activation?）；返回 `{event, project_key, hit:false, note, server_ms}`。未配置用户级 `config.yaml` 或旧式无来源键 payload 沿用 `listRecentSessions(defaultK)` 旧路径。
+- spool 重放（daemon `startBackgroundWork` → `drainSpool`）：启动时逐条按**当前**用户设置重新判定来源激活与范围；关闭/未选中/无效配置的 spool 直接丢弃不入队；可用来源按事件 `received_at` 建立边界后入队，worker 处理时再次按当前设置计算来源范围。
 
 ## 6. MCP（stdio，`dist/shell/mcp.js`）
 
@@ -157,7 +158,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `memory_search` | `page`（必填）, `query?`（可选；空/省略时按 `protection DESC` → `updated_at DESC` → `id ASC` 列出 top `limit` active 条目）, `limit?`（1..50）, `cwd?` | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；非空检索对 `protection>=2` 加 `+1.0`、`protection=1` 加 `+0.5`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
 | `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`, `cwd?`；`title`/`fields` 至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
 
-- **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity / Claude Code 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。
+- **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity / Claude Code 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。项目尚未初始化（不存在 `.smemory/memory.db`）时，`memory_pages` 从只读配置返回全 0 页目录与空的 `memory_md`/`wiki` 索引，`memory_search` 返回空结果（未知页仍报错），`memory_edit` 返回条目不存在；均不启动 daemon、不创建 `.smemory/` 或数据库。来源停用/关闭只影响自动触发与增量采集，MCP 仍可按落点检索已有共享知识。
 - Antigravity 插件 `mcp_config.json` 以 `--harness antigravity` 启动 MCP，Claude Code plugin `.mcp.json` 以 `--harness claude` 启动；`--harness` 只用于宿主协议适配，不再据此切换生成模型通道（统一读取用户级 `provider`）。`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
 - 无新增/删除/作废参数（schema 拒绝额外参数）。
 
@@ -168,7 +169,7 @@ dream:                                      # 可选，所有字段均有默认�
 | method | params | 返回 |
 | --- | --- | --- |
 | `ping` | — | `{pong:true, pid, uptime_ms}` |
-| `hook` | SessionStart payload | `{event, project_key, hit:false, note, server_ms}` |
+| `hook` | SessionStart payload（含 `harness` / `sourceKey` 或 `source_key`；旧 payload 兼容） | `{event, project_key, hit:false, note, server_ms}`（`note`: `enqueued\|deduped\|ignored`；来源未启用或配置无效为 `ignored`） |
 | `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,agy_bin,provider,configured_provider?}, dream?:DreamStatus, onboarding}`；`llm.configured_provider` 为生效选择（`source: settings|mock|legacy|invalid`, `kind`, api 时含 `model/baseUrl/keyEnv/keyConfigured`，无效时含 `error`；不含密钥值） |
 | `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `PagesResult`：`{project_key, config_source, pages:[PageCatalogEntry], memory_md:{exists,path,last_run_at}, wiki:[WikiPageSummary]}` |
@@ -217,6 +218,8 @@ jobs(id PK AUTOINCREMENT, kind, project_key, session_id, payload JSON, status,
      attempts, error, created_at, started_at, finished_at)  INDEX idx_jobs_status(status, id)
 metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_ms, detail JSON, created_at)
 ```
+
+`meta` 额外记录按来源限定的激活状态：`source_activation:<sourceKey>` = JSON `{enabledAt, historyApplied}`（首次符合条件启动建立启用边界；`historyApplied` 表示一次性冷启历史策略已应用；`clear_project` 一并清除）。
 
 迁移：`meta.schema_version` 存在且 ≠ `3` 时按版本处理：
 - `2 → 3`：旧 `sessions` 按原始 session ID 建键，无法可靠映射到来源键，改名为 `legacy_v2_sessions` 并从空进度重建；`revisions` 增加 `session_keys` 列（旧行默认 `[]`，保留原 `session_id`，`revisionSources` 返回 `[]`，不归因到宿主）；items / projects / metrics / jobs 保留。

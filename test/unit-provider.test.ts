@@ -111,12 +111,13 @@ function apiProvider(
 function settingsFor(provider: Provider): Settings {
   const d = defaults();
   return {
-    sources: d.sources,
+    sources: ['codex', 'antigravity', 'claude'],
     modules: d.modules,
     provider,
     autoEnable: d.autoEnable,
     windowDays: d.windowDays,
-    coldStart: d.coldStart,
+    // Provider tests drive explicit bootstrap; skip automatic cold history on the hook.
+    coldStart: { mode: 'skip', limit: d.coldStart.limit },
     ignoreGit: d.ignoreGit,
     overrides: d.overrides,
   };

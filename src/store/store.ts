@@ -357,6 +357,10 @@ export class Store {
     for (const key of ['dream_last_run_at', 'dream_last_revision_id', 'dream_last_pinned_hash', 'dream_last_wiki_hash', 'dream_last_summary']) {
       this.deleteMeta(key);
     }
+    const activationKeys = this.db
+      .prepare(`SELECT key FROM meta WHERE key LIKE 'source_activation:%'`)
+      .all() as Array<{ key: string }>;
+    for (const entry of activationKeys) this.deleteMeta(entry.key);
     return { items };
   }
 
@@ -480,6 +484,18 @@ export class Store {
       .prepare('SELECT 1 AS ok FROM sessions WHERE session_key = ? AND transcript_hash = ?')
       .get(sessionKey, hash) as { ok: number } | undefined;
     return !!row;
+  }
+
+  /** Processed transcript hashes keyed by source-qualified session key. */
+  listSessionHashes(projectKey: string): Record<string, string> {
+    const rows = this.db
+      .prepare('SELECT session_key, transcript_hash FROM sessions WHERE project_key = ?')
+      .all(projectKey) as Array<{ session_key: string; transcript_hash: string | null }>;
+    const out: Record<string, string> = {};
+    for (const row of rows) {
+      if (row.transcript_hash) out[row.session_key] = row.transcript_hash;
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- jobs

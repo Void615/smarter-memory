@@ -4,10 +4,13 @@ import * as path from 'node:path';
 import { getAdapter, type HarnessId } from '../adapters';
 import { antigravityPluginDir } from '../adapters/antigravity';
 import { claudePluginDir } from '../adapters/claude';
+import { resolveActivation } from '../activation';
 import { getConfig } from '../config';
 import { rawRequest, spawnDaemon } from '../daemon/client';
+import { sourceKeyFor } from '../discovery';
+import { loadSettings } from '../settings';
 import { HookPayload } from '../types';
-import { atomicWriteFileSync, isPathWithin, safeJsonParse } from '../util';
+import { atomicWriteFileSync, canonicalPath, isPathWithin, safeJsonParse } from '../util';
 
 interface HookRpcResult {
   hit: boolean;
@@ -59,6 +62,22 @@ function emitOutput(output: string): void {
   }
 }
 
+/**
+ * Decide whether this source may trigger a daemon before any spool file or daemon is created.
+ * No user settings file keeps the legacy hook behavior; invalid settings fail closed (silent).
+ */
+function isSourceAllowed(cfg: ReturnType<typeof getConfig>, sourceKey: string | undefined): boolean {
+  let settings;
+  try {
+    settings = loadSettings(cfg.home);
+  } catch {
+    return false;
+  }
+  if (!settings) return true;
+  if (!sourceKey) return false;
+  return resolveActivation(settings, sourceKey) !== 'off';
+}
+
 function spoolHookEvent(cfg: ReturnType<typeof getConfig>, payload: HookPayload): void {
   try {
     const file = path.join(cfg.spoolDir, `${Date.now()}-${process.pid}.json`);
@@ -95,7 +114,16 @@ async function main(): Promise<void> {
     isPathWithin(cfg.projectRoot, antigravityPluginDir(cfg.geminiHome)) ||
     isPathWithin(cfg.projectRoot, claudePluginDir(cfg.claudeHome)) ||
     isPathWithin(cfg.projectRoot, cfg.home);
-  if (fs.existsSync(cfg.disableFlagPath) || parsed.skipEnqueue || inPluginOrHome) {
+  const workspace = canonicalPath(parsed.payload.cwd || process.cwd());
+  const sourceKey = sourceKeyFor(harness, workspace);
+  parsed.payload.harness = harness;
+  parsed.payload.sourceKey = sourceKey;
+  if (
+    fs.existsSync(cfg.disableFlagPath) ||
+    parsed.skipEnqueue ||
+    inPluginOrHome ||
+    !isSourceAllowed(cfg, sourceKey)
+  ) {
     emitOutput(output);
     return;
   }

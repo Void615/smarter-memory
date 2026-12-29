@@ -193,6 +193,10 @@ export interface HookPayload {
   cwd?: string;
   transcript_path?: string;
   received_at?: number;
+  /** Host harness resolved by the hook bridge; preserved through spool replay. */
+  harness?: HarnessId;
+  /** Source identity `JSON.stringify([harness, projectId])`; preserved through spool replay. */
+  sourceKey?: string;
 }
 
 export interface HookOutcome {

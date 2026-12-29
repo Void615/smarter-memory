@@ -1,6 +1,17 @@
 import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
+import {
+  ensureSourceActivationState,
+  harnessFromSourceKey,
+  isHarnessId,
+  markSourceHistoryApplied,
+  parseSourceKey,
+  resolveActivation,
+  type Activation,
+  type SourceActivationState,
+} from '../activation';
+import type { HarnessId } from '../adapters/types';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { depositSessions } from '../deposit/engine';
@@ -11,31 +22,46 @@ import {
   normalizeGenerateSessions,
   normalizeSelectionSkipped,
 } from '../deposit/batches';
+import { discover, sourceKeyFor, type SourceProject } from '../discovery';
 import { listWikiPages, runDream } from '../dream/engine';
 import { dreamLimits, findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesResult, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
+import { selectSessions, type SelectedSession, type SkippedSession } from '../selection';
 import { sessionKey, sessionKeyOf, UNKNOWN_SOURCE_KEY } from '../session-key';
+import { loadSettings } from '../settings';
 import { fileExists, JobRecord, Store } from '../store/store';
 import {
+  DepositSummary,
   GenerationDream,
   GenerationMode,
   GenerationReport,
   HookOutcome,
   ResolvedProject,
   ResolvedSession,
+  SelectionSkippedEcho,
+  Settings,
 } from '../types';
 import { canonicalPath, ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
 import { VERSION } from '../version';
 import { modeForProvider, resolveRunner, safeUrlLabel, selectProvider } from '../llm';
 import { LLMRunner } from '../llm/runner';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function sourceKeyFromPayload(payload: Record<string, unknown>): string {
   if (typeof payload.source_key === 'string') return payload.source_key;
   if (typeof payload.sourceKey === 'string') return payload.sourceKey;
   return UNKNOWN_SOURCE_KEY;
+}
+
+interface AutoCatchupPlan {
+  disabled: boolean;
+  sessions: ResolvedSession[];
+  selectionSkipped: SelectionSkippedEcho[];
+  coldSourceKeys: string[];
 }
 
 export type RunnerResolver = () => LLMRunner;
@@ -317,6 +343,50 @@ export class DaemonServer {
   }
 
   // ------------------------------------------------------------------ hook
+  /** Resolve source identity from hook/spool payloads; falls back to harness + canonical workspace. */
+  private resolveEventSourceKey(params: Record<string, unknown>, fallbackCwd = this.cfg.projectRoot): string {
+    const explicit = sourceKeyFromPayload(params);
+    if (explicit !== UNKNOWN_SOURCE_KEY) return explicit;
+    const harness = isHarnessId(params.harness) ? params.harness : null;
+    if (!harness) return UNKNOWN_SOURCE_KEY;
+    const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : fallbackCwd;
+    return sourceKeyFor(harness, canonicalPath(cwd));
+  }
+
+  private eventTime(params: Record<string, unknown>): number {
+    const raw = typeof params.received_at === 'number' ? params.received_at : NaN;
+    return Number.isFinite(raw) && raw > 0 ? raw : nowMs();
+  }
+
+  private ensureSourceActivation(sourceKey: string, atMs: number): SourceActivationState {
+    return ensureSourceActivationState(this.store, sourceKey, atMs).state;
+  }
+
+  private buildCatchupPayload(
+    params: Record<string, unknown>,
+    sourceKey: string,
+    sessionId: string | undefined,
+    cwd: string | undefined,
+  ): Record<string, unknown> {
+    const explicitExclude =
+      typeof params.exclude_session_key === 'string' && params.exclude_session_key
+        ? params.exclude_session_key
+        : null;
+    const excludeSessionKey = explicitExclude ?? (sessionId ? sessionKey({ sourceKey, sessionId }) : null);
+    const harness: HarnessId | null = isHarnessId(params.harness)
+      ? params.harness
+      : harnessFromSourceKey(sourceKey);
+    const payload: Record<string, unknown> = {
+      exclude_session_key: excludeSessionKey,
+      exclude_session_id: sessionId ?? null,
+      source_key: sourceKey,
+      cwd,
+      received_at: this.eventTime(params),
+    };
+    if (harness) payload.harness = harness;
+    return payload;
+  }
+
   /** SessionStart-only: enqueue a deduplicated background catch-up deposit of prior sessions. Zero injection. */
   private handleHook(params: Record<string, unknown>): unknown {
     const t0 = process.hrtime.bigint();
@@ -325,19 +395,39 @@ export class DaemonServer {
     const cwd = typeof params.cwd === 'string' && params.cwd ? params.cwd : undefined;
     const project = this.resolveProjectFromParams({ cwd: cwd ?? this.cfg.projectRoot });
     let outcome: HookOutcome = { hit: false };
+    let activation: Activation | null = null;
 
     if (event === 'SessionStart') {
-      const sourceKey = sourceKeyFromPayload(params);
-      const excludeSessionKey = sessionId ? sessionKey({ sourceKey, sessionId }) : null;
-      const enqueued = this.store.enqueueJob('catchup', project.project_key, null, {
-        exclude_session_key: excludeSessionKey,
-        exclude_session_id: sessionId ?? null,
-        source_key: sourceKey,
-        cwd,
-      });
-      if (enqueued) this.lastEnqueueAt = nowMs();
-      this.kickWorker();
-      outcome = { hit: false, note: enqueued ? 'enqueued' : 'deduped' };
+      const sourceKey = this.resolveEventSourceKey(params, cwd ?? this.cfg.projectRoot);
+      let allowed = true;
+      try {
+        const settings = loadSettings(this.cfg.home);
+        if (settings) {
+          if (sourceKey === UNKNOWN_SOURCE_KEY) {
+            allowed = false;
+          } else {
+            activation = resolveActivation(settings, sourceKey);
+            if (activation === 'off') {
+              allowed = false;
+            } else {
+              this.ensureSourceActivation(sourceKey, this.eventTime(params));
+            }
+          }
+        }
+      } catch (err: any) {
+        // Invalid user settings fail closed (no model calls, no legacy fallback).
+        allowed = false;
+        this.log(`hook ignored: invalid user settings: ${String(err?.message ?? err).slice(0, 300)}`);
+      }
+      if (!allowed) {
+        outcome = { hit: false, note: 'ignored' };
+      } else {
+        const payload = this.buildCatchupPayload(params, sourceKey, sessionId, cwd);
+        const enqueued = this.store.enqueueJob('catchup', project.project_key, null, payload);
+        if (enqueued) this.lastEnqueueAt = nowMs();
+        this.kickWorker();
+        outcome = { hit: false, note: enqueued ? 'enqueued' : 'deduped' };
+      }
     } else {
       outcome = { hit: false, note: 'ignored' };
     }
@@ -348,7 +438,13 @@ export class DaemonServer {
     this.store.addMetric('hook', {
       project_key: project.project_key,
       latency_ms: Math.round(serverMs * 1000) / 1000,
-      detail: { event, hit: outcome.hit, note: outcome.note ?? null, session_id: sessionId ?? null },
+      detail: {
+        event,
+        hit: outcome.hit,
+        note: outcome.note ?? null,
+        session_id: sessionId ?? null,
+        ...(activation ? { activation } : {}),
+      },
     });
     return {
       event,
@@ -356,6 +452,127 @@ export class DaemonServer {
       hit: outcome.hit,
       note: outcome.note,
       server_ms: Math.round(serverMs * 1000) / 1000,
+    };
+  }
+
+  /**
+   * Plan auto catch-up selection over every enabled source landing at this daemon's root.
+   * First-start sources receive the one-time cold-start history policy; activated sources use
+   * incremental selection bounded by their enable timestamp. Current-session exclusion stays
+   * source-qualified, and explicitly closed/unselected sources are never read.
+   */
+  private planAutoCatchup(
+    project: ResolvedProject,
+    payload: Record<string, unknown>,
+    settings: Settings,
+    triggerSourceKey: string,
+  ): AutoCatchupPlan {
+    const now = nowMs();
+    if (resolveActivation(settings, triggerSourceKey) === 'off') {
+      return { disabled: true, sessions: [], selectionSkipped: [], coldSourceKeys: [] };
+    }
+    const landingRoots = new Set(
+      [...(project.roots.length ? project.roots : [this.cfg.projectRoot]), this.cfg.projectRoot].map((r) =>
+        canonicalPath(r),
+      ),
+    );
+    const maxWindowDays = Math.max(1, settings.windowDays, settings.coldStart.windowDays ?? 0);
+    const sinceMs = now - maxWindowDays * DAY_MS - 1;
+
+    const projects: SourceProject[] = [];
+    const seenSourceKeys = new Set<string>();
+    for (const harness of [...new Set(settings.sources)]) {
+      let found: SourceProject[] = [];
+      try {
+        found = discover(harness, sinceMs, this.cfg);
+      } catch {
+        found = [];
+      }
+      for (const p of found) {
+        if (!landingRoots.has(canonicalPath(p.root))) continue;
+        if (seenSourceKeys.has(p.sourceKey)) continue;
+        seenSourceKeys.add(p.sourceKey);
+        projects.push(p);
+      }
+    }
+    // The triggering source may have no sessions yet: keep it in the plan so its enable
+    // boundary is recorded and "no history" stays a configured empty state.
+    const triggerIdentity = parseSourceKey(triggerSourceKey);
+    if (triggerIdentity && !seenSourceKeys.has(triggerSourceKey)) {
+      const root = canonicalPath(this.cfg.projectRoot);
+      projects.push({
+        harness: triggerIdentity.harness,
+        projectId: triggerIdentity.projectId,
+        sourceKey: triggerSourceKey,
+        name: path.basename(root) || root,
+        root,
+        sessions: [],
+      });
+    }
+
+    const coldProjects: SourceProject[] = [];
+    const incrementalProjects: SourceProject[] = [];
+    const enabledAt: Record<string, number> = {};
+    const coldSourceKeys: string[] = [];
+    const triggerAt = this.eventTime(payload);
+    for (const p of projects) {
+      if (resolveActivation(settings, p.sourceKey) === 'off') continue;
+      const state = ensureSourceActivationState(
+        this.store,
+        p.sourceKey,
+        p.sourceKey === triggerSourceKey ? triggerAt : now,
+      ).state;
+      enabledAt[p.sourceKey] = state.enabledAt;
+      if (state.historyApplied) {
+        incrementalProjects.push(p);
+      } else {
+        coldProjects.push(p);
+        coldSourceKeys.push(p.sourceKey);
+      }
+    }
+
+    const processedHashes = this.store.listSessionHashes(project.project_key);
+    const excludeKey =
+      typeof payload.exclude_session_key === 'string' && payload.exclude_session_key
+        ? payload.exclude_session_key
+        : typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
+          ? sessionKey({ sourceKey: triggerSourceKey, sessionId: payload.exclude_session_id })
+          : undefined;
+    const basePolicy = {
+      settings,
+      windowDays: settings.windowDays,
+      enabledAt,
+      currentSession: excludeKey,
+      processedHashes,
+    };
+    const selected: SelectedSession[] = [];
+    const skipped: SkippedSession[] = [];
+    if (coldProjects.length > 0) {
+      const cold = selectSessions(coldProjects, { ...basePolicy, mode: 'cold' }, now);
+      selected.push(...cold.selected);
+      skipped.push(...cold.skipped);
+    }
+    if (incrementalProjects.length > 0) {
+      const incremental = selectSessions(incrementalProjects, { ...basePolicy, mode: 'incremental' }, now);
+      selected.push(...incremental.selected);
+      skipped.push(...incremental.skipped);
+    }
+    return {
+      disabled: false,
+      sessions: selected.map((s) => ({
+        session_id: s.sessionId,
+        sourceKey: s.sourceKey,
+        transcript_path: s.path,
+        ...(s.incrementalFromMs !== undefined ? { incrementalFromMs: s.incrementalFromMs } : {}),
+      })),
+      selectionSkipped: skipped.map((s) => ({
+        sourceKey: s.sourceKey,
+        sessionId: s.sessionId,
+        reason: s.reason,
+        path: s.path,
+        lastActiveMs: s.lastActiveMs,
+      })),
+      coldSourceKeys,
     };
   }
 
@@ -1045,20 +1262,51 @@ export class DaemonServer {
       }
       const project = job.project_key ? this.resolveProjectFromParams({ cwd: this.cfg.projectRoot }) : this.project;
       let sessions: ResolvedSession[];
+      let selectionSkipped: SelectionSkippedEcho[] = [];
+      let coldSourceKeys: string[] = [];
+      let autoDisabled = false;
       if (job.kind === 'catchup') {
-        const excludeId =
-          typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
-            ? payload.exclude_session_id
-            : undefined;
-        const excludeKey =
-          typeof payload.exclude_session_key === 'string' && payload.exclude_session_key
-            ? payload.exclude_session_key
-            : excludeId
-              ? sessionKey({ sourceKey: sourceKeyFromPayload(payload), sessionId: excludeId })
-              : null;
-        sessions = listRecentSessions(project, this.cfg.defaultK, this.cfg).filter(
-          (s) => !excludeKey || sessionKeyOf(s) !== excludeKey,
-        );
+        let settings: Settings | null = null;
+        let settingsError: string | null = null;
+        try {
+          settings = loadSettings(this.cfg.home);
+        } catch (e: any) {
+          settingsError = String(e?.message ?? e);
+        }
+        if (settingsError) throw new Error(`invalid user settings: ${settingsError}`);
+        const payloadSourceKey = this.resolveEventSourceKey(payload, this.cfg.projectRoot);
+        if (settings) {
+          if (payloadSourceKey === UNKNOWN_SOURCE_KEY) {
+            autoDisabled = true;
+            sessions = [];
+          } else {
+            const plan = this.planAutoCatchup(project, payload, settings, payloadSourceKey);
+            if (plan.disabled) {
+              autoDisabled = true;
+              sessions = [];
+            } else {
+              sessions = plan.sessions;
+              selectionSkipped = plan.selectionSkipped;
+              coldSourceKeys = plan.coldSourceKeys;
+            }
+          }
+        } else {
+          const excludeId =
+            typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
+              ? payload.exclude_session_id
+              : undefined;
+          const excludeKey =
+            typeof payload.exclude_session_key === 'string' && payload.exclude_session_key
+              ? payload.exclude_session_key
+              : excludeId
+                ? sessionKey({ sourceKey: sourceKeyFromPayload(payload), sessionId: excludeId })
+                : null;
+          sessions = listRecentSessions(project, this.cfg.defaultK, this.cfg).filter((s) => {
+            if (excludeKey && sessionKeyOf(s) === excludeKey) return false;
+            if (excludeId && s.session_id === excludeId) return false;
+            return true;
+          });
+        }
       } else {
         const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
         const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : undefined;
@@ -1072,6 +1320,47 @@ export class DaemonServer {
           },
         ];
       }
+      if (job.kind === 'catchup' && autoDisabled) {
+        const durationMs = nowMs() - started;
+        const emptySummary: DepositSummary = {
+          project_key: project.project_key,
+          kind: 'deposit',
+          sessions_selected: 0,
+          sessions_processed: 0,
+          sessions_failed: 0,
+          sessions_skipped: [],
+          sessions: [],
+          batches: [],
+          duration_ms: durationMs,
+          stage1: [],
+          pages: [],
+          totals: {
+            created: 0,
+            updated: 0,
+            invalidated: 0,
+            skipped: 0,
+            guards: 0,
+            errors: 0,
+            tokens_in: 0,
+            tokens_out: 0,
+            llm_calls: 0,
+          },
+          note: 'source_disabled',
+        };
+        const resultPayload = buildJobResultFromSummary(emptySummary, {
+          mode: 'catchup',
+          trigger: 'auto',
+          durationMs,
+          sourceKeys: [],
+        });
+        this.store.updateJob(job.id, {
+          status: 'done',
+          finished_at: nowMs(),
+          payload: JSON.stringify({ ...payload, trigger: 'auto', source_keys: [], result: resultPayload }),
+        });
+        this.log(`job ${job.id} skipped: source disabled`);
+        return;
+      }
       const runner = this.runnerForTask();
       const summary = await this.withSessionLocks(
         sessions.map((s) => sessionKeyOf(s)),
@@ -1082,6 +1371,14 @@ export class DaemonServer {
             kind: 'deposit',
           }),
       );
+      // A cold-start history policy is consumed once its batch run finishes without retryable failures.
+      if (
+        coldSourceKeys.length > 0 &&
+        summary.note !== 'all_pages_failed' &&
+        summary.note !== 'partial_failure'
+      ) {
+        for (const key of coldSourceKeys) markSourceHistoryApplied(this.store, key);
+      }
       const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
       const dream = this.enqueueAutoDream(project.project_key, 'deposit', changed);
       const sourceKeys: string[] = [];
@@ -1098,6 +1395,7 @@ export class DaemonServer {
         durationMs,
         sourceKeys,
         dream,
+        selectionSkipped,
       });
       const signaledPages = summary.pages.filter((p) => p.signal_active);
       const failedPages = signaledPages.filter((p) => Boolean(p.error));
@@ -1111,7 +1409,13 @@ export class DaemonServer {
           status: 'failed',
           error: msg,
           finished_at: nowMs(),
-          payload: JSON.stringify({ ...payload, trigger: 'auto', source_keys: sourceKeys, result: resultPayload }),
+          payload: JSON.stringify({
+            ...payload,
+            trigger: 'auto',
+            source_keys: sourceKeys,
+            ...(selectionSkipped.length > 0 ? { selection_skipped: selectionSkipped } : {}),
+            result: resultPayload,
+          }),
         });
         this.store.addMetric('job_error', {
           project_key: job.project_key,
@@ -1123,7 +1427,13 @@ export class DaemonServer {
       this.store.updateJob(job.id, {
         status: 'done',
         finished_at: nowMs(),
-        payload: JSON.stringify({ ...payload, trigger: 'auto', source_keys: sourceKeys, result: resultPayload }),
+        payload: JSON.stringify({
+          ...payload,
+          trigger: 'auto',
+          source_keys: sourceKeys,
+          ...(selectionSkipped.length > 0 ? { selection_skipped: selectionSkipped } : {}),
+          result: resultPayload,
+        }),
       });
       const errNote = failedPages.length > 0 ? ` errors=${failedPages.length} (${failedPages[0].page}: ${failedPages[0].error})` : '';
       this.log(
@@ -1163,16 +1473,31 @@ export class DaemonServer {
       if (!payload) continue;
       const event = typeof payload.event === 'string' ? payload.event : '';
       if (event !== 'SessionStart') continue;
-      const sessionId = typeof payload.session_id === 'string' ? payload.session_id : null;
+      const sessionId = typeof payload.session_id === 'string' ? payload.session_id : undefined;
+      const cwd = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : undefined;
       try {
         const project = this.resolveProjectFromParams(payload);
-        const sourceKey = sourceKeyFromPayload(payload);
-        const enq = this.store.enqueueJob('catchup', project.project_key, null, {
-          exclude_session_key: sessionId ? sessionKey({ sourceKey, sessionId }) : null,
-          exclude_session_id: sessionId,
-          source_key: sourceKey,
-          cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
-        });
+        const sourceKey = this.resolveEventSourceKey(payload, cwd ?? this.cfg.projectRoot);
+        let settings: Settings | null = null;
+        let settingsInvalid = false;
+        try {
+          settings = loadSettings(this.cfg.home);
+        } catch (e: any) {
+          settingsInvalid = true;
+          this.log(`spooled SessionStart ignored: invalid user settings: ${String(e?.message ?? e).slice(0, 300)}`);
+        }
+        if (settingsInvalid) continue;
+        if (settings) {
+          if (sourceKey === UNKNOWN_SOURCE_KEY) continue;
+          const activation = resolveActivation(settings, sourceKey);
+          if (activation === 'off') {
+            this.log(`spooled SessionStart ignored (source off, exclude=${sessionId ?? 'none'})`);
+            continue;
+          }
+          this.ensureSourceActivation(sourceKey, this.eventTime(payload));
+        }
+        const jobPayload = this.buildCatchupPayload(payload, sourceKey, sessionId, cwd);
+        const enq = this.store.enqueueJob('catchup', project.project_key, null, jobPayload);
         if (enq) {
           this.lastEnqueueAt = nowMs();
           this.log(`spooled SessionStart re-enqueued (exclude=${sessionId ?? 'none'})`);
