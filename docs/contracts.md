@@ -14,7 +14,7 @@
 | `<projectRoot>/.smemory/PINNED.md` | 可选：人类只写、机器只读的永久置顶背景/红线（作为 Dreaming 最高权威输入，`clear` 绝不删除） |
 | `<projectRoot>/.smemory/runtime/` | `daemon.pid`、`daemon.log` |
 | `<projectRoot>/.smemory/spool/` | daemon 不可达时 SessionStart 落盘 `<ts>-<pid>.json` |
-| `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`disabled` 标志、skill 备份（**不放数据库**） |
+| `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`config.yaml`（用户级接入设置：sources / modules / provider / autoEnable / windowDays / coldStart / ignoreGit / overrides；api provider 只记录 `keyEnv` 变量名，不保存密钥值）、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 Stop 条目）、`config.toml`（MCP 托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
 | `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
 | POSIX: `<tmp>/sm-<sha1(key).slice(0,12)>.sock` / Windows: `\\.\pipe\sm-<sha1(key).slice(0,12)>` | daemon IPC 端点（`key = normalizePathKey(projectDir)`；`SMARTER_MEMORY_SOCKET` 可覆盖） |
@@ -68,6 +68,23 @@ dream:                                      # 可选，所有字段均有默认�
 - **L3 章节**：`dream.l3.sections` 同时驱动 Dream prompt 与 guard；`kind: wiki_index` 章节的标题用于识别与补写 wiki 指针。受保护条目兜底标题、作废黑名单、预算截断、slug 限制与禁止镜像 L1 页等安全不变量由代码维护，不受配置影响。
 - **提示词**：默认模板是随包分发的源码文本文件，不是用户配置项——L1 位于 `src/llm/prompts/{system,extract,batch,reconcile}.md`，L2/L3 位于 `src/dream/prompts/{system,user}.md`（构建时复制到 `dist/**/prompts/`）。模板用 `{{placeholder}}` 渲染：L1 变量有 `page/title/description/include/exclude/fields/existing/fact_pack/title_max/field_max/pages_block/ops`；Dream 变量有 `project/project_key/sections/l2_guidance/max_*/wiki_max_*/pinned_block/pages_block/l1_items_block/invalidated_block/existing_wiki_block/previous_memory_block` 等。实际发送的 extract prompt 首行固定加 `PAGE: <page.id>`，batch 加 `PAGES: <ids>`。
 - **信号门控**：每条 regex 对整个 Stage1 fact pack 求值（支持 `## Files\n- ` 这类多行锚点）；命中的单行作为 evidence（最多 6 条）。
+
+### 用户级配置（`$SMARTER_MEMORY_HOME/config.yaml`）
+
+用户规则与项目记忆结构分开：本文件随 `AppConfig.home` 存放（`AppConfig.settingsPath`），由 `src/settings.ts` 读写；写回只改本文件，不改项目 `.smemory/config.yaml`。
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `sources` | `[]` | 选中的来源宿主（`codex` / `antigravity` / `claude`）；未选中的宿主永不自动启用 |
+| `modules` | 三个宿主全部 `true` | 按宿主保存的宿主模块开关：`guidance` / `mcp` / `hook` / `dreaming` / `skill`，与 `sources` 分开 |
+| `provider` | 正式设置必填 | `{ kind: HarnessId }` 复用本机模型配置，或 `{ kind: api, baseUrl, model, keyEnv }`；`keyEnv` 为本机环境变量名，不存密钥值；草稿（`SetupDraft`）允许缺失 |
+| `autoEnable` | `true` | 选中宿主下新发现的来源是否自动启用 |
+| `windowDays` | `7` | 发现窗口（滚动天数） |
+| `coldStart` | `{ mode: "recent", limit: 5 }` | 冷启规则（`mode`：`recent` 最近 N 个 / `window` 窗口内全部 / `skip` 跳过历史；可选 `windowDays` 覆盖窗口）；不保存一次性会话选择 |
+| `ignoreGit` | `true` | 是否将 `.smemory/` 加入项目 `.gitignore` |
+| `overrides` | `{}` | 按来源键 `JSON.stringify([harness, projectId])` 保存项目例外：`"off"` / `"on"`；缺省为未设置 |
+
+启用优先级（`isEnabled(settings, sourceKey)`）：未在 `sources` 中的宿主恒为 `false` → 明确 `off` 覆盖自动启用 → 明确 `on` 在手动模式下启用 → 其余按 `autoEnable`。全局停用仍使用既有 `<home>/disabled` 标志。诊断序列化（`diagnosticSettings`）只输出 `keyEnv` 及是否已配置，不包含密钥值。
 
 ## 3. 条目对象（`ItemRecord`）
 

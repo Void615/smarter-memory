@@ -3,10 +3,13 @@ import * as path from 'node:path';
 import { PROJECT_DIR_NAME, memoryConfigPath } from './memory-config';
 import { defaultIpcPath } from './platform';
 import { findProjectRoot } from './project-resolver';
+import { settingsFilePath } from './settings';
 
 export interface AppConfig {
   /** Global home: manifest, disable flag (~/.smarter-memory). Project data lives in <projectRoot>/.smemory. */
   home: string;
+  /** <home>/config.yaml: user-level integration settings (never the project config). */
+  settingsPath: string;
   /** Resolved project root (the directory that owns .smemory/). */
   projectRoot: string;
   /** <projectRoot>/.smemory */
@@ -98,6 +101,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
 
   const cfg: AppConfig = {
     home,
+    settingsPath: settingsFilePath(home),
     projectRoot,
     projectDir,
     configPath: memoryConfigPath(projectRoot),

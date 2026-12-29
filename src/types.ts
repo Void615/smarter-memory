@@ -5,6 +5,8 @@
  *  - 条目 = 控制字段（id/status/protection/version/...，系统维护）+ 业务字段（内容本身，配置声明）。
  */
 
+import type { HarnessId } from './adapters/types';
+
 export type ItemStatus = 'active' | 'invalidated';
 
 /** protection: 0 = 自动生成, 1 = agent 纠偏（memory_edit）, 2 = 人工（CLI / TUI） */
@@ -292,4 +294,66 @@ export interface MetricsSummary {
   markdown_human_edits: number;
   mutations: number;
   by_kind: Record<string, { count: number; tokens_in: number; tokens_out: number; latency_ms: number }>;
+}
+
+// ---------------------------------------------------------------- user settings
+
+/**
+ * Shared generation/Dreaming model choice.
+ * - `{ kind: HarnessId }` reuses that harness's local model configuration.
+ * - `{ kind: 'api', ... }` calls an OpenAI-compatible endpoint; `keyEnv` names a local env var, never the secret value.
+ */
+export type Provider =
+  | { kind: HarnessId }
+  | { kind: 'api'; baseUrl: string; model: string; keyEnv: string };
+
+/** Per-harness host modules. Source selection lives separately in `Settings.sources`. */
+export interface HarnessModules {
+  /** Managed recall instructions block (AGENTS.md / CLAUDE.md / rules). */
+  guidance: boolean;
+  /** Host MCP server registration. */
+  mcp: boolean;
+  /** SessionStart hook registration. */
+  hook: boolean;
+  /** Automatic Dreaming. */
+  dreaming: boolean;
+  /** Bundled skill installation for this harness. */
+  skill: boolean;
+}
+
+/** Explicit per-source exception; absent from `overrides` means unset. */
+export type SourceOverride = 'on' | 'off';
+
+/**
+ * Rule shared by all source projects for cold start. One-off session picks are
+ * runtime input and are never persisted here.
+ */
+export interface ColdStartRule {
+  /** `recent` = latest `limit` sessions per source project; `window` = all within the window; `skip` = no history. */
+  mode: 'recent' | 'window' | 'skip';
+  limit: number;
+  /** Overrides `Settings.windowDays` for cold start when present. */
+  windowDays?: number;
+}
+
+/** Persisted user-level integration settings (`<home>/config.yaml`). */
+export interface Settings {
+  /** Selected source harnesses. Unselected harnesses are never enabled. */
+  sources: HarnessId[];
+  modules: Record<HarnessId, HarnessModules>;
+  provider: Provider;
+  /** Whether newly discovered sources of selected harnesses are enabled automatically. */
+  autoEnable: boolean;
+  /** Rolling discovery window in days. */
+  windowDays: number;
+  coldStart: ColdStartRule;
+  /** Append `.smemory/` to project `.gitignore`. */
+  ignoreGit: boolean;
+  /** Keyed by source key (`JSON.stringify([harness, projectId])`): `off` beats autoEnable; `on` enables in manual mode. */
+  overrides: Record<string, SourceOverride>;
+}
+
+/** Onboarding draft: same shape as Settings, provider may be missing until the model step. */
+export interface SetupDraft extends Omit<Settings, 'provider'> {
+  provider?: Provider;
 }
