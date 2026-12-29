@@ -40,7 +40,7 @@ flowchart TB
     end
 
     subgraph Store["4. 项目本地数据面 (<project>/.smemory/)"]
-        CFG["config.json<br/>默认 9 页预设 · 字段/信号/prompt 单一来源"]
+        CFG["config.yaml<br/>默认 9 页预设 · 字段/信号/结构单一来源"]
         DB["memory.db (SQLite v2, L1 真源)<br/>items / revisions / sessions / jobs / projects / metrics / meta"]
         RT["runtime/ (pid, log) · spool/"]
         MD["L2/L3 Markdown（规划 · 单向派生）<br/>MEMORY.md (L3 雷达) · wiki/*.md (L2 专题)<br/>PINNED.md (人类只写输入)"]
@@ -79,7 +79,7 @@ flowchart TB
 - **会话与轨迹解析**：统一读取 Codex `sessions/*.jsonl`（16KB 分块流式解析超大 `session_meta`）与 Antigravity `conversation_summaries.db` + `transcript.jsonl`，按项目根归并后供给 `bootstrap`。
 
 ### 3.3 L1 配置驱动生成链路（`src/memory-config.ts`、`src/deposit/`）
-1. **单一来源配置（`.smemory/config.json`）**：定义 `limits`、`prompts` 与 `pages[]`（默认 9 页预设）。每次 RPC 按请求加载并规范化，非法时回退内置预设并由 `doctor` 报错。
+1. **单一来源配置（`.smemory/config.yaml`）**：定义 `limits`、`dream`（含 L3 章节与 L2 规则）与 `pages`（map，默认 9 页预设）。每次 RPC 按请求加载并严格校验：警告不阻止生成，错误阻止生成并由 `doctor` 报错；默认提示词是源码 `prompts/*.md` 文本文件。
 2. **Stage1 确定性压缩（`src/deposit/stage1.ts`，0-LLM）**：剔除冗长工具输出和注入标记，仅保留近期消息、命令成败、涉及文件路径与高信号关键行。
 3. **按页信号门控（`src/signals.ts`，0-LLM）**：用每页 `signals` 正则扫描 Stage1 fact pack；无命中页直接跳过（0 LLM 调用）。
 4. **Stage2 逐页 DAG（`src/deposit/stage2.ts`）**：
@@ -114,7 +114,7 @@ flowchart TB
 
 ```text
 <project>/.smemory/
-├── config.json          # L1 结构与门控 + dream 预算/触发配置
+├── config.yaml          # L1 结构与门控 + dream 预算/触发/章节配置
 ├── memory.db            # L1 事实账本、溯源与计量真源（SCHEMA_VERSION = 2）
 ├── MEMORY.md            # [Phase 1] L3 顶层工作雷达（单向派生，默认 ≤120 行 / 6000 字）
 ├── wiki/                # [Phase 2] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）

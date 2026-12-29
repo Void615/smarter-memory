@@ -9,12 +9,12 @@ import { listWikiPages, runDream } from '../src/dream/engine';
 import { sortItemsForDream } from '../src/dream/prompts';
 import { MockRunner } from '../src/llm/mock-runner';
 import { LLMRequest, LLMResult, LLMRunner } from '../src/llm/runner';
-import { dreamLimits, normalizeMemoryConfig, defaultMemoryConfig } from '../src/memory-config';
+import { dreamLimits, resolveMemoryConfig, defaultMemoryConfig } from '../src/memory-config';
 import { resolveProject } from '../src/project-resolver';
 import { RECALL_INSTRUCTIONS } from '../src/recall-instructions';
 import { Store } from '../src/store/store';
 import { ItemRecord } from '../src/types';
-import { cleanupSandbox, makeSandbox, runCliJson, stopDaemon } from './helpers';
+import { cleanupSandbox, makeSandbox, runCliJson, stopDaemon, writeResolvedConfig } from './helpers';
 
 function makeStaticRunner(output: {
   memory_md: string;
@@ -58,8 +58,10 @@ test('dream config: defaults and normalization clamps', () => {
     wiki_max_chars: 8000,
   });
 
-  const low = normalizeMemoryConfig({
-    pages: base.pages,
+  const low = resolveMemoryConfig({
+    pages: {
+      nav: { fields: { area: '模块' } },
+    },
     dream: {
       enabled: false,
       min_changes: 0,
@@ -70,7 +72,8 @@ test('dream config: defaults and normalization clamps', () => {
       wiki_max_chars: 50,
     },
   });
-  assert.deepEqual(low?.dream, {
+  assert.ok(low.config);
+  assert.deepEqual(dreamLimits(low.config), {
     enabled: false,
     min_changes: 1,
     max_lines: 30,
@@ -79,9 +82,10 @@ test('dream config: defaults and normalization clamps', () => {
     wiki_max_lines: 30,
     wiki_max_chars: 1000,
   });
+  assert.ok(low.issues.some((i) => i.level === 'warning' && i.path === 'dream.max_lines'));
 
-  const high = normalizeMemoryConfig({
-    pages: base.pages,
+  const high = resolveMemoryConfig({
+    pages: { nav: { fields: { area: '模块' } } },
     dream: {
       enabled: true,
       min_changes: 999,
@@ -92,7 +96,8 @@ test('dream config: defaults and normalization clamps', () => {
       wiki_max_chars: 99999,
     },
   });
-  assert.deepEqual(high?.dream, {
+  assert.ok(high.config);
+  assert.deepEqual(dreamLimits(high.config), {
     enabled: true,
     min_changes: 100,
     max_lines: 300,
@@ -102,9 +107,9 @@ test('dream config: defaults and normalization clamps', () => {
     wiki_max_chars: 30000,
   });
 
-  const omitted = normalizeMemoryConfig({ pages: base.pages });
-  assert.equal(omitted?.dream, undefined);
-  assert.deepEqual(dreamLimits(omitted), {
+  const omitted = resolveMemoryConfig({ pages: { nav: { fields: { area: '模块' } } } });
+  assert.ok(omitted.config);
+  assert.deepEqual(dreamLimits(omitted.config), {
     enabled: true,
     min_changes: 5,
     max_lines: 120,
@@ -113,6 +118,9 @@ test('dream config: defaults and normalization clamps', () => {
     wiki_max_lines: 160,
     wiki_max_chars: 8000,
   });
+  assert.equal(omitted.config.dream.l3.sections.length, 6);
+  assert.equal(omitted.config.dream.l3.sections.filter((s) => s.kind === 'wiki_index').length, 1);
+  assert.ok(omitted.config.dream.l2.guidance.length >= 5);
 
   assert.match(RECALL_INSTRUCTIONS, /\.smemory\/MEMORY\.md/);
   assert.match(RECALL_INSTRUCTIONS, /\.smemory\/wiki\/\*\.md/);
@@ -655,13 +663,12 @@ test('Store.enqueueJob deduplicates NULL session_id jobs and DaemonServer enforc
 
     // Seed items & configure low min_changes
     fs.mkdirSync(cfg.projectDir, { recursive: true });
-    fs.writeFileSync(
-      cfg.configPath,
-      JSON.stringify({
-        pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 3 },
-      }),
-    );
+    const withDream = (patch: Record<string, unknown>) => {
+      const c = defaultMemoryConfig();
+      c.dream = { ...c.dream, ...patch };
+      return c;
+    };
+    writeResolvedConfig(cfg.projectRoot, withDream({ enabled: true, min_changes: 3 }));
     server = new DaemonServer(cfg, store, new MockRunner());
     store.createItem({ project_key: project.project_key, page: 'nav', title: 'Item 1', fields: { area: 'a', what: '1' }, source: 'test' });
     store.createItem({ project_key: project.project_key, page: 'convention', title: 'Item 2', fields: { rule: '2' }, source: 'test' });
@@ -682,35 +689,17 @@ test('Store.enqueueJob deduplicates NULL session_id jobs and DaemonServer enforc
     assert.equal(dreamJobs[0].status, 'done');
 
     // Once min_changes is reached again immediately after a prior dream, auto-dream enqueues without artificial cooldown
-    fs.writeFileSync(
-      cfg.configPath,
-      JSON.stringify({
-        pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 1 },
-      }),
-    );
+    writeResolvedConfig(cfg.projectRoot, withDream({ enabled: true, min_changes: 1 }));
     store.createItem({ project_key: project.project_key, page: 'recent', title: 'Item 4', fields: { event: '4' }, source: 'test' });
     assert.equal(server.maybeEnqueueAutoDream(project.project_key, 'deposit', 1), true, 'auto-dream triggers immediately when min_changes is met');
     await (server as any).drain();
 
     // dream.enabled=false disables auto-trigger (even bootstrap)
-    fs.writeFileSync(
-      cfg.configPath,
-      JSON.stringify({
-        pages: defaultMemoryConfig().pages,
-        dream: { enabled: false, min_changes: 1 },
-      }),
-    );
+    writeResolvedConfig(cfg.projectRoot, withDream({ enabled: false, min_changes: 1 }));
     assert.equal(server.maybeEnqueueAutoDream(project.project_key, 'bootstrap', 1), false);
 
     // SMARTER_MEMORY_DREAM_AUTO=0 (cfg.dreamAuto=false) disables auto-trigger
-    fs.writeFileSync(
-      cfg.configPath,
-      JSON.stringify({
-        pages: defaultMemoryConfig().pages,
-        dream: { enabled: true, min_changes: 1 },
-      }),
-    );
+    writeResolvedConfig(cfg.projectRoot, withDream({ enabled: true, min_changes: 1 }));
     disabledServer = new DaemonServer({ ...cfg, dreamAuto: false }, store, new MockRunner());
     assert.equal(disabledServer.maybeEnqueueAutoDream(project.project_key, 'bootstrap', 1), false);
   } finally {

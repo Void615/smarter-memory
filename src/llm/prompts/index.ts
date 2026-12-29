@@ -1,6 +1,8 @@
-import { ItemRecord, MemoryConfig, PageDef } from '../types';
-import { configLimits } from '../memory-config';
-import { clip } from '../util';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { ItemRecord, MemoryConfig, PageDef } from '../../types';
+import { configLimits } from '../../memory-config';
+import { clip } from '../../util';
 
 export const TAGS = {
   FACT_PACK_OPEN: '<<<FACT_PACK>>>',
@@ -11,12 +13,22 @@ export const TAGS = {
   pagesLine: (pages: string[]) => `PAGES: ${pages.join(', ')}`,
 };
 
-export const SYSTEM_EXTRACT =
-  '你是 Smarter Memory 的记忆提炼器。只输出符合 JSON Schema 的 JSON，不输出任何解释。宁缺毋滥，严格遵守页面边界与字段定义。';
+function loadPromptFile(name: string): string {
+  const raw = fs.readFileSync(path.join(__dirname, name), 'utf8');
+  return raw.replace(/^﻿/, '').replace(/\r\n/g, '\n').trim();
+}
+
+export const SYSTEM_EXTRACT = loadPromptFile('system.md');
+
+export const PROMPT_PLACEHOLDERS = {
+  extract: ['page', 'title', 'description', 'include', 'exclude', 'fields', 'existing', 'fact_pack', 'title_max', 'field_max'],
+  batch: ['pages_block', 'fact_pack', 'title_max', 'field_max'],
+  reconcile: ['page', 'title', 'description', 'include', 'exclude', 'fields', 'existing', 'fact_pack', 'ops', 'title_max', 'field_max'],
+} as const;
 
 /**
  * Output schema derived from the page's configured business fields (single source of truth:
- * structure / fields / rules all come from `.smemory/config.json`).
+ * structure / fields / rules all come from `.smemory/config.yaml`).
  */
 export function buildOpsSchema(page: PageDef): Record<string, unknown> {
   const fieldProps: Record<string, unknown> = {};
@@ -89,92 +101,6 @@ export function buildBatchOpsSchema(pages: PageDef[]): Record<string, unknown> {
   };
 }
 
-export const DEFAULT_EXTRACT_PROMPT = [
-  '# 任务',
-  '从以下会话事实包中，为页面「{{title}}」（{{page}}）提炼第一级 memory 操作（create / update / invalidate）。',
-  '',
-  '# 页面说明',
-  '{{description}}',
-  '',
-  '# 收录',
-  '{{include}}',
-  '',
-  '# 不收录',
-  '{{exclude}}',
-  '',
-  '# 字段（fields 的 key 必须是这些字段名）',
-  '{{fields}}',
-  '',
-  '# 已有条目（同一页）',
-  '{{existing}}',
-  '',
-  '# 约束',
-  '- update / invalidate 必须使用已有 item_id；新建不需要 item_id。',
-  '- 已有条目中 protection>0 或 invalidated 的条目禁止修改或复活。',
-  '- 项目作用域边界：只沉淀当前项目特有的事实；忽略来自全局规则或通用个人习惯（如与当前项目无关的全局 CLI 偏好）的内容。',
-  '- 过滤瞬时过程状态：不要沉淀尚未结束的会话中途状态（如“已启动后台任务待验收”）。',
-  '- 动态时效收口（如 recent 等动态类条目）：发现旧动态已完成、已合入或被新进展覆盖时，主动使用 update 或 invalidate 更新/作废对应 item_id。',
-  '- title ≤ {{title_max}} 字，每个字段 ≤ {{field_max}} 字；不要粘贴大段源码或工具输出。',
-  '- 没有值得沉淀的内容就返回 {"operations":[]}。',
-  '',
-  '# 事实包',
-  TAGS.FACT_PACK_OPEN,
-  '{{fact_pack}}',
-  TAGS.FACT_PACK_CLOSE,
-].join('\n');
-
-export const DEFAULT_BATCH_EXTRACT_PROMPT = [
-  '# 任务',
-  '从以下会话事实包中，一次性为下列多个页面提炼第一级 memory 操作（create / update / invalidate），每条操作必须带 page 字段指明目标页面 id。',
-  '',
-  '# 页面定义与已有条目',
-  '{{pages_block}}',
-  '',
-  '# 约束',
-  '- 每条操作必须包含 page 字段，且值必须是上述列出的页面 id 之一；fields 的 key 必须属于对应页面声明的字段名。',
-  '- update / invalidate 必须使用目标页面已有的 item_id；新建不需要 item_id。',
-  '- 已有条目中 protection>0 或 invalidated 的条目禁止修改或复活。',
-  '- 项目作用域边界：只沉淀当前项目特有的事实；忽略来自全局规则或通用个人习惯（如与当前项目无关的全局 CLI 偏好）的内容。',
-  '- 过滤瞬时过程状态：不要沉淀尚未结束的会话中途状态（如“已启动后台任务待验收”）。',
-  '- 动态时效收口（如 recent 等动态类条目）：发现旧动态已完成、已合入或被新进展覆盖时，主动使用 update 或 invalidate 更新/作废对应 item_id。',
-  '- title ≤ {{title_max}} 字，每个字段 ≤ {{field_max}} 字；不要粘贴大段源码或工具输出。',
-  '- 没有值得沉淀的内容就返回 {"operations":[]}。',
-  '',
-  '# 事实包',
-  TAGS.FACT_PACK_OPEN,
-  '{{fact_pack}}',
-  TAGS.FACT_PACK_CLOSE,
-].join('\n');
-
-export const DEFAULT_RECONCILE_PROMPT = [
-  '# 任务',
-  '对页面「{{title}}」（{{page}}）的候选操作做去重与冲突消解，与已有条目对齐后输出最终操作列表。',
-  '',
-  '# 页面说明',
-  '{{description}}',
-  '',
-  '# 字段（fields 的 key 必须是这些字段名）',
-  '{{fields}}',
-  '',
-  '# 已有条目（同一页）',
-  '{{existing}}',
-  '',
-  '# 候选操作',
-  TAGS.OPS_OPEN,
-  '{{ops}}',
-  TAGS.OPS_CLOSE,
-  '',
-  '# 约束',
-  '- 与已有未保护条目重复的 create 应改为 update 并复用 item_id；与已作废或受保护条目重复的应直接丢弃。',
-  '- protection>0 或 invalidated 的条目禁止修改或复活。',
-  '- 只保留高置信、可验证的条目。',
-  '',
-  '# 事实包（供核对）',
-  TAGS.FACT_PACK_OPEN,
-  '{{fact_pack}}',
-  TAGS.FACT_PACK_CLOSE,
-].join('\n');
-
 export function renderTemplate(tpl: string, vars: Record<string, string>): string {
   return tpl.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, key) => (key in vars ? vars[key] : ''));
 }
@@ -239,19 +165,19 @@ function templateVars(page: PageDef, existing: ItemRecord[], factPack: string, c
   };
 }
 
+function ensureFactPack(rendered: string, factPack: string): string {
+  if (rendered.includes(TAGS.FACT_PACK_OPEN)) return rendered;
+  return `${rendered}\n\n# 事实包\n${TAGS.FACT_PACK_OPEN}\n${factPack}\n${TAGS.FACT_PACK_CLOSE}`;
+}
+
 export function buildExtractPrompt(input: {
   page: PageDef;
   existing: ItemRecord[];
   factPack: string;
   config: MemoryConfig;
 }): string {
-  const tpl = input.page.prompt || input.config.prompts?.extract || DEFAULT_EXTRACT_PROMPT;
-  const rendered = renderTemplate(tpl, templateVars(input.page, input.existing, input.factPack, input.config));
-  const withPack = rendered.includes(TAGS.FACT_PACK_OPEN)
-    ? rendered
-    : `${rendered}\n\n# 事实包\n${TAGS.FACT_PACK_OPEN}\n${input.factPack}\n${TAGS.FACT_PACK_CLOSE}`;
-  // Machine-readable page id header (used by runners to route per-page extraction).
-  return `${TAGS.pageLine(input.page.id)}\n${withPack}`;
+  const rendered = renderTemplate(loadPromptFile('extract.md'), templateVars(input.page, input.existing, input.factPack, input.config));
+  return `${TAGS.pageLine(input.page.id)}\n${ensureFactPack(rendered, input.factPack)}`;
 }
 
 export function buildBatchExtractPrompt(input: {
@@ -264,13 +190,13 @@ export function buildBatchExtractPrompt(input: {
   const pagesBlock = input.pages
     .map((p) => formatPageSection(p, input.existingByPage[p.id] ?? []))
     .join('\n\n');
-  const rendered = renderTemplate(DEFAULT_BATCH_EXTRACT_PROMPT, {
+  const rendered = renderTemplate(loadPromptFile('batch.md'), {
     pages_block: pagesBlock,
     fact_pack: input.factPack,
     title_max: String(limits.title_max),
     field_max: String(limits.field_max),
   });
-  return `${TAGS.pagesLine(input.pages.map((p) => p.id))}\n${rendered}`;
+  return `${TAGS.pagesLine(input.pages.map((p) => p.id))}\n${ensureFactPack(rendered, input.factPack)}`;
 }
 
 export function buildReconcilePrompt(input: {
@@ -280,10 +206,9 @@ export function buildReconcilePrompt(input: {
   config: MemoryConfig;
   ops: unknown;
 }): string {
-  const tpl = input.config.prompts?.reconcile || DEFAULT_RECONCILE_PROMPT;
   const vars = templateVars(input.page, input.existing, input.factPack, input.config);
   vars.ops = JSON.stringify(input.ops);
-  return renderTemplate(tpl, vars);
+  return renderTemplate(loadPromptFile('reconcile.md'), vars);
 }
 
 export function extractTagged(prompt: string, open: string, close: string): string {

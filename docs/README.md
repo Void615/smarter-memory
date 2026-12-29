@@ -13,7 +13,7 @@
 | 用 TUI 第一次引导、管理和检索记忆 | [tui.md](./tui.md) | 四步一次性引导冷启、左树右内容四入口、统一键位、行内编辑 |
 | 了解高层技术架构与 L2/L3 Dreaming 蓝图 | [TECH_SPEC.md](../TECH_SPEC.md) | 多宿主/跨平台架构、L1 底座与 L2/L3 Dreaming 设计方案 |
 | 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、生成/召回/反馈链路、守卫与成本杠杆 |
-| 查命令 / 环境变量 / Hook / MCP / SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、config.json、schema、env 全表 |
+| 查命令 / 环境变量 / Hook / MCP / SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、config.yaml、schema、env 全表 |
 | 做评测或验收 | [evaluation.md](./evaluation.md) + [eval/README.md](../eval/README.md) | 产品侧口径（3×3 矩阵、指标定义、SOP）+ `eval/` 运行手册（SWE-Bench-CL） |
 | 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | ADR（D1–D24）、已知限制、未决问题 |
 | 维护文档 / 发版 | [maintenance.md](./maintenance.md)、[CHANGELOG](../CHANGELOG.md) | 改动→文档映射表、发版规则与检查单、文档体检清单 |

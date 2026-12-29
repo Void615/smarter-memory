@@ -49,7 +49,7 @@ export type StatusResult = {
     invalidated: number;
   }>;
   catalog: PageCatalogEntry[];
-  config_source: 'project' | 'default' | 'invalid_fallback';
+  config_source: 'project' | 'default';
   totals: { active: number; invalidated: number; revisions: number };
   metrics: MetricsSummary;
   llm: {
@@ -108,7 +108,7 @@ export type SearchRpcResult = SearchResult;
 
 export interface PagesResult {
   project_key: string;
-  config_source: 'project' | 'default' | 'invalid_fallback';
+  config_source: 'project' | 'default';
   pages: PageCatalogEntry[];
   memory_md: {
     exists: boolean;

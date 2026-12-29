@@ -11,6 +11,15 @@
 - **CLI / 环境变量**：`--target codex|antigravity|claude|all|auto`、`--claude-home DIR`、`SMARTER_MEMORY_CLAUDE_HOME` / `_BIN` / `_MODEL` / `_TIMEOUT_MS`；`doctor` 新增 `claude_binary` / `claude_plugin` / `claude_md`。
 - **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 104/104。
 
+### Changed
+- **项目配置改为 `.smemory/config.yaml`（breaking）**：`pages` / `fields` 使用 map，支持 `dream.l3.sections`（含唯一 `kind: wiki_index`）与 `dream.l2.guidance`；引入 `yaml` 运行时依赖。`resolveMemoryConfig` 严格校验——warning（未知 key、越界夹取、非法正则）不阻止生成，error（YAML/重复 key/类型/非法页字段/非法 sections）阻止生成并让 `doctor` FAIL；旧 `config.json` 不再读取，仅存在旧文件时拒绝加载与创建。
+- **提示词收敛为源码文本模板**：默认模板移至 `src/llm/prompts/{system,extract,batch,reconcile}.md` 与 `src/dream/prompts/{system,user}.md`，构建时复制到 `dist`；移除 `config.prompts` 与 `pages[].prompt` 覆盖；所有信号命中页统一按 1 页 solo / ≥2 页 batch 路由。
+- **Dream 结构单一来源**：L3 章节标题与 L2 规则由 resolved 配置同时驱动 prompt、guard 与 mock；guard 的 wiki 索引标题跟随 `kind: wiki_index` 章节，不再硬编码。
+- **MockRunner 去 prompt 解析**：`LLMRequest` 新增结构化 `context`，mock 输出完全由 context 驱动（真实 runner 忽略该字段），不再解析 prompt 文本或依赖章节措辞。
+
+### Removed
+- 移除 `PageDef.prompt`、`MemoryConfig.prompts`（`extract` / `reconcile` 覆盖）与旧 `config.json` 读取路径。
+
 ## [0.1.0-alpha.2] - 2026-12-26
 
 ### Added

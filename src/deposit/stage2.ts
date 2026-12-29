@@ -326,6 +326,14 @@ async function finishPageDag(
       system: SYSTEM_EXTRACT,
       prompt: recPrompt,
       outputSchema: schema,
+      context: {
+        kind: 'l1_reconcile',
+        page,
+        existing,
+        factPack,
+        ops: { operations: ops1 },
+        limits,
+      },
     });
     const ops2 = validateOps(recRes.json, page, limits);
     ops = ops2;
@@ -400,7 +408,7 @@ function splitExact(total: number, parts: number, index: number): number {
 }
 
 /**
- * Stage 2 — per-page local DAG driven by `.smemory/config.json`:
+ * Stage 2 — per-page local DAG driven by `.smemory/config.yaml`:
  *   extract (LLM) -> [reconcile (LLM) only when needed] -> applyOps (deterministic guards)
  * Output schema, field validation and prompts are all derived from the page definition.
  */
@@ -431,6 +439,13 @@ export async function runPageDag(
     system: SYSTEM_EXTRACT,
     prompt: extractPrompt,
     outputSchema: schema,
+    context: {
+      kind: 'l1_extract',
+      page,
+      existing,
+      factPack,
+      limits,
+    },
   });
   const ops1 = validateOps(extractRes.json, page, limits);
   trace.nodes.push({
@@ -485,6 +500,12 @@ export async function runBatchPageDags(
     system: SYSTEM_EXTRACT,
     prompt: extractPrompt,
     outputSchema: schema,
+    context: {
+      kind: 'l1_batch_extract',
+      pages: pages.map((page) => ({ page, existing: existingByPage[page.id] ?? [] })),
+      factPack,
+      limits,
+    },
   });
   const opsByPage = validateOpsByPage(extractRes.json, pages, limits);
   const totalIn = extractRes.tokens_in || estimateTokens(extractPrompt);

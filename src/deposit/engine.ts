@@ -90,7 +90,7 @@ function normalizeTranscriptPath(transcriptPath: string): string {
  *  Stage 1 (0-LLM): deterministic transcript cleaning → fact packs
  *  Stage 2 (LLM, per-page DAG): only pages whose configured signals fire invoke the model
  *  Apply (0-LLM): anti-rollback guarded merge into SQLite
- * 结构 / 字段 / 规则 / prompt 全部来自 `.smemory/config.json`（默认 9 页预设）。
+ * 结构 / 字段 / 规则 / prompt 全部来自 `.smemory/config.yaml`（默认 9 页预设）。
  */
 export async function depositSessions(
   store: Store,
@@ -126,7 +126,14 @@ export async function depositSessions(
 
   // Materialize the project-level config with the default 9-page preset on first generation.
   ensureProjectConfig(cfg.projectRoot);
-  const config = opts.config ?? loadMemoryConfig(cfg.projectRoot).config;
+  let config: MemoryConfig;
+  if (opts.config) {
+    config = opts.config;
+  } else {
+    const loaded = loadMemoryConfig(cfg.projectRoot);
+    if (!loaded.ok) throw new Error(loaded.error);
+    config = loaded.config;
+  }
 
   const packs: FactPack[] = [];
   const processed: Array<{ session: ResolvedSession; transcriptPath: string; hash: string }> = [];
@@ -214,8 +221,7 @@ export async function depositSessions(
     config,
   };
 
-  const batchCandidates: Array<{ page: PageDef; evidenceCount: number }> = [];
-  const soloCandidates: Array<{ page: PageDef; evidenceCount: number }> = [];
+  const candidates: Array<{ page: PageDef; evidenceCount: number }> = [];
   const traceByPage = new Map<string, PageTrace>();
 
   for (const page of config.pages) {
@@ -224,35 +230,28 @@ export async function depositSessions(
       traceByPage.set(page.id, emptyTrace(page.id, sig.evidence.length));
       continue;
     }
-    if (page.prompt || config.prompts?.extract) {
-      soloCandidates.push({ page, evidenceCount: sig.evidence.length });
-    } else {
-      batchCandidates.push({ page, evidenceCount: sig.evidence.length });
-    }
+    candidates.push({ page, evidenceCount: sig.evidence.length });
   }
 
-  const signaledPages = batchCandidates.length + soloCandidates.length;
+  const signaledPages = candidates.length;
   let failedPages = 0;
 
-  if (batchCandidates.length >= 2) {
+  if (candidates.length >= 2) {
     try {
-      const batchTraces = await runBatchPageDags(ctx, batchCandidates, combinedFactPack);
+      const batchTraces = await runBatchPageDags(ctx, candidates, combinedFactPack);
       for (const trace of batchTraces) {
         if (trace.error) failedPages++;
         traceByPage.set(trace.page, trace);
       }
     } catch (err: any) {
       const errMsg = String(err?.message ?? err).slice(0, 200);
-      for (const c of batchCandidates) {
+      for (const c of candidates) {
         failedPages++;
         traceByPage.set(c.page.id, errorTrace(c.page.id, c.evidenceCount, errMsg));
       }
     }
-  } else if (batchCandidates.length === 1) {
-    soloCandidates.push(batchCandidates[0]);
-  }
-
-  for (const c of soloCandidates) {
+  } else if (candidates.length === 1) {
+    const c = candidates[0];
     try {
       const trace = await runPageDag(ctx, c.page, combinedFactPack, c.evidenceCount);
       traceByPage.set(c.page.id, trace);

@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
 import { LLMRunner } from '../llm/runner';
-import { DEFAULT_PAGES, dreamLimits, loadMemoryConfig } from '../memory-config';
+import { DEFAULT_PAGES, dreamLimits, dreamWikiIndexHeading, loadMemoryConfig } from '../memory-config';
 import { listPageCatalog } from '../recall';
 import { Store } from '../store/store';
 import { DreamGuardReport, DreamResult, DreamWikiOpResult, ResolvedProject, WikiPageSummary } from '../types';
@@ -143,7 +143,9 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
   const { cfg, store, runner, project } = opts;
 
   const loaded = loadMemoryConfig(cfg.projectRoot);
-  const limits = dreamLimits(loaded.config);
+  if (loaded.ok === false) throw new Error(loaded.error);
+  const config = loaded.config;
+  const limits = dreamLimits(config);
 
   const allItems = store.listItems(project.project_key, { includeInvalidated: true });
   const activeItems = allItems.filter((i) => i.status === 'active');
@@ -239,11 +241,12 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     };
   }
 
-  const catalog = listPageCatalog(store, loaded.config, project.project_key);
+  const catalog = listPageCatalog(store, config, project.project_key);
   const disallowedSlugs = new Set<string>([
     ...DEFAULT_PAGES.map((p) => p.id.toLowerCase()),
-    ...loaded.config.pages.map((p) => p.id.toLowerCase()),
+    ...config.pages.map((p) => p.id.toLowerCase()),
   ]);
+  const wikiIndexHeading = dreamWikiIndexHeading(config);
 
   const { system, prompt } = buildDreamPrompt({
     projectName: project.name,
@@ -254,11 +257,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     pinnedMd: hasPinned ? pinned.content : '',
     previousMemoryMd: hadPrevious ? previous.content : '',
     existingWikiPages: existingWiki,
-    maxLines: limits.max_lines,
-    maxChars: limits.max_chars,
-    maxWikiPages: limits.max_wiki_pages,
-    wikiMaxLines: limits.wiki_max_lines,
-    wikiMaxChars: limits.wiki_max_chars,
+    dream: config.dream,
     disallowedWikiSlugs: Array.from(disallowedSlugs).sort(),
   });
 
@@ -267,6 +266,31 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     system,
     prompt,
     outputSchema: DREAM_OUTPUT_SCHEMA,
+    context: {
+      kind: 'dream',
+      projectName: project.name,
+      projectKey: project.project_key,
+      activeItems,
+      invalidatedItems,
+      catalog,
+      pinnedMd: hasPinned ? pinned.content : '',
+      previousMemoryMd: hadPrevious ? previous.content : '',
+      existingWikiPages: existingWiki.map((w) => ({
+        slug: w.slug,
+        title: w.title,
+        line_count: w.line_count,
+        char_count: w.char_count,
+        excerpt: w.excerpt,
+      })),
+      sections: config.dream.l3.sections,
+      wikiIndexHeading,
+      maxLines: limits.max_lines,
+      maxChars: limits.max_chars,
+      maxWikiPages: limits.max_wiki_pages,
+      wikiMaxLines: limits.wiki_max_lines,
+      wikiMaxChars: limits.wiki_max_chars,
+      disallowedWikiSlugs: Array.from(disallowedSlugs).sort(),
+    },
   });
   const tokensIn = llmRes.usage?.input_tokens ?? 0;
   const tokensOut = llmRes.usage?.output_tokens ?? 0;
@@ -302,6 +326,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
     protectedAgentItems,
     invalidatedItems,
     activeWikiPages: wikiGuarded.finalActivePages,
+    wikiIndexHeading,
     maxLines: limits.max_lines,
     maxChars: limits.max_chars,
   });

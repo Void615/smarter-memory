@@ -9,13 +9,13 @@
 3. **生成侧可配置，引擎不变量不可配置**：页/字段/规则/prompt 来自 config；守卫、状态机、溯源写死在引擎。
 4. **数据不可回滚**：agent / 人工编辑过（protection>0）的条目不被自动覆盖；invalidated 不复活。
 5. **召回 0-LLM**：页目录与页内检索都不调 LLM；只有生成调 LLM。
-6. **单一来源**：字段定义、输出 schema、校验、prompt、页目录全部从 `MemoryConfig` 派生。
+6. **单一来源**：字段定义、输出 schema、校验、L2/L3 结构、页目录全部从解析后的 `MemoryConfig` 派生；默认 prompt 是随包分发的源码文本文件。
 
 ## 2. 组件
 
 ```
 ┌────────────── Codex 侧 ──────────────┐        ┌──────── 项目目录 <project>/.smemory/ ────────┐
-│ hooks.json: SessionStart → hook.js   │        │ config.json   页 / 字段 / 规则 / prompt / limits       │
+│ hooks.json: SessionStart → hook.js   │        │ config.yaml   页 / 字段 / 规则 / L2-L3 结构 / limits    │
 │ config.toml: [mcp_servers.smarter-memory] ──┐  │ memory.db     SQLite (items, revisions, sessions,     │
 └──────────────────────────────────────┘        │               jobs, projects, metrics, meta)          │
                                                 │ runtime/      daemon.pid · daemon.log · socket 派生    │
@@ -39,8 +39,8 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **跨平台原语**（`src/platform.ts`）：封装 `isWindows`、IPC 端点/清理/权限、`normalizePathKey`（Windows 下小写规范化路径以对齐盘符与大小写差异）、`resolveCodexBin`（Windows 上未在 `PATH` 找到 `codex` 时探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，支持 `Get-AppxPackage` 回退）、`spawnCli`/`execCliSync`（Windows `.cmd`/`.bat` 包装与 `windowsHide: true`）与 `killProcessTree`（Windows 使用 `taskkill /T /F`）。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
 - **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。
-- **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.json` 无需重启 daemon）；缺失 → 内置 9 页预设（`source=default`），非法 → 回退预设（`source=invalid_fallback`，doctor FAIL）。
-- **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页写到 `.smemory/config.json`，已存在绝不覆盖。
+- **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.yaml` 无需重启 daemon）；用 `yaml` 的 `parseDocument` 解析并严格校验：缺失 → 内置 9 页预设（`source=default`），合法项目配置 → `source=project`，警告随结果返回，错误 → `ok=false` 阻止生成且 doctor FAIL（不再静默丢弃或回退）；仅存在旧 `config.json` 时拒绝加载并提示迁移。
+- **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页（YAML map 形态）写到 `.smemory/config.yaml`，已存在绝不覆盖；旧 `config.json` 存在时拒绝创建。
 
 ## 4. 数据模型（SQLite schema v2）
 
@@ -104,19 +104,22 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 8. 配置驱动的单一来源
 
-`MemoryConfig`（`src/memory-config.ts`）→ `normalizeMemoryConfig` 规范化（页 id `[a-zA-Z][a-zA-Z0-9_-]*`、字段名 `[a-zA-Z][a-zA-Z0-9_]*`、重复页/字段丢弃、非法正则忽略、limits 夹取 `title_max ∈ [8,200]`、`field_max ∈ [20,4000]`）→ 同时驱动：
+`resolveMemoryConfig`（`src/memory-config.ts`）把 YAML 解析结果（`pages` / `fields` 为 map）严格校验并规范化成 `MemoryConfig`：未知 key / 越界夹取 / 非法正则 → `warning`；类型错误、非法 page/field、重复 YAML key、空 pages、`dream.l3.sections` 缺少或存在多个 `kind: wiki_index` → `error` 并阻止生成。`loadMemoryConfig` 每次请求重新读盘；`src/daemon/server.ts` 把 `error` 转为 `INVALID_CONFIG` RPC 错误，把 `warning` 去重写入 `daemon.log`。同时驱动：
 
-| 消费方 | 使用的配置 |
+| 消费方 | 使用来源 |
 | --- | --- |
 | 信号门控 `detectPageSignals` | `page.signals` |
-| 生成 prompt `buildExtractPrompt/buildReconcilePrompt` | `page.title/description/include/exclude/fields/prompt`、`config.prompts.extract/reconcile`、`config.limits`（支持 `{{placeholders}}`） |
-| 输出 schema `buildOpsSchema` | `page.fields` |
+| 生成 prompt `buildExtractPrompt/buildBatchExtractPrompt/buildReconcilePrompt` | `src/llm/prompts/*.md` 文本模板 + `page.title/description/include/exclude/fields` + `config.limits` |
+| 输出 schema `buildOpsSchema/buildBatchOpsSchema` | `page.fields` |
 | 落库校验 `validateOps/cleanPageFields` | `page.fields` + limits |
 | 召回目录/检索 | `config.pages`、`page.fields` |
 | 编辑校验 `editItem` | `page.fields` + limits |
-| 派生 `buildOpsSchema`/`memory_pages`/`status` | 同上 |
+| Dream prompt / guard / mock | `dream.l3.sections`（含 `wiki_index` 标题）、`dream.l2.guidance`、dream limits；其余安全约束与数据块由代码生成 |
+| 派生 `memory_pages` / `status` | 同上 |
 
-不变量（不进配置）：状态机（active→invalidated 单向）、protection 只升不降、守卫、revision 留痕、schema 版本、项目键派生规则、token/字数硬上限保护。
+**提示词文件**：默认 prompt 是代码资产，放在对应模块目录（`src/llm/prompts/{system,extract,batch,reconcile}.md`、`src/dream/prompts/{system,user}.md`），构建时复制到 `dist`；`MockRunner` 通过 `LLMRequest.context` 的结构化输入生成输出，不再解析 prompt 文本。
+
+不变量（不进配置）：状态机（active→invalidated 单向）、protection 只升不降、守卫、revision 留痕、schema 版本、项目键派生规则、token/字数硬上限保护、禁止镜像 L1 页 slug、活跃 wiki 必须出现在 L3 指针、受保护条目兜底标题。
 
 ## 9. 成本杠杆
 
@@ -140,11 +143,11 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 ## 12. L2 / L3 Dreaming（`src/dream/`，Phase 1–2）
 
 - **入口**：`smarter-memory dream [--dry-run] [--force]` → Daemon RPC `dream` → `runDream()`（`src/dream/engine.ts`）；后台低频自动触发经 `DaemonServer.maybeEnqueueAutoDream()` 入队去重 `jobs(kind='dream', session_id=NULL)`（`Store.enqueueJob` 使用 `project_key IS ? AND session_id IS NULL` 正确去重）。
-- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.json` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）。
+- **自动触发门控**：受 `SMARTER_MEMORY_DREAM_AUTO` 与 `config.yaml` `dream.enabled` 控制；`bootstrap` 有变更时立即入队；`deposit` 有变更时需满足 `latestRevisionId - dream_last_revision_id >= dream.min_changes`（默认 5）。
 - **输入**：L1 活跃条目（按 `protection DESC, use_count DESC, updated_at DESC, id ASC` 排序，截取前 120 条）、近期已作废黑名单（前 30 条）、可选 `<project>/.smemory/PINNED.md`（最高权威，≤4000 字）、现有 `wiki/*.md` 摘录（总预算 ~4000 字）与上一版 `MEMORY.md`（≤6000 字）。
 - **跳过策略**：无活跃条目且无 `PINNED.md` → `no_items`；非 `force` / 非 `dry_run` 且 `MEMORY.md` 存在、`latestRevisionId`、`PINNED.md` SHA-256 与 `wiki/*.md` 状态哈希均未变化 → `up_to_date`。
 - **确定性护栏**（`src/dream/guard.ts`）：
   - `applyWikiGuards`：严格校验 slug（`/^[a-z0-9][a-z0-9-]{0,48}$/` 且禁止镜像 L1 页 ID）、后操作胜出 deduplication、先处理 `archive`、剔除已作废 ID 引用并丢弃空正文、强制 `wiki_max_lines` / `wiki_max_chars` 硬截断与 `max_wiki_pages` 总量上限（更新已有 slug 不额外占槽）。
-  - `applyDreamGuards`：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ 缺失活跃 L2 专题指针时兜底追加 `## L2 专题文档`；⑤ `max_lines` / `max_chars` 硬截断（优先保留兜底块）。
+  - `applyDreamGuards`：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ 缺失活跃 L2 专题指针时兜底追加配置中 `kind: wiki_index` 章节（默认 `## L2 专题文档`），自定义章节标题同样被识别与补写；⑤ `max_lines` / `max_chars` 硬截断（优先保留兜底块）。
 - **落盘与清理**：非 `dry_run` 时校验路径位于 `cfg.wikiDir` 内后执行 `archive` unlink 与 `upsert` 原子写入，并原子写入 `.smemory/MEMORY.md`；更新 `dream_last_*` meta，记录 `metrics(kind='dream')`（以及手动触发时的 `jobs(kind='dream')`；后台 worker 执行队列任务时不重复写 job 行）；`clear_project` 删除 `MEMORY.md`、`wiki/*.md`（若目录空则移除）与 `dream_last_*` meta，绝不删除人工维护的 `PINNED.md`。
 - **浅召回指引（零新增 MCP 工具）**：`RECALL_INSTRUCTIONS`、`skills/smarter-memory/SKILL.md` 与 `skills/smarter-memory-ops/SKILL.md` 已引导 Agent 优先原生读取 `.smemory/MEMORY.md` 和 `.smemory/wiki/*.md`，再通过 `memory_pages` / `memory_search` 下钻 L1。

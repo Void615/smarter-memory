@@ -626,7 +626,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
     (daemon as any).server?.close();
   }
 
-  // 3) Partial failure: 1 solo custom-prompt page throws while batched default pages succeed -> writes kept, session recorded, error surfaced.
+  // 3) Partial failure: one page's reconcile call throws while sibling batched pages succeed -> writes kept, session recorded, error surfaced.
   const { defaultMemoryConfig } = await import('../src/memory-config');
   const baseMemCfg = defaultMemoryConfig();
   const partialCfg = {
@@ -639,15 +639,32 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
         description: '验证部分失败',
         fields: [{ name: 'note' }],
         signals: ['main'],
-        prompt: 'CUSTOM_FAIL_PROMPT {{page}}\n{{fact_pack}}',
       },
     ],
   };
+  const seeded = store.createItem({
+    project_key: project.project_key,
+    page: 'custom_fail',
+    title: '既有条目',
+    fields: { note: '旧值' },
+    source: 'test',
+  });
   const mock = new MockRunner();
   const partialRunner: LLMRunner = {
     name: 'partial',
     async run(req) {
-      if (req.prompt.startsWith('PAGE: custom_fail')) throw new Error('single page timeout');
+      if (req.context?.kind === 'l1_batch_extract') {
+        const res = await mock.run(req);
+        const json = res.json as { operations?: unknown[] };
+        json.operations = [
+          ...(json.operations ?? []),
+          { page: 'custom_fail', op: 'update', item_id: seeded.id, fields: { note: '新值' } },
+        ];
+        return { ...res, json, raw: JSON.stringify(json) };
+      }
+      if (req.context?.kind === 'l1_reconcile' && req.context.page.id === 'custom_fail') {
+        throw new Error('single page timeout');
+      }
       return mock.run(req);
     },
   };

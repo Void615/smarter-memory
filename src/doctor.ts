@@ -8,7 +8,7 @@ import { resolveTargets, type InstallTarget } from './adapters/index';
 import { resolveCodexProvider } from './codex-config';
 import { AppConfig } from './config';
 import { isDaemonAlive } from './daemon/client';
-import { loadMemoryConfig, memoryConfigPath } from './memory-config';
+import { formatIssues, legacyMemoryConfigPath, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { ensureDir } from './util';
 
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
@@ -58,21 +58,33 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
 
   try {
     const cfgFile = memoryConfigPath(cfg.projectRoot);
+    const legacyFile = legacyMemoryConfigPath(cfg.projectRoot);
     const exists = fs.existsSync(cfgFile);
+    const legacyExists = fs.existsSync(legacyFile);
     const loaded = loadMemoryConfig(cfg.projectRoot);
-    if (loaded.source === 'invalid_fallback') {
+    if (!loaded.ok) {
       checks.push({
         name: 'memory_config',
         group: 'runtime',
         status: 'FAIL',
-        detail: `${cfgFile} is invalid — falling back to built-in ${loaded.config.pages.length}-page preset (${loaded.error ?? ''})`,
+        detail: `${cfgFile} is invalid — generation blocked until fixed (${formatIssues(loaded.issues)})`,
       });
-    } else if (exists) {
+    } else if (legacyExists) {
       checks.push({
         name: 'memory_config',
         group: 'runtime',
-        status: 'PASS',
-        detail: `${loaded.config.pages.length} pages from ${cfgFile}: ${loaded.config.pages.map((p) => p.id).join(', ')}`,
+        status: 'WARN',
+        detail: `legacy ${legacyFile} is ignored — remove it after migrating to ${cfgFile}`,
+      });
+    } else if (exists) {
+      const warnings = loaded.issues.filter((i) => i.level === 'warning');
+      checks.push({
+        name: 'memory_config',
+        group: 'runtime',
+        status: warnings.length > 0 ? 'WARN' : 'PASS',
+        detail:
+          `${loaded.config.pages.length} pages from ${cfgFile}: ${loaded.config.pages.map((p) => p.id).join(', ')}` +
+          (warnings.length > 0 ? ` — ${formatIssues(warnings)}` : ''),
       });
     } else {
       checks.push({

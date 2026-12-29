@@ -23,7 +23,7 @@ bash scripts/demo.sh
 8 步与预期：
 
 1. **install**：`hooks.json` 只多 1 个 `Stop`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
-2. **init + doctor**：`<project>/.smemory/config.json` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
+2. **init + doctor**：`<project>/.smemory/config.yaml` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
 3. **bootstrap --k 1**：按页生成 L1 条目（MockRunner），输出 9 页 trace（有信号的页 `signal_active=true`）。
 4. **pages + list**：先看到 9 页目录（用途、字段、条数），再看到条目与业务字段。
 5. **search convention '启动入口'**：`page=convention results=1 candidates=1`，命中条目标题带 `(score=…)`。
@@ -47,7 +47,7 @@ smarter-memory doctor                     # 体检（codex 登录/自定义 prov
 
 # 3. 到你的项目目录
 cd /path/to/your/project
-smarter-memory init                       # 写 .smemory/config.json（9 页预设，可改）
+smarter-memory init                       # 写 .smemory/config.yaml（9 页预设，可改）
 smarter-memory bootstrap --k 5            # 冷启：最近 5 个会话 → L1 条目
 smarter-memory pages && smarter-memory list
 ```
@@ -108,7 +108,7 @@ smarter-memory clear --yes                                 # 清当前项目数�
 smarter-memory uninstall                                   # 还原 Codex 配置与 2 个 skill，保留项目记忆
 ```
 
-**改结构**：直接编辑 `<project>/.smemory/config.json`（加页、删页、改字段/说明/prompt/信号/limits）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置非法时回退内置 9 页预设，`doctor` 的 `memory_config` 报 FAIL。
+**改结构**：直接编辑 `<project>/.smemory/config.yaml`（pages/fields 用 map；可改字段说明、收录规则、信号、limits、`dream.l3.sections` 与 `dream.l2.guidance`）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置有 error 时阻止生成，`doctor` 的 `memory_config` 报 FAIL；旧 `config.json` 需手工迁移为 YAML。
 
 **改条目**：TUI 里选中条目 → `Enter` 看详情 → `e` 行内编辑（`Ctrl+S` 保存，human 编辑，protection=2）；让 Codex 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
 
@@ -118,7 +118,7 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `doctor` 的 `memory_config` FAIL | `config.json` 非法 JSON 或缺合法页 | 修正 JSON；或删掉文件回退默认 9 页（下次生成/`init` 重新写出） |
+| `doctor` 的 `memory_config` FAIL | `config.yaml` 语法/字段错误，或仅存旧 `config.json` | 按 FAIL 详情修正 YAML；旧 JSON 需按 contracts §2 迁移为 YAML map 结构 |
 | `status.config_source = default` | 项目还没 `init`/还没生成过 | `smarter-memory init` |
 | Stop 后 `deposits` 不涨 | daemon 不可达（spool 已写）或该 session 已沉淀 | `smarter-memory doctor`、`daemon status`、`status`；看 `runtime/daemon.log`；检查 `list --all` |
 | `memory_search` 报未知页 | 页 id 不在配置里 | 先调 `memory_pages`；错误信息列出可用页 |

@@ -297,6 +297,7 @@ test('memory_search supports empty/omitted query and applies authority weighting
   const sb = makeSandbox('search-authority');
   const cfg = getConfig({ cwd: sb.projectDir, home: sb.home, codexHome: sb.codexHome, geminiHome: sb.geminiHome });
   const loaded = loadMemoryConfig(cfg.projectRoot);
+  if (!loaded.ok) throw new Error(loaded.error);
   const store = new Store(cfg.dbPath);
   const pk = (await import('../src/project-resolver')).resolveProject({ cwd: sb.projectDir }).project_key;
   let idAutoNew = '';

@@ -39,8 +39,21 @@ export class DaemonServer {
     this.store.upsertProject(this.project);
   }
 
+  private loggedConfigIssues = new Set<string>();
+
   private config() {
-    return loadMemoryConfig(this.cfg.projectRoot);
+    const loaded = loadMemoryConfig(this.cfg.projectRoot);
+    if (!loaded.ok) {
+      throw Object.assign(new Error(loaded.error), { code: 'INVALID_CONFIG' });
+    }
+    for (const issue of loaded.issues) {
+      if (issue.level !== 'warning') continue;
+      const key = `${issue.path}:${issue.message}`;
+      if (this.loggedConfigIssues.has(key)) continue;
+      this.loggedConfigIssues.add(key);
+      this.log(`config warning [${issue.path || 'config.yaml'}]: ${issue.message}`);
+    }
+    return loaded;
   }
 
   // -------------------------------------------------------------- logging

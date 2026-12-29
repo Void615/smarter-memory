@@ -1,6 +1,6 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { PROJECT_DIR_NAME } from './memory-config';
+import { PROJECT_DIR_NAME, memoryConfigPath } from './memory-config';
 import { defaultIpcPath } from './platform';
 import { findProjectRoot } from './project-resolver';
 
@@ -11,7 +11,7 @@ export interface AppConfig {
   projectRoot: string;
   /** <projectRoot>/.smemory */
   projectDir: string;
-  /** <projectRoot>/.smemory/config.json */
+  /** <projectRoot>/.smemory/config.yaml */
   configPath: string;
   /** <projectRoot>/.smemory/MEMORY.md (L3 top-level project radar, Dream-derived) */
   memoryMdPath: string;
@@ -100,7 +100,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     home,
     projectRoot,
     projectDir,
-    configPath: path.join(projectDir, 'config.json'),
+    configPath: memoryConfigPath(projectRoot),
     memoryMdPath: path.join(projectDir, 'MEMORY.md'),
     pinnedMdPath: path.join(projectDir, 'PINNED.md'),
     wikiDir: path.join(projectDir, 'wiki'),
