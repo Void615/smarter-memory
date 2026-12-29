@@ -14,7 +14,7 @@ import {
 } from '../recall-instructions';
 import { parseCodexTranscript, type TranscriptEvents } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
-import { atomicWriteFileSync, ensureDir, isPathWithin, nowMs, readJsonSafe, sha256 } from '../util';
+import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, sha256 } from '../util';
 import { VERSION } from '../version';
 import {
   BLOCK_END,
@@ -24,6 +24,7 @@ import {
   SKILL_MARKER,
   type HarnessAdapter,
   type HarnessInstallOptions,
+  type HarnessSessionRef,
   type InstallManifest,
   type InstallSkillResult,
   type ParsedHookInput,
@@ -680,6 +681,24 @@ export const codexAdapter: HarnessAdapter = {
 
   formatHookOutput(_event: HookEvent): string {
     return '';
+  },
+
+  listSessionRefs(cfg: AppConfig): HarnessSessionRef[] {
+    const sessionsDir = path.join(cfg.codexHome, 'sessions');
+    const refs: HarnessSessionRef[] = [];
+    for (const file of listJsonlFiles(sessionsDir)) {
+      const meta = readSessionMeta(file);
+      if (!meta || !meta.session_id || !meta.cwd || !path.isAbsolute(meta.cwd)) continue;
+      let lastActiveMs = 0;
+      try {
+        lastActiveMs = fs.statSync(file).mtimeMs;
+      } catch {
+        continue;
+      }
+      const workspace = canonicalPath(meta.cwd);
+      refs.push({ projectId: workspace, workspace, sessionId: meta.session_id, path: file, lastActiveMs });
+    }
+    return refs;
   },
 
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[] {

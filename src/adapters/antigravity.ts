@@ -16,7 +16,7 @@ import {
   type TranscriptEvents,
 } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
-import { atomicWriteFileSync, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
+import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
 import { VERSION } from '../version';
 import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
 import {
@@ -28,6 +28,7 @@ import {
   type AntigravityUninstallResult,
   type HarnessAdapter,
   type HarnessInstallOptions,
+  type HarnessSessionRef,
   type InstallManifest,
   type ParsedHookInput,
 } from './types';
@@ -265,6 +266,19 @@ function uriToPath(uri: string): string | null {
   return uri;
 }
 
+/** Local filesystem path for a workspace URI entry; non-local URIs (ssh/remote) have no local landing root. */
+function localWorkspacePath(uri: string): string | null {
+  if (!uri || typeof uri !== 'string') return null;
+  if (uri.startsWith('file://')) {
+    try {
+      return fileURLToPath(uri);
+    } catch {
+      return null;
+    }
+  }
+  return path.isAbsolute(uri) ? uri : null;
+}
+
 function unwrapJsonString(val: unknown): unknown {
   if (typeof val !== 'string') return val;
   const trimmed = val.trim();
@@ -327,6 +341,89 @@ export const antigravityAdapter: HarnessAdapter = {
 
   formatHookOutput(event: HookEvent): string {
     return event === 'SessionStart' || event === 'Stop' ? '{}' : '';
+  },
+
+  listSessionRefs(cfg: AppConfig): HarnessSessionRef[] {
+    const dbCandidates = [
+      path.join(cfg.geminiHome, 'antigravity', 'conversation_summaries.db'),
+      path.join(cfg.geminiHome, 'antigravity-cli', 'conversation_summaries.db'),
+    ];
+    const refs: HarnessSessionRef[] = [];
+    for (const dbPath of dbCandidates) {
+      if (!fs.existsSync(dbPath)) continue;
+      let db: DatabaseSync | null = null;
+      try {
+        db = new DatabaseSync(dbPath, { readOnly: true });
+        const rows = db
+          .prepare(
+            `SELECT conversation_id, title, preview, workspace_uris, last_modified_time, app_data_dir, parent_conversation_id
+             FROM conversation_summaries
+             ORDER BY last_modified_time DESC`,
+          )
+          .all() as Array<{
+          conversation_id: string;
+          title?: string;
+          preview?: string;
+          workspace_uris?: string;
+          last_modified_time?: string;
+          app_data_dir?: string;
+          parent_conversation_id?: string;
+        }>;
+        for (const row of rows) {
+          if (!row?.conversation_id) continue;
+          if (row.parent_conversation_id && String(row.parent_conversation_id).trim()) continue;
+          const title = String(row.title ?? '');
+          const preview = String(row.preview ?? '');
+          if (title.includes(INTERNAL_PROMPT_MARKER) || preview.includes(INTERNAL_PROMPT_MARKER)) continue;
+          const uris = safeJsonParse<unknown>(String(row.workspace_uris ?? '[]'));
+          if (!Array.isArray(uris)) continue;
+          const appDir = row.app_data_dir && row.app_data_dir.trim() ? row.app_data_dir.trim() : 'antigravity';
+          const transcriptPath = path.join(
+            cfg.geminiHome,
+            appDir,
+            'brain',
+            row.conversation_id,
+            '.system_generated',
+            'logs',
+            'transcript.jsonl',
+          );
+          if (!fs.existsSync(transcriptPath)) continue;
+          let lastActiveMs = Date.parse(String(row.last_modified_time ?? ''));
+          if (!Number.isFinite(lastActiveMs)) {
+            try {
+              lastActiveMs = fs.statSync(transcriptPath).mtimeMs;
+            } catch {
+              continue;
+            }
+          }
+          const seen = new Set<string>();
+          for (const rawUri of uris) {
+            if (typeof rawUri !== 'string') continue;
+            const wsPath = localWorkspacePath(rawUri);
+            if (!wsPath) continue;
+            const workspace = canonicalPath(wsPath);
+            if (seen.has(workspace)) continue;
+            seen.add(workspace);
+            refs.push({
+              projectId: workspace,
+              workspace,
+              sessionId: row.conversation_id,
+              path: transcriptPath,
+              lastActiveMs,
+            });
+          }
+        }
+      } catch {
+        /* missing table / locked db -> skip cleanly */
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return refs;
   },
 
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[] {

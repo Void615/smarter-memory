@@ -33,6 +33,16 @@ export function findProjectRoot(cwd: string, excludeDir?: string): string {
   }
 }
 
+/**
+ * Memory landing root for a discovered workspace. Reuses findProjectRoot only for definite absolute
+ * workspace paths; never creates directories or project files.
+ */
+export function resolveLandingRoot(workspace: string, excludeDir?: string): string {
+  if (!workspace) return workspace;
+  if (!path.isAbsolute(workspace)) return canonicalPath(workspace);
+  return findProjectRoot(workspace, excludeDir);
+}
+
 export function projectKeyForRoot(root: string): string {
   return `p_${sha1(normalizePathKey(root)).slice(0, 10)}`;
 }

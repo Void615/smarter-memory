@@ -19,7 +19,7 @@ import {
   type TranscriptEvents,
 } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
-import { atomicWriteFileSync, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
+import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
 import { VERSION } from '../version';
 import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
 import {
@@ -30,6 +30,7 @@ import {
   type ClaudeUninstallResult,
   type HarnessAdapter,
   type HarnessInstallOptions,
+  type HarnessSessionRef,
   type InstallManifest,
   type ParsedHookInput,
 } from './types';
@@ -542,6 +543,42 @@ export const claudeAdapter: HarnessAdapter = {
   formatHookOutput(_event: HookEvent): string {
     // Claude Code injects SessionStart stdout into the model context; stay silent for zero injection.
     return '';
+  },
+
+  listSessionRefs(cfg: AppConfig): HarnessSessionRef[] {
+    const projectsDir = path.join(cfg.claudeHome, 'projects');
+    let dirs: fs.Dirent[] = [];
+    try {
+      dirs = fs.readdirSync(projectsDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const refs: HarnessSessionRef[] = [];
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const dir = path.join(projectsDir, d.name);
+      let files: fs.Dirent[] = [];
+      try {
+        files = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const f of files) {
+        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+        const file = path.join(dir, f.name);
+        const meta = readClaudeSessionMeta(file);
+        if (!meta || !meta.session_id || !meta.cwd || !path.isAbsolute(meta.cwd)) continue;
+        let lastActiveMs = 0;
+        try {
+          lastActiveMs = fs.statSync(file).mtimeMs;
+        } catch {
+          continue;
+        }
+        const workspace = canonicalPath(meta.cwd);
+        refs.push({ projectId: workspace, workspace, sessionId: meta.session_id, path: file, lastActiveMs });
+      }
+    }
+    return refs;
   },
 
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[] {
