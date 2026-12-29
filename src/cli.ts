@@ -8,6 +8,7 @@ import { install, uninstall } from './installer';
 import type { InstallTarget } from './adapters/types';
 import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { BootstrapResult, StatusResult } from './protocol';
+import { runSetupCli, setupHelp } from './setup-cli';
 import { DreamResult, ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
 import { runTui } from './tui/app';
@@ -62,6 +63,8 @@ const HELP = `smarter-memory ${VERSION} — structured, project-local memory for
 Usage: smarter-memory <command> [options]
 
 Setup
+  setup options|inspect|check|plan|trial|apply [--json] [--cwd DIR]
+                                              Noninteractive shared onboarding: choices, read-only state, availability, preview, trial, confirmed apply
   install [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]
                                               Install hooks, MCP, shallow recall rules & skills (reversible)
   uninstall [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]
@@ -557,7 +560,17 @@ async function main(): Promise<void> {
   const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
   const cfg = getConfig({ cwd });
 
+  // Subcommand help must return before any command body can write files or spawn work.
+  if (p.flags.help === true || p.flags.h === true) {
+    if (cmd === 'setup') console.log(setupHelp(p.pos[1]));
+    else console.log(HELP);
+    return;
+  }
+
   switch (cmd) {
+    case 'setup':
+      process.exitCode = await runSetupCli(cfg, p.pos.slice(1), { json: flagBool(p, 'json') });
+      return;
     case 'init':
       cmdInit(cfg, p);
       return;
