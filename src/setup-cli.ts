@@ -146,7 +146,7 @@ function printHumanInspect(out: SetupInspect, write: (s: string) => void): void 
         `${agent.counts.projects} project(s), ${agent.counts.sessions} session(s), processed=${agent.counts.processed}, pending=${agent.counts.pending}\n`,
     );
     for (const p of agent.projects) {
-      write(`  - ${p.name} (${p.sourceKey}) root=${p.root}${p.target_root ? '' : ' [other root]'} enabled=${p.enabled} activation=${p.activation}\n`);
+      write(`  - ${p.name} (${p.sourceKey}) root=${p.root}${p.target_root ? ' [launch]' : ''} enabled=${p.enabled} activation=${p.activation}\n`);
       for (const s of p.sessions) write(`      ${s.sessionId} ${s.status}${s.reason ? ` (${s.reason})` : ''}\n`);
     }
   }
@@ -185,9 +185,22 @@ function printHumanPlan(out: SetupPlan, write: (s: string) => void): void {
   for (const src of out.summary.per_source) {
     write(`  ${src.harness}: selected=${src.selected} skipped=${src.skipped}\n`);
     for (const p of src.projects) {
-      write(`    ${p.name} ${p.mode ?? ''} selected=${p.selected} skipped=${p.skipped}\n`);
+      write(`    ${p.name} (${p.root}) ${p.mode ?? ''} selected=${p.selected} skipped=${p.skipped}\n`);
     }
   }
+  write(`Landing roots:\n`);
+  for (const t of out.targets) {
+    write(
+      `  ${t.root} -> ${t.memory_dir}/${t.new_project ? ' [new project]' : ''} selected=${t.selected} skipped=${t.skipped} sources=${t.sources.join(',') || 'none'}\n`,
+    );
+    for (const p of t.projects) {
+      write(`    ${p.harness}:${p.name} selected=${p.selected} skipped=${p.skipped} mode=${p.mode ?? ''}\n`);
+    }
+    for (const c of t.changes) {
+      write(`    ${c.action} ${c.path} (${c.kind})${c.detail ? ` — ${c.detail}` : ''}\n`);
+    }
+  }
+  if (out.targets.length === 0) write(`  (none)\n`);
   write(`Files:\n`);
   for (const f of out.summary.files) write(`  ${f.action.padEnd(9)} ${f.path}${f.module ? ` (${f.module})` : ''}\n`);
   if (out.summary.files.length === 0) write(`  (no file changes)\n`);
@@ -222,6 +235,12 @@ function printHumanApply(out: SetupApplyResult, write: (s: string) => void): voi
   write(`Generation: ${g.status}${g.reason ? ` (${g.reason})` : ''} selected=${g.selected} processed=${g.processed} failed=${g.failed} created=${g.created} updated=${g.updated} invalidated=${g.invalidated}\n`);
   write(`Retrieval: ${out.verification.retrieval.status} active=${out.verification.retrieval.active_items}\n`);
   for (const sample of out.verification.retrieval.samples) write(`  ${sample.id} [${sample.page}] ${sample.title}\n`);
+  for (const target of out.verification.targets) {
+    const g = target.generation;
+    write(
+      `Landing root ${target.root}: generation=${g.status}${g.reason ? ` (${g.reason})` : ''} selected=${g.selected} processed=${g.processed} failed=${g.failed} · retrieval=${target.retrieval.status} active=${target.retrieval.active_items} · writes=${target.config_writes.length}${target.error ? ` · error=${target.error}` : ''}\n`,
+    );
+  }
   for (const step of out.verification.next_steps) write(`Next: ${step}\n`);
   if (out.error) write(`Error [${out.error.code}]: ${out.error.message}\n`);
   write(`Verification states: ${out.verification.states.join(', ') || 'ready'}\n`);

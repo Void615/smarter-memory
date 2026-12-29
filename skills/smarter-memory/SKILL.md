@@ -21,6 +21,7 @@ Smarter Memory 把当前项目的记忆按「页」组织成结构化条目，�
 - **先看现状再行动**：接入前用 `smarter-memory setup options --json` 读取当前选项和默认值，用 `setup inspect --json` / `setup check --json` 查看只读现状；不要凭记忆猜测选项或文件路径。
 - **CLI 缺失时先委托安装**：若 `smarter-memory` 尚未安装，按 `references/onboarding.md` 说明 npm 安装或 `git clone` 本地构建两种路径，取得用户同意后再执行。Skill 本身可先独立安装，不依赖 CLI 即可开始说明和检查环境。
 - **授权后才应用变更**：`setup plan` 只预览，不写文件、不调用模型；只有用户明确确认后才提交 `setup apply` 的 `confirm: true`。取消用 `confirm: false` 或停止操作，不产生任何写入。终端与 Agent 共用同一套选项、计划、确认与取消语义。
+- **按宿主项目与模块独立**：来源按宿主发现的项目驱动，每个落点分别写入、生成与验证，同目录多宿主只共享一份项目配置；模块按宿主独立授权。当前项目选择用 `overrides[sourceKey]` 显式保留（`"on"`/`"off"`），`autoEnable` 只决定以后新发现项目。
 - **模型与密钥**：生成与 Dreaming 共用一个 Provider；API Key 只通过本机环境变量提供，在对话、预览、诊断中只展示变量名和是否已配置，不要求用户粘贴密钥。
 - **Agent 纠偏与人工编辑分开**：日常纠偏用 MCP `memory_edit`（`protection=1`）；CLI `smarter-memory edit` 是人工编辑（`protection=2`），不要把 CLI 人工编辑当作 Agent 纠偏。只有用户明确要求记住时才用 `memory_add`。
 - **边界**：只读写当前项目作用域内的记忆；不把密钥、令牌、内部凭据、未脱敏日志写入查询、字段或配置文件；不直接改 `memory.db`；破坏性操作（`uninstall`、`clear --yes`、删除 `.smemory/`）先说明影响并取得明确确认。

@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as readline from 'node:readline/promises';
 import type { HarnessId } from './adapters/types';
 import { parseSourceKey } from './activation';
@@ -246,7 +247,7 @@ function writeManualSteps(write: (text: string) => void, title: string, steps: A
 
 function renderGuide(options: SetupOptions, write: (text: string) => void): void {
   write('Smarter Memory 尚未接入当前项目。\n');
-  write('在交互终端运行 smarter-memory 会按以下阶段逐步问答（确认前不写入文件、不调用模型，随时可取消）：\n');
+  write('在交互终端运行 smarter-memory 会依次完成以下步骤；确认前不写文件、不调用模型，可随时取消：\n');
   for (const stage of options.stages) {
     write(`  ${stage.order}. ${stage.title} — ${stage.description}\n`);
   }
@@ -584,8 +585,8 @@ class TerminalSession {
 
   private async stageUnderstand(): Promise<'continue' | 'trial'> {
     this.header('understand');
-    this.write('本地存储与会话读取仅限当前项目和你选择的来源；生成与 Dreaming 共用所选模型，可能产生额度消耗。\n');
-    this.write('确认前不会写入文件或调用模型；中途可随时取消。\n');
+    this.write('Smarter Memory 会把项目里的约定、避坑与进展按页整理成长期记忆，供 Codex、Claude Code 和 Antigravity 共用。\n');
+    this.write('记忆保存在本地；生成与 Dreaming 会读取所选会话并调用所选模型，可能产生额度消耗。确认前不会写入文件或调用模型，中途可随时取消。\n');
     for (;;) {
       const raw = (await this.ask('请选择 [Enter=继续, t=先试试, q=退出]：')).toLowerCase();
       if (raw === '' || raw === 'c' || raw === 'continue' || raw === '继续' || raw === '1') return 'continue';
@@ -646,7 +647,7 @@ class TerminalSession {
         }
         for (const p of agent.projects) {
           this.write(
-            `    - ${p.name}（${p.sourceKey}）${p.target_root ? '' : ' [其他目录，不在本次落点]'} · ${p.enabled ? '启用' : '已关闭'} · ${p.activation} · 历史${p.history_applied ? '已应用' : '未应用'} · 会话 ${p.counts.total}（已处理 ${p.counts.processed} / 待处理 ${p.counts.pending}）\n`,
+            `    - ${p.name}（${p.sourceKey}）→ ${p.root}/.smemory/${p.target_root ? '（当前目录）' : ''} · ${p.enabled ? '启用' : '已关闭'} · ${p.activation} · 历史${p.history_applied ? '已应用' : '未应用'} · 会话 ${p.counts.total}（已处理 ${p.counts.processed} / 待处理 ${p.counts.pending}）\n`,
           );
           const shown = p.sessions.slice(0, 5);
           for (const s of shown) {
@@ -663,11 +664,11 @@ class TerminalSession {
         this.write('当前窗口内未发现所选来源的项目/会话；仍可继续配置新项目。\n');
         break;
       }
-      this.write('项目列表：\n');
+      this.write('项目列表（按需调整，直接回车使用当前选择）：\n');
       projectRows.forEach((row, i) => {
         const p = row.project;
         this.write(
-          `  ${i + 1}. ${sourceLabel(p.sourceKey)} · ${p.name} · ${p.enabled ? '启用' : '已关闭'} · ${p.activation}\n`,
+          `  ${i + 1}. ${sourceLabel(p.sourceKey)} · ${p.name} → ${p.root}/.smemory/ · ${p.enabled ? '启用' : '已关闭'} · ${p.activation}\n`,
         );
       });
       const raw = await this.ask('项目启停调整（Enter=继续；输入编号切换启用/关闭，逗号分隔；q=退出）：');
@@ -954,9 +955,9 @@ class TerminalSession {
     this.header('authorization');
     const selectedHosts = this.draft.sources;
     for (const mod of this.options.modules) {
-      const values = selectedHosts.map((h) => this.draft.modules[h]?.[mod.id]);
+      const values = selectedHosts.map((h) => Boolean(this.draft.modules[h]?.[mod.id] ?? mod.default));
       const current =
-        selectedHosts.length > 0 && values.every((v) => v === values[0]) ? Boolean(values[0]) : mod.default;
+        selectedHosts.length > 0 && values.every((v) => v === values[0]) ? values[0] : mod.default;
       this.write(`\n${mod.label}（${mod.id}）\n`);
       this.write(`  作用：${mod.description}\n`);
       this.write(`  开启后：${mod.impact}\n`);
@@ -967,13 +968,49 @@ class TerminalSession {
       if (files.length > 0) {
         this.write(`  落盘位置：\n${files.map((f) => `    ${f}`).join('\n')}\n`);
       }
-      const enabled = await this.askBool(
-        `启用「${mod.label}」`,
-        current,
-        current ? '开启' : '关闭',
-      );
-      for (const h of selectedHosts) {
+      const setHost = (h: HarnessId, enabled: boolean): void => {
         this.draft.modules[h] = { ...this.draft.modules[h], [mod.id]: enabled } as HarnessModules;
+      };
+      if (selectedHosts.length <= 1) {
+        const enabled = await this.askBool(`启用「${mod.label}」`, current, current ? '开启' : '关闭');
+        for (const h of selectedHosts) setHost(h, enabled);
+        continue;
+      }
+      const currentText = selectedHosts
+        .map((h, i) => `${hostLabel(this.options, h)}=${values[i] ? '开' : '关'}`)
+        .join('，');
+      this.write(`  当前：${currentText}\n`);
+      for (;;) {
+        const raw = (
+          await this.ask(
+            `启用「${mod.label}」？[Enter=保持当前，y=全部开启，n=全部关闭，e=按宿主分别设置]：`,
+          )
+        ).toLowerCase();
+        if (raw === '') {
+          selectedHosts.forEach((h, i) => setHost(h, values[i]));
+          break;
+        }
+        if (['y', 'yes', '是', '1', '开', '开启', 'on', 'all'].includes(raw)) {
+          for (const h of selectedHosts) setHost(h, true);
+          break;
+        }
+        if (['n', 'no', '否', '0', '关', '关闭', 'off', 'none'].includes(raw)) {
+          for (const h of selectedHosts) setHost(h, false);
+          break;
+        }
+        if (['e', 'edit', 'custom', '按宿主', '分别', '按宿主选择'].includes(raw)) {
+          for (let i = 0; i < selectedHosts.length; i++) {
+            const h = selectedHosts[i];
+            const enabled = await this.askBool(
+              `  ${hostLabel(this.options, h)} 启用「${mod.label}」`,
+              values[i],
+              values[i] ? '开启' : '关闭',
+            );
+            setHost(h, enabled);
+          }
+          break;
+        }
+        this.write('无法识别，请输入 Enter、y、n 或 e。\n');
       }
     }
 
@@ -998,6 +1035,20 @@ class TerminalSession {
     );
     const check = await checkSetup(this.cfg, { draft: cloneDraft(this.draft) });
     writeManualSteps(this.write, '宿主要求的信任/重载步骤（执行后列出）', check.manual_steps);
+  }
+
+  /** Keep projects enabled in this run independently from the policy for future discovered projects. */
+  private pinCurrentProjectSelection(): void {
+    const view = inspectSetup(this.cfg, { draft: cloneDraft(this.draft) });
+    const overrides = { ...this.draft.overrides };
+    for (const agent of view.agents) {
+      if (!this.draft.sources.includes(agent.harness)) continue;
+      for (const p of agent.projects) {
+        if (overrides[p.sourceKey] === 'off') continue;
+        if (p.enabled) overrides[p.sourceKey] = 'on';
+      }
+    }
+    this.draft.overrides = overrides;
   }
 
   private async stageStrategy(): Promise<void> {
@@ -1055,6 +1106,7 @@ class TerminalSession {
       }
       this.write(`无法识别的新项目策略：${raw}。请输入 1-${policies.length}。\n`);
     }
+    if (!autoEnable) this.pinCurrentProjectSelection();
     this.draft.autoEnable = autoEnable;
 
     const plan = await planSetup(this.cfg, { draft: cloneDraft(this.draft) });
@@ -1065,7 +1117,7 @@ class TerminalSession {
     for (const src of plan.summary.per_source) {
       this.write(`  ${hostLabel(this.options, src.harness)}：选中 ${src.selected}，跳过 ${src.skipped}\n`);
       for (const p of src.projects) {
-        this.write(`    - ${p.name}（${p.mode ?? '—'}）：选中 ${p.selected}，跳过 ${p.skipped}\n`);
+        this.write(`    - ${p.name} → ${p.root}/.smemory/（${p.mode ?? '—'}）：选中 ${p.selected}，跳过 ${p.skipped}\n`);
       }
     }
     if (plan.selection.selected_count === 0) {
@@ -1146,16 +1198,17 @@ class TerminalSession {
     const stage = this.stageInfo('confirm');
     this.write(`\n[${stage.order}/${this.options.stages.length}] ${stage.title}\n${stage.description}\n`);
     this.write('\n将使用一个模型整理以下记录\n');
-    for (const src of plan.summary.per_source) {
-      const label = hostLabel(this.options, src.harness);
-      if (src.projects.length === 0) {
-        this.write(
-          `  ${label.padEnd(12)} 未发现项目/会话（选中 ${src.selected}，跳过 ${src.skipped}）\n`,
-        );
-        continue;
+    if (plan.targets.length === 0) {
+      this.write('  未选择任何项目落点；仅安装宿主模块与用户设置。\n');
+    }
+    for (const target of plan.targets) {
+      const heading = target.new_project ? `当前目录新项目 ${target.root}` : `${target.root}（${target.name}）`;
+      this.write(`  落点：${heading}\n`);
+      if (target.projects.length === 0) {
+        this.write('    当前窗口内未发现项目/会话；无历史可整理，仅写入项目配置\n');
       }
-      src.projects.forEach((p, idx) => {
-        const name = idx === 0 ? label.padEnd(12) : ' '.repeat(12);
+      for (const p of target.projects) {
+        const label = hostLabel(this.options, p.harness);
         const total = p.selected + p.skipped;
         const modeLabel =
           p.mode === 'incremental'
@@ -1164,11 +1217,41 @@ class TerminalSession {
               ? describeColdStart(this.options, plan.summary.cold_start)
               : '未启用';
         this.write(
-          `  ${name} ${p.name.padEnd(12)} ${modeLabel} ${total} 个候选 → 选中 ${p.selected} 个（跳过 ${p.skipped} 个）\n`,
+          `    ${label} · ${p.name}  ${modeLabel} ${total} 个候选 → 选中 ${p.selected} 个（跳过 ${p.skipped} 个）\n`,
         );
-      });
+      }
+      this.write(`    写入位置：${target.memory_dir}/\n`);
+      if (target.changes.length > 0) {
+        const changeText = target.changes
+          .map((c) => {
+            const rel = path.relative(target.root, c.path) || c.path;
+            const detail =
+              c.kind === 'git-ignore' && c.detail === '.smemory/'
+                ? '追加 .smemory/'
+                : c.detail && c.action !== 'unchanged'
+                  ? c.detail
+                  : '';
+            return `${actionLabel(c.action)} ${rel}${detail ? `（${detail}）` : ''}`;
+          })
+          .join('；');
+        this.write(`    落点变更：${changeText}\n`);
+      }
     }
-    this.write(`  共 ${plan.selection.selected_count} 个会话，写入同一个 ${this.cfg.projectDir}/\n`);
+    if (plan.targets.length === 1) {
+      const target = plan.targets[0];
+      if (target.new_project && target.projects.length === 0) {
+        this.write(`  共 ${plan.selection.selected_count} 个会话，无历史；配置写入 ${target.memory_dir}/\n`);
+      } else {
+        this.write(`  共 ${plan.selection.selected_count} 个会话，写入 ${target.memory_dir}/\n`);
+      }
+    } else if (plan.targets.length > 1) {
+      this.write(`  共 ${plan.selection.selected_count} 个会话，分布写入 ${plan.targets.length} 个落点：\n`);
+      for (const target of plan.targets) {
+        this.write(`    ${target.memory_dir}/（选中 ${target.selected} 个）\n`);
+      }
+    } else {
+      this.write(`  共 ${plan.selection.selected_count} 个会话，无项目落点写入。\n`);
+    }
 
     this.write('\n模型去向\n');
     this.write(`  生成与 Dreaming：${plan.provider.summary}\n`);
@@ -1196,7 +1279,7 @@ class TerminalSession {
     this.write(
       `  Git 忽略：${
         plan.summary.ignore_git
-          ? `将 ${this.options.git_ignore.rule} 加入 .gitignore（仅 Git 项目；已存在不重复追加）`
+          ? `将 ${this.options.git_ignore.rule} 加入各落点 .gitignore（仅 Git 项目；已存在不重复追加）`
           : '不改 Git 规则；已跟踪文件不会自动取消跟踪'
       }\n`,
     );
@@ -1209,6 +1292,10 @@ class TerminalSession {
         policy?.description ? ` — ${policy.description}` : ''
       }\n`,
     );
+    const pinnedOn = Object.entries(plan.draft.overrides).filter(([, value]) => value === 'on');
+    if (pinnedOn.length > 0) {
+      this.write(`  当前已选项目（保持启用）：${pinnedOn.length} 个\n`);
+    }
 
     this.write('\n用量与耗时\n');
     this.write(`  规模：${plan.usage.sessions} 个会话，预计 ${plan.usage.expected_batches} 个批次\n`);
@@ -1229,24 +1316,16 @@ class TerminalSession {
     this.write(`  说明：${plan.usage.note}\n`);
 
     this.write('\n文件变更\n');
-    if (plan.install.changes.length === 0) {
-      this.write('  宿主变更：（无）\n');
+    if (plan.summary.files.length === 0) {
+      this.write('  （无新增或修改文件）\n');
     } else {
-      this.write('  宿主变更：\n');
-      for (const change of plan.install.changes) {
+      for (const change of plan.summary.files) {
         this.write(
-          `    ${actionLabel(change.action).padEnd(4)} ${change.path}${change.module ? ` (${change.module})` : ''}\n`,
+          `  ${actionLabel(change.action).padEnd(4)} ${change.path}${change.module ? ` (${change.module})` : ''}\n`,
         );
       }
+      this.write(`  本次计划写入 ${plan.confirmation.writes.length} 个路径。\n`);
     }
-    this.write('  项目变更：\n');
-    for (const change of plan.project_changes) {
-      this.write(
-        `    ${actionLabel(change.action).padEnd(4)} ${change.path} (${change.kind})${change.detail ? ` — ${change.detail}` : ''}\n`,
-      );
-    }
-    this.write(`  本次计划写入 ${plan.confirmation.writes.length} 个路径：\n`);
-    for (const w of plan.confirmation.writes) this.write(`    ${w}\n`);
     writeManualSteps(this.write, '宿主要求的信任/重载步骤', plan.manualSteps);
 
     this.write('\n不会处理 / 被忽略\n');
@@ -1265,9 +1344,13 @@ class TerminalSession {
       }
     }
     this.write(`  已关闭模块：${closedModules.length ? closedModules.join('；') : '无'}。\n`);
+    const projectNames = new Map<string, string>();
+    for (const src of plan.summary.per_source) {
+      for (const p of src.projects) projectNames.set(p.sourceKey, `${hostLabel(this.options, src.harness)}/${p.name}`);
+    }
     const offOverrides = Object.entries(plan.draft.overrides)
       .filter(([, value]) => value === 'off')
-      .map(([key]) => sourceLabel(key));
+      .map(([key]) => projectNames.get(key) ?? sourceLabel(key));
     this.write(`  已明确关闭的来源项目：${offOverrides.length ? offOverrides.join('、') : '无'}。\n`);
     if (!isGitProject(this.cfg.projectRoot)) {
       this.write(`  Git 忽略：${this.options.git_ignore.non_git_behavior}。\n`);
@@ -1357,6 +1440,15 @@ class TerminalSession {
     }
     if (v.retrieval.suggested_question) {
       this.write(`核验建议：向 Agent 提问「${v.retrieval.suggested_question}」\n`);
+    }
+    if (v.targets.length > 0) {
+      this.write('落点验证：\n');
+      for (const target of v.targets) {
+        const tg = target.generation;
+        this.write(
+          `  ${target.root}${target.new_project ? '（新项目）' : ''}：生成=${tg.status}${tg.reason ? `(${tg.reason})` : ''} 选中=${tg.selected} 已处理=${tg.processed} 失败=${tg.failed} · 检索=${target.retrieval.status} active=${target.retrieval.active_items} · 写入=${target.config_writes.length} 个路径${target.error ? ` · 错误=${target.error}` : ''}\n`,
+        );
+      }
     }
     if (v.next_steps.length > 0) {
       this.write('下一步：\n');

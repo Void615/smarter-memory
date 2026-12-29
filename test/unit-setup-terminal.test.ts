@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { claudePluginDir } from '../src/adapters/claude';
 import { getConfig } from '../src/config';
-import { applySetup, inspectSetup, planSetup } from '../src/setup';
+import { sourceKeyFor } from '../src/discovery';
+import { applySetup, buildSetupOptions, inspectSetup, planSetup } from '../src/setup';
 import { runSetupTerminal, type SetupIO } from '../src/setup-terminal';
-import { defaults, saveSettings } from '../src/settings';
+import { defaults, loadSettings, saveSettings } from '../src/settings';
 import type { SetupApplyResult, SetupPlan, SetupTrialResult } from '../src/protocol';
 import type { HarnessModules, Settings } from '../src/types';
-import { sha256 } from '../src/util';
+import { canonicalPath, sha256 } from '../src/util';
 import {
   cleanupSandbox,
   makeSandbox,
@@ -198,10 +200,10 @@ function apiProvider(baseUrl: string, keyEnv = 'SM_TEST_TERMINAL_KEY', model = '
   return { kind: 'api' as const, baseUrl, model, keyEnv };
 }
 
-function writeRecentCodexSession(sb: Sandbox, id: string, now: number, offsetMs: number): string {
+function writeRecentCodexSession(sb: Sandbox, id: string, now: number, offsetMs: number, cwd = sb.projectDir): string {
   const file = writeSession(sb, {
     id,
-    cwd: sb.projectDir,
+    cwd,
     user: `约定：${id} 必须流式写入`,
     assistant: `已按约定处理 ${id}，涉及文件: src/${id}.ts`,
     commands: [{ cmd: 'npm test', output: 'Tests: 2 passed', exit: 0 }],
@@ -692,6 +694,287 @@ test('CLI bare command is nonblocking without a TTY (guide then status); install
     assert.match(status.stdout, /smarter-memory setup/);
     assert.deepEqual(diffPaths(beforeStatus, snapshotTree(sb.root)), []);
     assert.equal(fs.existsSync(sb.socketPath), false);
+  } finally {
+    restoreEnv();
+    cleanupSandbox(sb);
+  }
+});
+
+test('terminal manual new-project policy keeps currently selected projects explicit, respects closed/old overrides, and future projects follow policy', async () => {
+  const sb = makeSandbox('terminal-manual-policy');
+  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_TERMINAL_KEY: 'sk-test-manual-policy' }));
+  const cfg = cfgFor(sb);
+  const rootA = sb.projectDir;
+  const rootB = path.join(sb.root, 'project-b');
+  try {
+    const now = Date.now();
+    fs.mkdirSync(rootB, { recursive: true });
+    writeRecentCodexSession(sb, 'manual-a', now, 60_000);
+    const keyA = sourceKeyFor('codex', canonicalPath(rootA));
+    const keyB = sourceKeyFor('codex', canonicalPath(rootB));
+    const base = 'http://127.0.0.1:9/v1';
+    const lines = [
+      '', // understand
+      '1', // sources
+      '', // project adjust
+      '4', // provider api
+      base,
+      'chosen',
+      'SM_TEST_TERMINAL_KEY',
+      '', '', '', '', '', // five modules (single host defaults)
+      '', // cold start mode
+      '', // limit
+      '2', // future new-project policy: manual
+      '', // confirm apply
+    ];
+    const before = snapshotTree(sb.root);
+    const run = await runTerminal(cfg, lines);
+    assert.equal(run.code, 0, run.errorOutput + run.output);
+    const plan = run.plans[run.plans.length - 1];
+    assert.equal(plan.draft.autoEnable, false);
+    assert.equal(plan.draft.overrides[keyA], 'on', 'current project is pinned explicitly before switching to manual policy');
+    assert.equal(plan.selection.selected.some((s) => s.sessionId === 'manual-a'), true);
+    assert.equal(plan.selection.skipped.some((s) => s.sessionId === 'manual-a' && s.reason === 'not_enabled'), false);
+    assert.equal(run.applies.length, 1);
+    assert.equal(run.applies[0].ok, true, JSON.stringify(run.applies[0].error ?? run.applies[0].steps));
+    assert.ok(run.questions.some((q) => /启用「MCP」 \[Y\/n\]/.test(q)), 'single-host authorization keeps the simple prompt');
+    assert.ok(diffPaths(before, snapshotTree(sb.root)).length > 0);
+    const saved = loadSettings(sb.home)!;
+    assert.equal(saved.autoEnable, false);
+    assert.equal(saved.overrides[keyA], 'on');
+    const inspected = inspectSetup(cfg);
+    const projectA = inspected.agents.find((a) => a.harness === 'codex')!.projects[0];
+    assert.equal(projectA.enabled, true);
+    assert.equal(projectA.activation, 'active');
+
+    // A future newly discovered project follows manual policy (not enabled until explicitly turned on).
+    writeRecentCodexSession(sb, 'manual-b', now - 1_000, 30_000, rootB);
+    const futurePlan = await planSetup(cfg, {});
+    assert.equal(futurePlan.ready, true);
+    assert.equal(futurePlan.selection.selected.length, 0);
+    assert.ok(futurePlan.selection.skipped.some((s) => s.sourceKey === keyB && s.reason === 'not_enabled'));
+    assert.deepEqual(futurePlan.targets.map((t) => canonicalPath(t.root)), [canonicalPath(rootA)]);
+    assert.equal(futurePlan.targets.some((t) => canonicalPath(t.root) === canonicalPath(rootB)), false);
+
+    // Explicitly closed old setting is respected and preserved on an Enter-through reconfigure.
+    saveSettings(sb.home, { ...saved, autoEnable: false, overrides: { [keyA]: 'on', [keyB]: 'off' } });
+    const reconfLines = [
+      '', // understand
+      '', // sources: keep current
+      '', // project adjust (single optional prompt for both projects)
+      '', // provider: keep current
+      '', '', '', '', '', // modules: keep current
+      '', // cold start
+      '', // limit
+      '', // new project policy: keep manual
+      'q', // cancel confirm
+    ];
+    const beforeReconf = snapshotTree(sb.root);
+    const reconf = await runTerminal(cfg, reconfLines, { entry: 'setup' });
+    assert.equal(reconf.code, 0, reconf.errorOutput + reconf.output);
+    assert.equal(reconf.questions.filter((q) => q.includes('项目启停调整')).length, 1, 'no per-project forced questions');
+    const reconfPlan = reconf.plans[reconf.plans.length - 1];
+    assert.equal(reconfPlan.draft.autoEnable, false);
+    assert.equal(reconfPlan.draft.overrides[keyA], 'on');
+    assert.equal(reconfPlan.draft.overrides[keyB], 'off', 'explicitly closed project stays closed');
+    assert.ok(reconfPlan.selection.skipped.some((s) => s.sourceKey === keyB && s.reason === 'source_disabled'));
+    assert.equal(reconf.applies.length, 0);
+    assert.deepEqual(diffPaths(beforeReconf, snapshotTree(sb.root)), []);
+
+    // Skill/CLI callers express current selection with the same overrides scheme.
+    const skillDraft = {
+      sources: ['codex'] as const,
+      provider: { kind: 'api' as const, baseUrl: base, model: 'chosen', keyEnv: 'SM_TEST_TERMINAL_KEY' },
+      modules: defaults().modules,
+      autoEnable: false,
+      windowDays: 7,
+      coldStart: { mode: 'recent' as const, limit: 5 },
+      ignoreGit: true,
+      overrides: { [keyA]: 'on' as const, [keyB]: 'off' as const },
+    };
+    const skillPlan = await planSetup(cfg, { draft: { ...skillDraft, sources: [...skillDraft.sources] } });
+    assert.deepEqual(
+      skillPlan.selection.selected.map((s) => `${s.sourceKey}|${s.sessionId}`).sort(),
+      reconfPlan.selection.selected.map((s) => `${s.sourceKey}|${s.sessionId}`).sort(),
+    );
+    assert.deepEqual(
+      skillPlan.selection.skipped
+        .filter((s) => s.sourceKey === keyB)
+        .map((s) => s.reason)
+        .sort(),
+      reconfPlan.selection.skipped
+        .filter((s) => s.sourceKey === keyB)
+        .map((s) => s.reason)
+        .sort(),
+    );
+  } finally {
+    await stopDaemon(sb).catch(() => {});
+    restoreEnv();
+    cleanupSandbox(sb);
+  }
+});
+
+test('terminal authorization supports per-host modules and Enter-through reconfigure preserves differing host choices', async () => {
+  const sb = makeSandbox('terminal-per-host-modules');
+  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_TERMINAL_KEY: 'sk-test-per-host-modules' }));
+  const cfg = cfgFor(sb);
+  try {
+    const now = Date.now();
+    fs.mkdirSync(path.join(sb.projectDir, '.git'), { recursive: true });
+    writeRecentCodexSession(sb, 'hetero-codex', now, 60_000);
+    writeClaudeSession(sb, 'hetero-claude', sb.projectDir, now - 30_000, '约定：Claude 会话使用共享项目记忆');
+    const base = 'http://127.0.0.1:9/v1';
+    const lines = [
+      '', // understand
+      '1,2', // sources: codex + claude
+      '', // project adjust
+      '4', // provider api
+      base,
+      'chosen',
+      'SM_TEST_TERMINAL_KEY',
+      '', // guidance: keep on for both
+      'e', '', 'n', // mcp: codex on, claude off
+      'e', '', 'n', // hook: codex on, claude off
+      '', // dreaming: keep on for both
+      '', // skill: keep on for both
+      '', // git ignore
+      '', // cold start mode
+      '', // limit
+      '', // new project policy
+      '', // confirm apply
+    ];
+    const run = await runTerminal(cfg, lines);
+    assert.equal(run.code, 0, run.errorOutput + run.output);
+    assert.equal(run.applies.length, 1);
+    const applied = run.applies[0];
+    assert.equal(applied.ok, true, JSON.stringify(applied.error ?? applied.steps));
+    const plan = run.plans[run.plans.length - 1];
+    assert.equal(plan.draft.modules.codex.mcp, true);
+    assert.equal(plan.draft.modules.codex.hook, true);
+    assert.equal(plan.draft.modules.claude.mcp, false);
+    assert.equal(plan.draft.modules.claude.hook, false);
+    assert.match(run.output, /Codex：使用指引=开，MCP=开，SessionStart Hook=开/);
+    assert.match(run.output, /Claude Code：使用指引=开，MCP=关，SessionStart Hook=关/);
+    assert.equal(fs.existsSync(path.join(sb.codexHome, 'config.toml')), true, 'codex MCP enabled');
+    assert.equal(fs.existsSync(path.join(sb.codexHome, 'hooks.json')), true, 'codex hook enabled');
+    const claudePlugin = claudePluginDir(sb.claudeHome);
+    assert.equal(fs.existsSync(path.join(claudePlugin, '.mcp.json')), false, 'claude MCP disabled');
+    assert.equal(fs.existsSync(path.join(claudePlugin, 'hooks', 'hooks.json')), false, 'claude hook disabled');
+    assert.equal(fs.existsSync(path.join(sb.claudeHome, 'CLAUDE.md')), true, 'claude guidance enabled');
+    const saved = loadSettings(sb.home)!;
+    assert.equal(saved.modules.codex.mcp, true);
+    assert.equal(saved.modules.claude.mcp, false);
+    assert.equal(saved.modules.codex.hook, true);
+    assert.equal(saved.modules.claude.hook, false);
+
+    await stopDaemonQuiet(sb);
+    const beforeReconf = snapshotTree(sb.root);
+    const reconfLines = [
+      '', // understand
+      '', // sources: keep
+      '', // project adjust
+      '', // provider: keep
+      '', // guidance: Enter keeps current
+      '', // mcp: Enter keeps differing host values
+      '', // hook: Enter keeps differing host values
+      '', // dreaming: Enter keeps current
+      '', // skill: Enter keeps current
+      '', // git ignore
+      '', // cold start
+      '', // limit
+      '', // new project policy
+      'q', // cancel at confirm
+    ];
+    const reconf = await runTerminal(cfg, reconfLines, { entry: 'setup' });
+    assert.equal(reconf.code, 0, reconf.errorOutput + reconf.output);
+    assert.equal(reconf.questions.filter((q) => q.startsWith('启用「')).length, 5, 'one prompt per module, not per host');
+    const reconfPlan = reconf.plans[reconf.plans.length - 1];
+    assert.equal(reconfPlan.draft.modules.codex.mcp, true);
+    assert.equal(reconfPlan.draft.modules.claude.mcp, false, 'Enter must keep differing MCP authorization');
+    assert.equal(reconfPlan.draft.modules.codex.hook, true);
+    assert.equal(reconfPlan.draft.modules.claude.hook, false, 'Enter must keep differing hook authorization');
+    assert.equal(reconf.applies.length, 0);
+    assert.deepEqual(diffPaths(beforeReconf, snapshotTree(sb.root)), []);
+  } finally {
+    await stopDaemon(sb).catch(() => {});
+    restoreEnv();
+    cleanupSandbox(sb);
+  }
+});
+
+test('confirm summary lists each landing root, session counts, write locations and changes once; wording and help cover three hosts', async () => {
+  const sb = makeSandbox('terminal-confirm-multi');
+  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_TERMINAL_KEY: 'sk-test-confirm-multi' }));
+  const cfg = cfgFor(sb);
+  const rootA = sb.projectDir;
+  const rootB = path.join(sb.root, 'project-b');
+  try {
+    const now = Date.now();
+    fs.mkdirSync(path.join(rootA, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(rootA, '.gitignore'), 'node_modules/\n');
+    fs.mkdirSync(rootB, { recursive: true });
+    writeRecentCodexSession(sb, 'confirm-a', now, 60_000, rootA);
+    writeRecentCodexSession(sb, 'confirm-b', now, 30_000, rootB);
+    const base = 'http://127.0.0.1:9/v1';
+    const lines = [
+      '', // understand
+      '1', // sources: codex
+      '', // one optional aggregate project adjustment prompt
+      '4', // provider api
+      base,
+      'chosen',
+      'SM_TEST_TERMINAL_KEY',
+      '', '', '', '', '', // five modules (single host)
+      '', // git ignore
+      '', // cold start
+      '', // limit
+      '', // new project policy
+      'q', // cancel at confirm (preview only)
+    ];
+    const before = snapshotTree(sb.root);
+    const run = await runTerminal(cfg, lines);
+    assert.equal(run.code, 0, run.errorOutput + run.output);
+    assert.equal(run.questions.filter((q) => q.includes('项目启停调整')).length, 1, 'no per-project forced Q&A');
+    const plan = run.plans[run.plans.length - 1];
+    assert.equal(plan.targets.length, 2);
+    const confirmIndex = run.output.lastIndexOf('[6/7] 确认');
+    assert.ok(confirmIndex >= 0);
+    const confirmText = run.output.slice(confirmIndex);
+    assert.equal(confirmText.includes(`${rootA}/.smemory`), true);
+    assert.equal(confirmText.includes(`${rootB}/.smemory`), true);
+    assert.doesNotMatch(confirmText, /写入同一个/);
+    assert.match(confirmText, /分布写入 2 个落点/);
+    assert.match(confirmText, /落点变更/);
+    assert.match(confirmText, /修改 \.gitignore（追加 \.smemory\/）/);
+    assert.match(confirmText, /跳过 \.gitignore（not-git）/);
+    const configA = path.join(rootA, '.smemory', 'config.yaml');
+    const configB = path.join(rootB, '.smemory', 'config.yaml');
+    const gitignoreA = path.join(rootA, '.gitignore');
+    assert.equal(confirmText.split(configA).length - 1, 1, 'project config path listed once in the confirm page');
+    assert.equal(confirmText.split(configB).length - 1, 1, 'second landing config path listed once');
+    assert.equal(confirmText.split(gitignoreA).length - 1, 1, 'git ignore path listed once, not repeated');
+    assert.doesNotMatch(confirmText, /本次计划写入 \d+ 个路径：/);
+    assert.equal(run.applies.length, 0);
+    assert.deepEqual(diffPaths(before, snapshotTree(sb.root)), []);
+
+    const options = buildSetupOptions(cfg);
+    for (const stage of options.stages) {
+      assert.doesNotMatch(stage.description, /说明本地存储|核对逐宿主|分开报告|逐项确认/, `${stage.id} uses direct functional wording`);
+    }
+    assert.match(options.stages[0].description, /Codex、Claude Code 与 Antigravity/);
+    const guide = await runTerminal(cfg, [], { isTTY: false, entry: 'bare' });
+    assert.match(guide.output, /把项目约定整理成长期记忆，供 Codex、Claude Code 与 Antigravity 共用/);
+    assert.doesNotMatch(guide.output, /说明本地存储/);
+
+    const cliJs = path.resolve(__dirname, '..', 'src', 'cli.js');
+    const help = spawnSync(process.execPath, ['--no-warnings', cliJs, 'help'], {
+      cwd: sb.projectDir,
+      env: { ...process.env, ...sandboxEnv(sb) },
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    assert.equal(help.status, 0, help.stderr ?? '');
+    assert.match(help.stdout ?? '', /Codex, Claude Code and Antigravity/);
   } finally {
     restoreEnv();
     cleanupSandbox(sb);

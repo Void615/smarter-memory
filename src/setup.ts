@@ -37,6 +37,8 @@ import type {
   SetupOptions,
   SetupPlan,
   SetupPlanSummary,
+  SetupPlanTarget,
+  SetupPlanTargetProject,
   SetupProjectChange,
   SetupProjectSessionView,
   SetupProjectView,
@@ -51,9 +53,13 @@ import type {
   SetupTrialResult,
   SetupUsagePlan,
   SetupVerification,
+  SetupVerificationTarget,
+  SetupGenerationVerification,
+  SetupRetrievalVerification,
   TrialResult,
   UsageSample,
 } from './protocol';
+import { defaultIpcPath } from './platform';
 import { projectKeyForRoot, resolveProject } from './project-resolver';
 import { selectSessions, type SelectionPointer } from './selection';
 import { sessionKey } from './session-key';
@@ -454,6 +460,31 @@ function isMockMode(cfg: AppConfig): boolean {
   return cfg.llmMode === 'mock' || (process.env.SMARTER_MEMORY_LLM ?? '').trim().toLowerCase() === 'mock';
 }
 
+/**
+ * Config view for another landing root. The launch-root config is returned unchanged so test and
+ * environment overrides (socket, manifest) keep working; every other root owns its own .smemory.
+ */
+function cfgForRoot(cfg: AppConfig, root: string): AppConfig {
+  const abs = canonicalPath(root);
+  if (canonicalPath(cfg.projectRoot) === abs) return cfg;
+  const projectDir = path.join(abs, '.smemory');
+  return {
+    ...cfg,
+    projectRoot: abs,
+    projectDir,
+    configPath: memoryConfigPath(abs),
+    memoryMdPath: path.join(projectDir, 'MEMORY.md'),
+    pinnedMdPath: path.join(projectDir, 'PINNED.md'),
+    wikiDir: path.join(projectDir, 'wiki'),
+    dbPath: path.join(projectDir, 'memory.db'),
+    runtimeDir: path.join(projectDir, 'runtime'),
+    spoolDir: path.join(projectDir, 'runtime', 'spool'),
+    socketPath: defaultIpcPath(projectDir),
+    pidPath: path.join(projectDir, 'runtime', 'daemon.pid'),
+    logPath: path.join(projectDir, 'runtime', 'daemon.log'),
+  };
+}
+
 // ------------------------------------------------------------ local read-only views
 
 function openReadOnlyDb(file: string): DatabaseSync | null {
@@ -479,46 +510,6 @@ function openReadOnlyDb(file: string): DatabaseSync | null {
     return new DatabaseSync(file, { readOnly: true });
   } catch {
     return null;
-  }
-}
-
-function readSelectionState(cfg: AppConfig, projectKey: string): {
-  hashes: Record<string, string>;
-  activations: Record<string, { enabledAt: number; historyApplied: boolean }>;
-} {
-  const db = openReadOnlyDb(cfg.dbPath);
-  if (!db) return { hashes: {}, activations: {} };
-  try {
-    const hashes: Record<string, string> = {};
-    const rows = db
-      .prepare('SELECT session_key, transcript_hash FROM sessions WHERE project_key = ?')
-      .all(projectKey) as Array<{ session_key: string; transcript_hash: string | null }>;
-    for (const row of rows) {
-      if (row.transcript_hash) hashes[row.session_key] = row.transcript_hash;
-    }
-    const activations: Record<string, { enabledAt: number; historyApplied: boolean }> = {};
-    const metaRows = db.prepare(`SELECT key, value FROM meta WHERE key LIKE 'source_activation:%'`).all() as Array<{
-      key: string;
-      value: string;
-    }>;
-    for (const row of metaRows) {
-      const parsed = safeJsonParse<Record<string, unknown>>(row.value);
-      const enabledAt = Number(parsed?.enabledAt);
-      if (!parsed || !Number.isFinite(enabledAt)) continue;
-      activations[row.key.slice('source_activation:'.length)] = {
-        enabledAt,
-        historyApplied: parsed.historyApplied === true,
-      };
-    }
-    return { hashes, activations };
-  } catch {
-    return { hashes: {}, activations: {} };
-  } finally {
-    try {
-      db.close();
-    } catch {
-      /* ignore */
-    }
   }
 }
 
@@ -996,49 +987,49 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       id: 'understand',
       order: 1,
       title: '了解',
-      description: '项目级长期记忆、跨 Agent 复用、自动整理与纠错；说明本地存储、会话读取、模型请求、宿主行为与额度影响。',
+      description: '把项目约定整理成长期记忆，供 Codex、Claude Code 与 Antigravity 共用；记忆保存在本地，生成与 Dreaming 会调用所选模型并消耗额度。',
       decisions: ['continue', 'trial', 'exit'],
     },
     {
       id: 'sources',
       order: 2,
       title: '选择来源',
-      description: '先选 Codex、Claude Code、Antigravity，再按宿主查看 Project 与 Session 的最近活动、数量、已处理与待处理。',
+      description: '选择要读取历史的宿主和项目；无会话的新项目也可以直接配置，不按启动目录筛选。',
       decisions: ['sources', 'projects', 'sessions'],
     },
     {
       id: 'provider',
       order: 3,
       title: '选择模型',
-      description: '复用一个本机 Agent 的模型配置，或配置 OpenAI Compatible 的 Base URL、API Key 与 Model；生成与 Dreaming 共用同一配置。',
+      description: '选择生成与 Dreaming 共用的模型；可复用本机 Agent 配置，或填写 OpenAI Compatible 服务。',
       decisions: ['provider', 'trial'],
     },
     {
       id: 'authorization',
       order: 4,
       title: '授权',
-      description: '逐项确认使用指引、MCP、SessionStart Hook、自动 Dreaming、Skill 与 Git 忽略；宿主信任和重载步骤单列。',
+      description: '按宿主选择要写入的使用指引、MCP、SessionStart Hook、自动 Dreaming、Skill，以及是否写入 Git 忽略规则；关闭的模块不改动对应文件。',
       decisions: ['modules', 'ignoreGit'],
     },
     {
       id: 'strategy',
       order: 5,
       title: '选择策略',
-      description: '给所选来源应用同一套历史策略（最近 N 个、近 7 天全部或跳过），另选未来新项目自动启用或手动启用。',
+      description: '为所有已选项目统一设置历史范围（最近 N 个、近 7 天全部或跳过），再选择以后新发现项目自动启用或手动启用；当前已选项目保持启用。',
       decisions: ['coldStart', 'autoEnable'],
     },
     {
       id: 'confirm',
       order: 6,
       title: '确认',
-      description: '核对逐宿主来源与项目、模型去向、用量参考、文件新增与修改、授权范围和新项目策略；确认前不写入、不生成。',
+      description: '确认要整理的会话、模型去向、每个落点的写入位置和文件变更；确认前不写入文件、不调用模型。',
       decisions: ['confirm', 'back', 'cancel'],
     },
     {
       id: 'execute',
       order: 7,
       title: '执行和验证',
-      description: '分开报告配置写入、宿主信任、工具可用、实际生成与检索结果，区分待信任、无历史、无有效内容、部分失败与已就绪。',
+      description: '写入已确认的配置并整理所选会话，分别说明配置、宿主信任、工具、生成与检索结果。',
       decisions: ['apply'],
     },
   ];
@@ -1129,8 +1120,8 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       default_limit: COLD_LIMIT_DEFAULT,
     },
     new_project_policy: [
-      { value: true, label: '自动启用', description: '首次使用即启用，并按首次历史策略处理一次。' },
-      { value: false, label: '手动启用', description: '显式开启前保持静默。' },
+      { value: true, label: '自动启用', description: '以后新发现的项目在首次使用即启用，并按首次历史策略处理一次；当前已选项目保持启用。' },
+      { value: false, label: '手动启用', description: '以后新发现的项目在显式开启前保持静默；当前已选项目通过 overrides[sourceKey]="on" 明确保留。' },
     ],
     git_ignore: {
       default: true,
@@ -1160,64 +1151,56 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
 
 // ------------------------------------------------------------- selection planning
 
+interface PlanTargetGroup {
+  root: string;
+  new_project: boolean;
+  /** All discovered host projects landing at this root, including disabled ones. */
+  projects: SourceProject[];
+  /** Host projects enabled under the draft; empty only for the new-project fallback. */
+  enabledProjects: SourceProject[];
+}
+
 interface SelectionBuildResult {
   selection: SetupSelection;
+  /** All discovered host projects across every landing root. */
   projects: SourceProject[];
-  excludedOtherRoots: SourceProject[];
+  /** Landing roots selected for writes/generation, or the new-project fallback. */
+  targetGroups: PlanTargetGroup[];
+  /** Landing root per sourceKey for all discovered host projects. */
+  rootBySource: Record<string, string>;
 }
 
 function buildPlanSelection(cfg: AppConfig, draft: SetupDraft, request: DraftContext['request']): SelectionBuildResult {
   const now = nowMs();
   const explicit = request.explicitSessions.length > 0;
   const discovered = discoverTargetProjects(cfg, draft, now, { explicit });
-  const targetRoot = canonicalPath(cfg.projectRoot);
-  const projects: SourceProject[] = [];
-  const excludedOtherRoots: SourceProject[] = [];
-  for (const project of discovered.projects) {
-    if (canonicalPath(project.root) === targetRoot) projects.push(project);
-    else excludedOtherRoots.push(project);
+  const projects = discovered.projects;
+  const rootOrder: string[] = [];
+  const groups = new Map<string, { root: string; projects: SourceProject[]; enabledProjects: SourceProject[] }>();
+  const rootBySource: Record<string, string> = {};
+  for (const project of projects) {
+    const root = canonicalPath(project.root);
+    rootBySource[project.sourceKey] = root;
+    let group = groups.get(root);
+    if (!group) {
+      group = { root, projects: [], enabledProjects: [] };
+      groups.set(root, group);
+      rootOrder.push(root);
+    }
+    group.projects.push(project);
+    if (resolveActivation(draft, project.sourceKey) !== 'off') group.enabledProjects.push(project);
   }
-  const state = readSelectionState(cfg, resolveProject({ cwd: cfg.projectRoot }).project_key);
-  const coldProjects: SourceProject[] = [];
-  const incrementalProjects: SourceProject[] = [];
+
   const sourceModes: Record<string, 'cold' | 'incremental'> = {};
   const enabledAt: Record<string, number> = {};
   const activeSourceKeys: string[] = [];
   const coldSourceKeys: string[] = [];
   const incrementalSourceKeys: string[] = [];
-  for (const project of projects) {
-    const activationState = state.activations[project.sourceKey];
-    const enabled = resolveActivation(draft, project.sourceKey) !== 'off';
-    if (activationState) enabledAt[project.sourceKey] = activationState.enabledAt;
-    if (activationState?.historyApplied) {
-      incrementalProjects.push(project);
-      sourceModes[project.sourceKey] = 'incremental';
-      if (enabled) {
-        activeSourceKeys.push(project.sourceKey);
-        incrementalSourceKeys.push(project.sourceKey);
-      }
-    } else {
-      coldProjects.push(project);
-      sourceModes[project.sourceKey] = 'cold';
-      if (enabled) {
-        activeSourceKeys.push(project.sourceKey);
-        coldSourceKeys.push(project.sourceKey);
-      }
-    }
-  }
-  const basePolicy = {
-    settings: draft,
-    windowDays: draft.windowDays,
-    coldStart: draft.coldStart,
-    enabledAt,
-    processedHashes: state.hashes,
-    explicitSessions: request.explicitSessions,
-    currentSession: request.currentSession,
-  };
   const selected: SetupSelectionSession[] = [];
   const skipped: SetupSelectionSkipped[] = [];
-  if (coldProjects.length > 0) {
-    const res = selectSessions(coldProjects, { ...basePolicy, mode: 'cold' }, now);
+  let anyCold = false;
+  let anyIncremental = false;
+  const pushResult = (res: ReturnType<typeof selectSessions>): void => {
     for (const s of res.selected) {
       selected.push({
         sourceKey: s.sourceKey,
@@ -1236,28 +1219,51 @@ function buildPlanSelection(cfg: AppConfig, draft: SetupDraft, request: DraftCon
         reason: s.reason,
       });
     }
-  }
-  if (incrementalProjects.length > 0) {
-    const res = selectSessions(incrementalProjects, { ...basePolicy, mode: 'incremental' }, now);
-    for (const s of res.selected) {
-      selected.push({
-        sourceKey: s.sourceKey,
-        sessionId: s.sessionId,
-        path: s.path,
-        lastActiveMs: s.lastActiveMs,
-        ...(s.incrementalFromMs !== undefined ? { incrementalFromMs: s.incrementalFromMs } : {}),
-      });
+  };
+
+  // Progress, enable boundaries and processed hashes are isolated per landing root.
+  for (const root of rootOrder) {
+    const group = groups.get(root)!;
+    const state = readRootSelectionState(root);
+    const coldProjects: SourceProject[] = [];
+    const incrementalProjects: SourceProject[] = [];
+    for (const project of group.projects) {
+      const activationState = state.activations[project.sourceKey];
+      const enabled = resolveActivation(draft, project.sourceKey) !== 'off';
+      if (activationState) enabledAt[project.sourceKey] = activationState.enabledAt;
+      if (activationState?.historyApplied) {
+        incrementalProjects.push(project);
+        sourceModes[project.sourceKey] = 'incremental';
+        if (enabled) {
+          activeSourceKeys.push(project.sourceKey);
+          incrementalSourceKeys.push(project.sourceKey);
+        }
+      } else {
+        coldProjects.push(project);
+        sourceModes[project.sourceKey] = 'cold';
+        if (enabled) {
+          activeSourceKeys.push(project.sourceKey);
+          coldSourceKeys.push(project.sourceKey);
+        }
+      }
     }
-    for (const s of res.skipped) {
-      skipped.push({
-        sourceKey: s.sourceKey,
-        sessionId: s.sessionId,
-        path: s.path,
-        lastActiveMs: s.lastActiveMs,
-        reason: s.reason,
-      });
+    if (coldProjects.length > 0) anyCold = true;
+    if (incrementalProjects.length > 0) anyIncremental = true;
+    const policy = {
+      settings: draft,
+      windowDays: draft.windowDays,
+      coldStart: draft.coldStart,
+      enabledAt,
+      processedHashes: state.hashes,
+      explicitSessions: request.explicitSessions,
+      currentSession: request.currentSession,
+    };
+    if (coldProjects.length > 0) pushResult(selectSessions(coldProjects, { ...policy, mode: 'cold' }, now));
+    if (incrementalProjects.length > 0) {
+      pushResult(selectSessions(incrementalProjects, { ...policy, mode: 'incremental' }, now));
     }
   }
+
   const bySource: SetupSelection['by_source'] = {};
   for (const project of projects) {
     bySource[project.sourceKey] = {
@@ -1274,8 +1280,31 @@ function buildPlanSelection(cfg: AppConfig, draft: SetupDraft, request: DraftCon
     if (!bySource[s.sourceKey]) bySource[s.sourceKey] = { selected: 0, skipped: 0 };
     bySource[s.sourceKey].skipped++;
   }
-  const mode: SetupSelection['mode'] =
-    incrementalProjects.length > 0 && coldProjects.length === 0 ? 'incremental' : 'cold';
+
+  // Sources follow discovered host projects; the launch directory is a new-project target only when
+  // no source project exists at all, and an unauthorized/disabled project never pulls its root in.
+  const targetGroups: PlanTargetGroup[] = [];
+  if (projects.length === 0) {
+    targetGroups.push({
+      root: canonicalPath(cfg.projectRoot),
+      new_project: true,
+      projects: [],
+      enabledProjects: [],
+    });
+  } else {
+    for (const root of rootOrder) {
+      const group = groups.get(root)!;
+      if (group.enabledProjects.length === 0) continue;
+      targetGroups.push({
+        root: group.root,
+        new_project: false,
+        projects: group.projects,
+        enabledProjects: group.enabledProjects,
+      });
+    }
+  }
+
+  const mode: SetupSelection['mode'] = anyIncremental && !anyCold ? 'incremental' : 'cold';
   return {
     selection: {
       mode,
@@ -1290,32 +1319,50 @@ function buildPlanSelection(cfg: AppConfig, draft: SetupDraft, request: DraftCon
       by_source: bySource,
     },
     projects,
-    excludedOtherRoots,
+    targetGroups,
+    rootBySource,
   };
 }
 
-function expectedBatchesFor(cfg: AppConfig, selected: SetupSelectionSession[]): number {
+function expectedBatchesFor(
+  selected: SetupSelectionSession[],
+  rootBySource: Record<string, string>,
+  fallbackRoot: string,
+): number {
   if (selected.length === 0) return 0;
-  try {
-    const loaded = loadMemoryConfig(cfg.projectRoot);
-    if (!loaded.ok) return 1;
-    const packs = [];
-    for (const item of selected) {
-      try {
-        const events = readTranscript(
-          item.path,
-          item.incrementalFromMs !== undefined ? { afterMs: item.incrementalFromMs } : undefined,
-        );
-        packs.push(buildFactPack(events, item.sessionId, undefined, loaded.config.pages));
-      } catch {
-        /* ignore unreadable preview candidates */
-      }
-    }
-    if (packs.length === 0) return 1;
-    return Math.max(1, partitionPacks(packs, MAX_COMBINED_FACT_PACK_CHARS).length);
-  } catch {
-    return 1;
+  const byRoot = new Map<string, SetupSelectionSession[]>();
+  for (const item of selected) {
+    const root = rootBySource[item.sourceKey] ?? canonicalPath(fallbackRoot);
+    const list = byRoot.get(root) ?? [];
+    list.push(item);
+    byRoot.set(root, list);
   }
+  let total = 0;
+  for (const [root, items] of byRoot) {
+    try {
+      const loaded = loadMemoryConfig(root);
+      if (!loaded.ok) {
+        total += 1;
+        continue;
+      }
+      const packs = [];
+      for (const item of items) {
+        try {
+          const events = readTranscript(
+            item.path,
+            item.incrementalFromMs !== undefined ? { afterMs: item.incrementalFromMs } : undefined,
+          );
+          packs.push(buildFactPack(events, item.sessionId, undefined, loaded.config.pages));
+        } catch {
+          /* ignore unreadable preview candidates */
+        }
+      }
+      total += packs.length === 0 ? 1 : Math.max(1, partitionPacks(packs, MAX_COMBINED_FACT_PACK_CHARS).length);
+    } catch {
+      total += 1;
+    }
+  }
+  return total;
 }
 
 function collectUsageSamples(cfg: AppConfig, projectKey: string): UsageSample[] {
@@ -1370,14 +1417,24 @@ function buildUsagePlan(
   projectKey: string,
   selected: SetupSelectionSession[],
   config: ReturnType<typeof loadMemoryConfig>,
+  rootBySource: Record<string, string>,
+  targetGroups: PlanTargetGroup[],
 ): SetupUsagePlan {
   const model = modelLabelFor(cfg, draft);
-  const samples = collectUsageSamples(cfg, projectKey);
+  const samples: UsageSample[] = [];
+  if (targetGroups.length > 0) {
+    for (const group of targetGroups) {
+      const rootCfg = cfgForRoot(cfg, group.root);
+      samples.push(...collectUsageSamples(rootCfg, projectKeyForRoot(group.root)));
+    }
+  } else {
+    samples.push(...collectUsageSamples(cfg, projectKey));
+  }
   const estimate = estimateUsage(samples, selected.length, { model: model ?? null });
   const autoDream = Boolean(cfg.dreamAuto && config.ok && config.config.dream.enabled);
   return {
     sessions: selected.length,
-    expected_batches: expectedBatchesFor(cfg, selected),
+    expected_batches: expectedBatchesFor(selected, rootBySource, cfg.projectRoot),
     estimate,
     reference: USAGE_REFERENCE_SAMPLE,
     dreaming: {
@@ -1391,26 +1448,52 @@ function buildUsagePlan(
   };
 }
 
-function buildProjectChanges(cfg: AppConfig, install: InstallPlan): SetupProjectChange[] {
+function buildProjectChanges(
+  cfg: AppConfig,
+  install: InstallPlan,
+  targetGroups: PlanTargetGroup[],
+): SetupProjectChange[] {
   const changes: SetupProjectChange[] = [];
-  if (fs.existsSync(cfg.configPath)) {
-    changes.push({ path: cfg.configPath, action: 'unchanged', kind: 'project-config', detail: 'existing project memory config' });
-  } else {
-    changes.push({ path: cfg.configPath, action: 'create', kind: 'project-config', detail: 'default 9-page memory config' });
-  }
-  for (const entry of install.ignore ?? []) {
-    if (entry.action === 'create' || entry.action === 'update') {
-      changes.push({ path: entry.path, action: entry.action, kind: 'git-ignore', detail: '.smemory/' });
-    } else if (entry.action === 'none') {
-      changes.push({ path: entry.path, action: 'unchanged', kind: 'git-ignore', detail: entry.reason });
+  for (const group of targetGroups) {
+    const rootCfg = cfgForRoot(cfg, group.root);
+    if (fs.existsSync(rootCfg.configPath)) {
+      changes.push({
+        path: rootCfg.configPath,
+        action: 'unchanged',
+        kind: 'project-config',
+        root: group.root,
+        detail: 'existing project memory config',
+      });
     } else {
-      changes.push({ path: entry.path, action: 'skip', kind: 'git-ignore', detail: entry.reason });
+      changes.push({
+        path: rootCfg.configPath,
+        action: 'create',
+        kind: 'project-config',
+        root: group.root,
+        detail: 'default 9-page memory config',
+      });
+    }
+    for (const entry of install.ignore ?? []) {
+      if (canonicalPath(entry.root) !== group.root) continue;
+      if (entry.action === 'create' || entry.action === 'update') {
+        changes.push({ path: entry.path, action: entry.action, kind: 'git-ignore', root: group.root, detail: '.smemory/' });
+      } else if (entry.action === 'none') {
+        changes.push({
+          path: entry.path,
+          action: 'unchanged',
+          kind: 'git-ignore',
+          root: group.root,
+          detail: entry.reason,
+        });
+      } else {
+        changes.push({ path: entry.path, action: 'skip', kind: 'git-ignore', root: group.root, detail: entry.reason });
+      }
     }
   }
   return changes;
 }
 
-function fallbackInstallPlan(cfg: AppConfig, draft: SetupDraft): InstallPlan {
+function fallbackInstallPlan(cfg: AppConfig, draft: SetupDraft, roots: string[]): InstallPlan {
   return {
     targets: [...draft.sources],
     modules: clone(draft.modules),
@@ -1421,10 +1504,50 @@ function fallbackInstallPlan(cfg: AppConfig, draft: SetupDraft): InstallPlan {
     pruneDirs: [],
     manifestChange: null,
     manifestPath: cfg.manifestPath,
-    roots: [cfg.projectRoot],
+    roots: [...roots],
     homes: { codexHome: cfg.codexHome, geminiHome: cfg.geminiHome, claudeHome: cfg.claudeHome },
     result: { targets: [...draft.sources], dryRun: false } as unknown as InstallPlan['result'],
   };
+}
+
+function buildPlanTargets(
+  cfg: AppConfig,
+  selectionBuild: SelectionBuildResult,
+  projectChanges: SetupProjectChange[],
+): SetupPlanTarget[] {
+  const { selection, targetGroups } = selectionBuild;
+  return targetGroups.map((group) => {
+    const rootCfg = cfgForRoot(cfg, group.root);
+    const projects: SetupPlanTargetProject[] = group.enabledProjects.map((p) => ({
+      harness: p.harness,
+      projectId: p.projectId,
+      sourceKey: p.sourceKey,
+      name: p.name,
+      root: p.root,
+      selected: selection.by_source[p.sourceKey]?.selected ?? 0,
+      skipped: selection.by_source[p.sourceKey]?.skipped ?? 0,
+      mode: selection.source_modes[p.sourceKey],
+    }));
+    const sourceKeys = new Set(projects.map((p) => p.sourceKey));
+    const changes = projectChanges.filter((c) => c.root !== undefined && canonicalPath(c.root) === group.root);
+    const sources: HarnessId[] = [];
+    for (const p of projects) if (!sources.includes(p.harness)) sources.push(p.harness);
+    return {
+      root: group.root,
+      project_key: projectKeyForRoot(group.root),
+      name: path.basename(group.root) || group.root,
+      memory_dir: rootCfg.projectDir,
+      new_project: group.new_project,
+      sources,
+      projects,
+      selected: selection.selected.filter((s) => sourceKeys.has(s.sourceKey)).length,
+      skipped: selection.skipped.filter((s) => sourceKeys.has(s.sourceKey)).length,
+      changes,
+      writes: changes
+        .filter((c) => c.action === 'create' || c.action === 'update')
+        .map((c) => c.path),
+    };
+  });
 }
 
 function planSummary(
@@ -1572,8 +1695,13 @@ export async function checkSetup(cfg: AppConfig, raw?: unknown): Promise<SetupCh
   let plannedWrites = 0;
   let manualSteps: ManualStep[] = [];
   try {
-    const install = planInstall(cfg, ctx.draft, [cfg.projectRoot]);
-    plannedWrites = install.paths.length + (fs.existsSync(cfg.configPath) ? 0 : 1);
+    const selectionBuild = buildPlanSelection(cfg, ctx.draft, ctx.request);
+    const targetRoots = selectionBuild.targetGroups.map((g) => g.root);
+    const install = planInstall(cfg, ctx.draft, targetRoots);
+    plannedWrites = install.paths.length;
+    for (const root of targetRoots) {
+      if (!fs.existsSync(cfgForRoot(cfg, root).configPath)) plannedWrites += 1;
+    }
     if (ctx.draft.provider) {
       const targetSettings: Settings = { ...ctx.draft, provider: ctx.draft.provider };
       const unchanged =
@@ -1634,28 +1762,32 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
   const blockers = findDraftBlockers(cfg, ctx, provider);
   const warnings = warningsFor(ctx);
   const selectionBuild = buildPlanSelection(cfg, ctx.draft, ctx.request);
-  if (selectionBuild.excludedOtherRoots.length > 0) {
-    warnings.push({
-      code: 'other_roots_excluded',
-      stage: 'sources',
-      message: `有 ${selectionBuild.excludedOtherRoots.length} 个来源项目落到其他目录，本次仅预览当前项目 ${cfg.projectRoot}`,
-      severity: 'warning',
-    });
+  const targetRoots = selectionBuild.targetGroups.map((g) => g.root);
+  for (const root of targetRoots) {
+    if (canonicalPath(root) === canonicalPath(cfg.projectRoot)) continue;
+    const loadedRoot = loadMemoryConfig(root);
+    if (!loadedRoot.ok) {
+      blockers.push({
+        code: 'project_config_invalid',
+        stage: 'authorization',
+        message: `项目记忆配置无效（${root}）：${loadedRoot.error}`,
+      });
+    }
   }
   let install: InstallPlan;
   try {
-    install = planInstall(cfg, ctx.draft, [cfg.projectRoot]);
+    install = planInstall(cfg, ctx.draft, targetRoots);
   } catch (err: any) {
     blockers.push({
       code: 'install_plan_failed',
       stage: 'authorization',
       message: String(err?.message ?? err),
     });
-    install = fallbackInstallPlan(cfg, ctx.draft);
+    install = fallbackInstallPlan(cfg, ctx.draft, targetRoots);
   }
   // (plan above may add blockers; summary still previews whatever is derivable)
   const manualSteps = install.manualSteps ?? [];
-  const projectChanges = buildProjectChanges(cfg, install);
+  const projectChanges = buildProjectChanges(cfg, install, selectionBuild.targetGroups);
   const settingsPath = settingsFilePath(cfg.home);
   if (ctx.draft.provider) {
     const targetSettings: Settings = { ...ctx.draft, provider: ctx.draft.provider };
@@ -1672,21 +1804,31 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
       });
     }
   }
+  const targets = buildPlanTargets(cfg, selectionBuild, projectChanges);
   const model = modelLabelFor(cfg, ctx.draft) ?? 'unknown';
-  const usage = buildUsagePlan(cfg, ctx.draft, ctx.project.project_key, selectionBuild.selection.selected, ctx.config);
-  const files: Array<{ path: string; action: string; module?: string }> = [];
+  const usage = buildUsagePlan(
+    cfg,
+    ctx.draft,
+    ctx.project.project_key,
+    selectionBuild.selection.selected,
+    ctx.config,
+    selectionBuild.rootBySource,
+    selectionBuild.targetGroups,
+  );
+  const fileMap = new Map<string, { path: string; action: string; module?: string }>();
   for (const change of install.changes) {
-    files.push({
+    fileMap.set(change.path, {
       path: change.path,
       action: change.action,
       ...(change.module ? { module: change.module } : {}),
     });
   }
   for (const change of projectChanges) {
-    if (change.action === 'create' || change.action === 'update') {
-      files.push({ path: change.path, action: change.action, module: change.kind });
+    if ((change.action === 'create' || change.action === 'update') && !fileMap.has(change.path)) {
+      fileMap.set(change.path, { path: change.path, action: change.action, module: change.kind });
     }
   }
+  const files = [...fileMap.values()];
   const writes = [...new Set([...install.paths, ...projectChanges.filter((c) => c.action === 'create' || c.action === 'update').map((c) => c.path)])];
   const summary = planSummary(ctx, ctx.draft, selectionBuild.selection, selectionBuild.projects, install, files, model);
   return {
@@ -1701,6 +1843,7 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
     install,
     manualSteps,
     project_changes: projectChanges,
+    targets,
     usage,
     summary,
     confirmation: { required: true, writes, model_calls: 0 },
@@ -2034,6 +2177,7 @@ function emptyVerification(state: SetupVerification['state']): SetupVerification
       duration_ms: 0,
     },
     retrieval: { status: 'not_run', active_items: 0, samples: [] },
+    targets: [],
     next_steps: [],
   };
 }
@@ -2046,6 +2190,130 @@ function blockedApply(code: string, message: string): SetupApplyResult {
     steps: [{ id: 'validate', status: 'failed', detail: message, error: code }],
     verification: emptyVerification('failed'),
     error: { code, message },
+  };
+}
+
+interface RootApplyOutcome {
+  root: string;
+  project_key: string;
+  name: string;
+  new_project: boolean;
+  projects: SetupPlanTargetProject[];
+  rootCfg: AppConfig;
+  selected: SetupSelectionSession[];
+  mode: 'cold' | 'incremental';
+  report: GenerationReport | null;
+  error: string | null;
+  skipReason: string | null;
+  configWrites: string[];
+}
+
+function skipReasonForMode(mode: 'cold' | 'incremental', draft: SetupDraft): string {
+  return mode === 'cold' && draft.coldStart.mode === 'skip'
+    ? 'history_skipped'
+    : mode === 'incremental'
+      ? 'no_new_sessions'
+      : 'no_history';
+}
+
+function aggregateGenerationStatus(outcomes: RootApplyOutcome[]): SetupGenerationVerification['status'] | null {
+  const active = outcomes.filter((o) => o.selected.length > 0);
+  if (active.length === 0) return null;
+  const reports = active.filter((o) => o.report).map((o) => o.report!);
+  if (reports.length === 0) return 'failed';
+  if (active.some((o) => o.error)) return 'partial';
+  if (reports.every((r) => r.status === 'failed')) return 'failed';
+  if (reports.some((r) => r.status === 'partial' || r.status === 'failed')) return 'partial';
+  if (reports.every((r) => r.status === 'empty')) return 'empty';
+  if (reports.some((r) => r.status === 'done')) return 'done';
+  return reports[0].status;
+}
+
+function targetGenerationFor(outcome: RootApplyOutcome, fallbackSkipReason: string | null): SetupGenerationVerification {
+  const generation: SetupGenerationVerification = {
+    status: 'not_run',
+    job_id: null,
+    selected: outcome.selected.length,
+    processed: 0,
+    failed: 0,
+    skipped: 0,
+    created: 0,
+    updated: 0,
+    invalidated: 0,
+    tokens_in: 0,
+    tokens_out: 0,
+    llm_calls: 0,
+    duration_ms: 0,
+  };
+  if (outcome.skipReason) {
+    generation.status = 'skipped';
+    generation.reason = outcome.skipReason;
+    return generation;
+  }
+  if (outcome.error) {
+    generation.status = 'failed';
+    generation.reason = 'generation_error';
+    return generation;
+  }
+  if (outcome.report) {
+    const report = outcome.report;
+    const ext = report.extraction;
+    generation.status = report.status;
+    generation.job_id = report.job_id;
+    generation.selected = ext.sessions_selected;
+    generation.processed = ext.sessions_processed;
+    generation.failed = ext.sessions_failed;
+    generation.skipped = ext.sessions_skipped.length;
+    generation.created = ext.totals.created;
+    generation.updated = ext.totals.updated;
+    generation.invalidated = ext.totals.invalidated;
+    generation.tokens_in = report.tokens_in;
+    generation.tokens_out = report.tokens_out;
+    generation.llm_calls = report.usage.llm_calls;
+    generation.duration_ms = report.duration_ms;
+    return generation;
+  }
+  if (outcome.selected.length === 0) {
+    if (fallbackSkipReason) {
+      generation.status = 'skipped';
+      generation.reason = fallbackSkipReason;
+    }
+    return generation;
+  }
+  generation.status = 'failed';
+  generation.reason = 'generation_error';
+  return generation;
+}
+
+function buildTargetVerification(
+  outcome: RootApplyOutcome,
+  fallbackSkipReason: string | null,
+): SetupVerificationTarget {
+  const insights = readProjectInsights(outcome.rootCfg, outcome.project_key, 3);
+  const samples = readActiveItemSamples(outcome.rootCfg, outcome.project_key, 3);
+  const retrievalStatus: SetupRetrievalVerification['status'] = !insights.exists
+    ? 'not_run'
+    : insights.totals.active > 0
+      ? 'available'
+      : 'empty';
+  const retrieval: SetupRetrievalVerification = {
+    status: retrievalStatus,
+    active_items: insights.totals.active,
+    samples,
+    ...(samples.length > 0
+      ? { suggested_question: `关于「${samples[0].title}」记录了什么约定或事实？` }
+      : {}),
+  };
+  return {
+    root: outcome.root,
+    project_key: outcome.project_key,
+    name: outcome.name,
+    new_project: outcome.new_project,
+    selected: outcome.selected.length,
+    config_writes: [...outcome.configWrites],
+    generation: targetGenerationFor(outcome, fallbackSkipReason),
+    retrieval,
+    ...(outcome.error ? { error: outcome.error } : {}),
   };
 }
 
@@ -2081,6 +2349,115 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
   if (!provider.local.ok) return blockedApply('plan_not_ready', provider.local.detail);
   const configNow = loadMemoryConfig(cfg.projectRoot);
   if (!configNow.ok) return blockedApply('plan_stale', `project config is invalid: ${configNow.error}`);
+
+  // Confirmed targets are the only roots apply may touch: no rediscovery expansion, no launch-dir fallback.
+  const rawTargets = (plan as unknown as { targets?: unknown }).targets;
+  if (!Array.isArray(rawTargets)) {
+    return blockedApply('plan_invalid', 'confirmed plan is missing target landing roots');
+  }
+  const discoveryCache = new Map<HarnessId, SourceProject[]>();
+  const discoveredFor = (harness: HarnessId): SourceProject[] => {
+    let list = discoveryCache.get(harness);
+    if (!list) {
+      try {
+        list = discover(harness, 0, cfg);
+      } catch {
+        list = [];
+      }
+      discoveryCache.set(harness, list);
+    }
+    return list;
+  };
+  const outcomes: RootApplyOutcome[] = [];
+  const outcomeByRoot = new Map<string, RootApplyOutcome>();
+  const rootBySource = new Map<string, string>();
+  for (const rawTarget of rawTargets) {
+    if (!isRecord(rawTarget) || typeof rawTarget.root !== 'string' || !rawTarget.root) {
+      return blockedApply('plan_invalid', 'confirmed target landing root is invalid');
+    }
+    const root = canonicalPath(rawTarget.root);
+    if (outcomeByRoot.has(root)) {
+      return blockedApply('plan_invalid', `duplicate confirmed target landing root: ${root}`);
+    }
+    const rawProjects = Array.isArray(rawTarget.projects) ? rawTarget.projects : [];
+    const projects: SetupPlanTargetProject[] = [];
+    if (rawTarget.new_project === true) {
+      if (root !== canonicalPath(cfg.projectRoot) || rawProjects.length > 0) {
+        return blockedApply('plan_invalid', `invalid new-project target: ${rawTarget.root}`);
+      }
+    } else {
+      if (rawProjects.length === 0) {
+        return blockedApply('plan_invalid', `target has no confirmed source projects: ${root}`);
+      }
+      for (const rawProject of rawProjects) {
+        if (!isRecord(rawProject) || typeof rawProject.sourceKey !== 'string' || typeof rawProject.harness !== 'string') {
+          return blockedApply('plan_invalid', 'confirmed target project is invalid');
+        }
+        const sourceKey = rawProject.sourceKey;
+        const harness = rawProject.harness as HarnessId;
+        const identity = parseSourceKey(sourceKey);
+        if (!identity || identity.harness !== harness) {
+          return blockedApply('plan_invalid', `confirmed target project source key is invalid: ${sourceKey}`);
+        }
+        if (!draft.sources.includes(harness)) {
+          return blockedApply('plan_invalid', `confirmed target project source is not enabled: ${sourceKey}`);
+        }
+        if (resolveActivation(draft, sourceKey) === 'off') {
+          return blockedApply('plan_invalid', `confirmed target project is disabled: ${sourceKey}`);
+        }
+        const found = discoveredFor(harness).find((p) => p.sourceKey === sourceKey);
+        if (!found) {
+          return blockedApply('plan_stale', `confirmed target project is no longer discoverable: ${sourceKey}`);
+        }
+        if (canonicalPath(found.root) !== root) {
+          return blockedApply('plan_invalid', `confirmed target project does not land at ${root}: ${sourceKey}`);
+        }
+        if (rootBySource.has(sourceKey)) {
+          return blockedApply('plan_invalid', `duplicate confirmed target project: ${sourceKey}`);
+        }
+        rootBySource.set(sourceKey, root);
+        projects.push({
+          harness,
+          projectId: typeof rawProject.projectId === 'string' ? rawProject.projectId : found.projectId,
+          sourceKey,
+          name: typeof rawProject.name === 'string' ? rawProject.name : found.name,
+          root: found.root,
+          selected: Number(rawProject.selected ?? 0) || 0,
+          skipped: Number(rawProject.skipped ?? 0) || 0,
+          ...(rawProject.mode === 'cold' || rawProject.mode === 'incremental' ? { mode: rawProject.mode } : {}),
+        });
+      }
+    }
+    const rootCfg = cfgForRoot(cfg, root);
+    const outcome: RootApplyOutcome = {
+      root,
+      project_key: projectKeyForRoot(root),
+      name: typeof rawTarget.name === 'string' && rawTarget.name ? rawTarget.name : path.basename(root) || root,
+      new_project: rawTarget.new_project === true,
+      projects,
+      rootCfg,
+      selected: [],
+      mode: 'cold',
+      report: null,
+      error: null,
+      skipReason: null,
+      configWrites: [],
+    };
+    outcomes.push(outcome);
+    outcomeByRoot.set(root, outcome);
+  }
+
+  const sourceModes = plan.selection.source_modes ?? {};
+  const coldSourceKeys = new Set<string>(Array.isArray(plan.selection.cold_source_keys) ? plan.selection.cold_source_keys : []);
+  for (const outcome of outcomes) {
+    const hasCold =
+      outcome.projects.length === 0 ||
+      outcome.projects.some(
+        (p) => (sourceModes[p.sourceKey] ?? (coldSourceKeys.has(p.sourceKey) ? 'cold' : 'incremental')) === 'cold',
+      );
+    outcome.mode = outcome.projects.length > 0 && !hasCold ? 'incremental' : 'cold';
+  }
+
   const selectedRaw = Array.isArray(plan.selection.selected) ? plan.selection.selected : [];
   const selected: SetupSelectionSession[] = [];
   for (const item of selectedRaw) {
@@ -2100,17 +2477,34 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     if (resolveActivation(draft, item.sourceKey) === 'off') {
       return blockedApply('plan_invalid', `confirmed selection source is disabled: ${item.sourceKey}`);
     }
-    selected.push({
+    const targetRoot = rootBySource.get(item.sourceKey);
+    if (!targetRoot) {
+      return blockedApply('plan_invalid', `confirmed selection source has no confirmed target root: ${item.sourceKey}`);
+    }
+    const resolved: SetupSelectionSession = {
       sourceKey: item.sourceKey,
       sessionId: item.sessionId,
       path: item.path,
       lastActiveMs: typeof item.lastActiveMs === 'number' ? item.lastActiveMs : 0,
       ...(typeof item.incrementalFromMs === 'number' ? { incrementalFromMs: item.incrementalFromMs } : {}),
-    });
+    };
+    selected.push(resolved);
+    outcomeByRoot.get(targetRoot)!.selected.push(resolved);
   }
+  for (const outcome of outcomes) {
+    if (canonicalPath(outcome.root) === canonicalPath(cfg.projectRoot)) continue;
+    const loaded = loadMemoryConfig(outcome.root);
+    if (!loaded.ok) return blockedApply('plan_stale', `project config is invalid (${outcome.root}): ${loaded.error}`);
+  }
+  for (const root of rootBySource.values()) {
+    if (!outcomeByRoot.has(root)) {
+      return blockedApply('plan_invalid', `confirmed selection root is not in the confirmed targets: ${root}`);
+    }
+  }
+
   let installNow: InstallPlan;
   try {
-    installNow = planInstall(cfg, draft, [cfg.projectRoot]);
+    installNow = planInstall(cfg, draft, outcomes.map((o) => o.root));
   } catch (err: any) {
     return blockedApply('install_plan_failed', String(err?.message ?? err));
   }
@@ -2122,6 +2516,12 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
   const skippedSelection = Array.isArray(plan.selection.skipped) ? plan.selection.skipped : [];
   const steps: SetupStepResult[] = [];
   const configWritePaths: string[] = [];
+  const globalSkipReason =
+    plan.selection.mode === 'cold' && draft.coldStart.mode === 'skip'
+      ? 'history_skipped'
+      : plan.selection.mode === 'incremental'
+        ? 'no_new_sessions'
+        : 'no_history';
   let settingsFailed = false;
 
   // 1. user settings
@@ -2149,10 +2549,11 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     });
   }
   if (settingsFailed) {
-    return finalizeApply(cfg, draft, plan, steps, configWritePaths, [], null, 'skipped', null);
+    for (const outcome of outcomes) outcome.skipReason = outcome.skipReason ?? 'skipped';
+    return finalizeApply(cfg, draft, plan, steps, configWritePaths, outcomes, selected, 'skipped', null);
   }
 
-  // 2. host modules and git ignore
+  // 2. host modules and git ignore (each landing root's .gitignore handled once)
   let installFailed = false;
   try {
     const touched = [
@@ -2182,18 +2583,42 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     });
   }
   if (installFailed) {
-    return finalizeApply(cfg, draft, plan, steps, configWritePaths, [], null, 'not_run', null);
+    for (const outcome of outcomes) outcome.skipReason = outcome.skipReason ?? 'not_run';
+    return finalizeApply(cfg, draft, plan, steps, configWritePaths, outcomes, selected, 'not_run', null);
   }
 
-  // 3. project memory config asset
+  // 3. project memory config assets, one per landing root
   try {
-    const created = ensureProjectConfig(cfg.projectRoot);
-    if (created) configWritePaths.push(cfg.configPath);
+    const createdPaths: string[] = [];
+    for (const outcome of outcomes) {
+      const created = ensureProjectConfig(outcome.root);
+      if (created) {
+        createdPaths.push(outcome.rootCfg.configPath);
+        configWritePaths.push(outcome.rootCfg.configPath);
+      }
+      for (const entry of installNow.ignore ?? []) {
+        if (canonicalPath(entry.root) !== outcome.root) continue;
+        if (entry.action === 'create' || entry.action === 'update') {
+          if (!outcome.configWrites.includes(entry.path)) outcome.configWrites.push(entry.path);
+        }
+      }
+      if (created) outcome.configWrites.unshift(outcome.rootCfg.configPath);
+    }
+    const single = outcomes.length === 1;
     steps.push({
       id: 'project',
-      status: created ? 'applied' : 'unchanged',
-      detail: created ? 'created project memory config' : 'project memory config already exists',
-      ...(created ? { paths: [cfg.configPath] } : {}),
+      status: createdPaths.length > 0 ? 'applied' : 'unchanged',
+      detail:
+        outcomes.length === 0
+          ? 'no project landing root selected'
+          : single
+            ? createdPaths.length > 0
+              ? 'created project memory config'
+              : 'project memory config already exists'
+            : createdPaths.length > 0
+              ? `created project memory config in ${createdPaths.length} root(s)`
+              : 'project memory configs already exist',
+      ...(createdPaths.length > 0 ? { paths: createdPaths } : {}),
     });
   } catch (err: any) {
     steps.push({
@@ -2202,72 +2627,86 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
       detail: 'failed to create project memory config',
       error: String(err?.message ?? err),
     });
-    return finalizeApply(cfg, draft, plan, steps, configWritePaths, [], null, 'not_run', null);
+    for (const outcome of outcomes) outcome.skipReason = outcome.skipReason ?? 'not_run';
+    return finalizeApply(cfg, draft, plan, steps, configWritePaths, outcomes, selected, 'not_run', null);
   }
 
-  // 4. formal generation (explicitly confirmed selection only)
-  let report: GenerationReport | null = null;
-  let skipReason: string | null = null;
+  // 4. formal generation per landing root (explicitly confirmed selection only)
   if (selected.length === 0) {
-    skipReason =
-      plan.selection.mode === 'cold' && draft.coldStart.mode === 'skip'
-        ? 'history_skipped'
-        : plan.selection.mode === 'incremental'
-          ? 'no_new_sessions'
-          : 'no_history';
+    for (const outcome of outcomes) outcome.skipReason = skipReasonForMode(outcome.mode, draft);
     steps.push({
       id: 'generate',
       status: 'skipped',
-      detail: skipReason,
-      data: { reason: skipReason, selected: 0 },
+      detail: globalSkipReason,
+      data: { reason: globalSkipReason, selected: 0 },
     });
   } else {
-    try {
-      report = await callDaemon<GenerationReport>(
-        cfg,
-        'generate',
-        {
-          cwd: cfg.projectRoot,
-          root: cfg.projectRoot,
-          mode: plan.selection.mode === 'incremental' ? 'incremental' : 'cold',
-          trigger: 'manual',
-          selected: selected.map((s) => ({
-            sourceKey: s.sourceKey,
-            sessionId: s.sessionId,
-            path: s.path,
-            lastActiveMs: s.lastActiveMs,
-            ...(s.incrementalFromMs !== undefined ? { incrementalFromMs: s.incrementalFromMs } : {}),
-          })),
-          selection_skipped: skippedSelection,
-        },
-        { timeoutMs: 600_000 },
-      );
-      const status: SetupStepResult['status'] =
-        report.status === 'partial' ? 'partial' : report.status === 'failed' ? 'failed' : 'applied';
-      steps.push({
-        id: 'generate',
-        status,
-        detail: `generation ${report.status}: processed=${report.extraction.sessions_processed} failed=${report.extraction.sessions_failed} skipped=${report.extraction.sessions_skipped.length}`,
-        ...(report.error ? { error: report.error } : {}),
-        data: {
-          job_id: report.job_id,
-          status: report.status,
-          tokens_in: report.tokens_in,
-          tokens_out: report.tokens_out,
-          llm_calls: report.usage.llm_calls,
-        },
-      });
-    } catch (err: any) {
-      steps.push({
-        id: 'generate',
-        status: 'failed',
-        detail: 'generation request failed',
-        error: String(err?.message ?? err),
-      });
+    for (const outcome of outcomes) {
+      if (outcome.selected.length === 0) {
+        outcome.skipReason = skipReasonForMode(outcome.mode, draft);
+        continue;
+      }
+      try {
+        const skippedForRoot = skippedSelection.filter((s) => rootBySource.get(s.sourceKey) === outcome.root);
+        outcome.report = await callDaemon<GenerationReport>(
+          outcome.rootCfg,
+          'generate',
+          {
+            cwd: outcome.root,
+            root: outcome.root,
+            mode: outcome.mode,
+            trigger: 'manual',
+            selected: outcome.selected.map((s) => ({
+              sourceKey: s.sourceKey,
+              sessionId: s.sessionId,
+              path: s.path,
+              lastActiveMs: s.lastActiveMs,
+              ...(s.incrementalFromMs !== undefined ? { incrementalFromMs: s.incrementalFromMs } : {}),
+            })),
+            selection_skipped: skippedForRoot,
+          },
+          { timeoutMs: 600_000 },
+        );
+      } catch (err: any) {
+        outcome.error = String(err?.message ?? err);
+      }
     }
+    const reports = outcomes.filter((o) => o.report).map((o) => o.report!);
+    const status = aggregateGenerationStatus(outcomes) ?? 'failed';
+    const processed = reports.reduce((sum, r) => sum + r.extraction.sessions_processed, 0);
+    const failedCount = reports.reduce((sum, r) => sum + r.extraction.sessions_failed, 0);
+    const skippedCount = reports.reduce((sum, r) => sum + r.extraction.sessions_skipped.length, 0);
+    const tokensIn = reports.reduce((sum, r) => sum + r.tokens_in, 0);
+    const tokensOut = reports.reduce((sum, r) => sum + r.tokens_out, 0);
+    const llmCalls = reports.reduce((sum, r) => sum + r.usage.llm_calls, 0);
+    const stepStatus: SetupStepResult['status'] =
+      status === 'partial' ? 'partial' : status === 'failed' ? 'failed' : 'applied';
+    const firstError =
+      outcomes.find((o) => o.error)?.error ??
+      reports.find((r) => r.error)?.error ??
+      undefined;
+    steps.push({
+      id: 'generate',
+      status: stepStatus,
+      detail: `generation ${status}: processed=${processed} failed=${failedCount} skipped=${skippedCount}`,
+      ...(firstError ? { error: firstError } : {}),
+      data: {
+        job_id: reports[0]?.job_id ?? null,
+        status,
+        tokens_in: tokensIn,
+        tokens_out: tokensOut,
+        llm_calls: llmCalls,
+        targets: outcomes.map((o) => ({
+          root: o.root,
+          job_id: o.report?.job_id ?? null,
+          status: o.skipReason ? 'skipped' : o.error ? 'failed' : o.report?.status ?? 'not_run',
+          ...(o.error ? { error: o.error } : {}),
+        })),
+      },
+    });
   }
 
-  // 5. source activation boundary / history-applied marker
+  // 5. source activation boundary / history-applied marker, isolated per landing root
   try {
     if (selected.length === 0) {
       steps.push({
@@ -2275,7 +2714,7 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
         status: 'skipped',
         detail: 'no sessions selected; enable boundary will be recorded on first qualifying run',
       });
-      return finalizeApply(cfg, draft, plan, steps, configWritePaths, selected, report, skipReason, null);
+      return finalizeApply(cfg, draft, plan, steps, configWritePaths, outcomes, selected, globalSkipReason, null);
     }
     const activeKeys = new Set<string>();
     if (Array.isArray(plan.selection.active_source_keys)) {
@@ -2290,40 +2729,74 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     }
     const validKeys = [...activeKeys].filter((key) => {
       const id = parseSourceKey(key);
-      return Boolean(id && draft.sources.includes(id.harness) && resolveActivation(draft, key) !== 'off');
+      return Boolean(
+        id &&
+          draft.sources.includes(id.harness) &&
+          resolveActivation(draft, key) !== 'off' &&
+          rootBySource.has(key),
+      );
     });
     if (validKeys.length === 0) {
       steps.push({ id: 'activation', status: 'skipped', detail: 'no enabled source projects discovered' });
     } else {
       const now = nowMs();
-      const canMarkHistory = !report || report.status === 'done' || report.status === 'empty';
-      const result = await withStoreRetry(cfg, (store) => {
-        let changed = false;
-        for (const key of validKeys) {
-          const before = getSourceActivationState(store, key);
-          const ensured = ensureSourceActivationState(store, key, now);
-          if (ensured.created) changed = true;
-          if (coldKeys.has(key) && canMarkHistory) {
-            const current = getSourceActivationState(store, key);
-            if (current && !current.historyApplied) {
-              markSourceHistoryApplied(store, key);
-              changed = true;
+      let changedAny = false;
+      let pendingAny = false;
+      const changedRoots: RootApplyOutcome[] = [];
+      const activationErrors: string[] = [];
+      for (const outcome of outcomes) {
+        const keys = validKeys.filter((key) => rootBySource.get(key) === outcome.root);
+        if (keys.length === 0) continue;
+        const canMarkHistory =
+          !outcome.error &&
+          (!outcome.report || outcome.report.status === 'done' || outcome.report.status === 'empty');
+        if (!canMarkHistory) pendingAny = true;
+        try {
+          const changed = await withStoreRetry(outcome.rootCfg, (store) => {
+            let didChange = false;
+            for (const key of keys) {
+              const before = getSourceActivationState(store, key);
+              const ensured = ensureSourceActivationState(store, key, now);
+              if (ensured.created) didChange = true;
+              if (coldKeys.has(key) && canMarkHistory) {
+                const current = getSourceActivationState(store, key);
+                if (current && !current.historyApplied) {
+                  markSourceHistoryApplied(store, key);
+                  didChange = true;
+                }
+              }
+              if (!before && ensured.created) didChange = true;
             }
+            return didChange;
+          });
+          if (changed) {
+            changedAny = true;
+            changedRoots.push(outcome);
           }
-          if (!before && ensured.created) changed = true;
+        } catch (err: any) {
+          activationErrors.push(String(err?.message ?? err));
+          outcome.error = outcome.error ?? String(err?.message ?? err);
         }
-        return changed;
-      });
-      steps.push({
-        id: 'activation',
-        status: result ? 'applied' : 'unchanged',
-        detail: result
-          ? canMarkHistory
-            ? 'recorded source enable boundary and history policy'
-            : 'recorded source enable boundary (history policy pending retry)'
-          : 'source activation state already recorded',
-        ...(result ? { paths: [cfg.dbPath] } : {}),
-      });
+      }
+      if (activationErrors.length > 0) {
+        steps.push({
+          id: 'activation',
+          status: 'failed',
+          detail: 'failed to record source activation state',
+          error: activationErrors.join('; '),
+        });
+      } else {
+        steps.push({
+          id: 'activation',
+          status: changedAny ? 'applied' : 'unchanged',
+          detail: changedAny
+            ? pendingAny
+              ? 'recorded source enable boundary (history policy pending retry)'
+              : 'recorded source enable boundary and history policy'
+            : 'source activation state already recorded',
+          ...(changedAny ? { paths: changedRoots.map((o) => o.rootCfg.dbPath) } : {}),
+        });
+      }
     }
   } catch (err: any) {
     steps.push({
@@ -2334,7 +2807,7 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     });
   }
 
-  return finalizeApply(cfg, draft, plan, steps, configWritePaths, selected, report, skipReason, null);
+  return finalizeApply(cfg, draft, plan, steps, configWritePaths, outcomes, selected, null, null);
 }
 
 function ctxExistingSettings(cfg: AppConfig): Settings | null {
@@ -2351,8 +2824,8 @@ function finalizeApply(
   plan: SetupPlan,
   steps: SetupStepResult[],
   configWritePaths: string[],
+  outcomes: RootApplyOutcome[],
   selected: SetupSelectionSession[],
-  report: GenerationReport | null,
   skipReason: string | null,
   forcedFailure: string | null,
 ): SetupApplyResult {
@@ -2373,9 +2846,10 @@ function finalizeApply(
   else if (selectedHosts.some((h) => h.tool_available)) toolsStatus = 'partial';
   else toolsStatus = 'unavailable';
 
-  const generation: SetupVerification['generation'] = {
+  const targetVerification = outcomes.map((o) => buildTargetVerification(o, skipReason));
+  const generation: SetupGenerationVerification = {
     status: 'not_run',
-    job_id: report?.job_id ?? null,
+    job_id: null,
     selected: selected.length,
     processed: 0,
     failed: 0,
@@ -2391,37 +2865,58 @@ function finalizeApply(
   if (skipReason) {
     generation.status = 'skipped';
     generation.reason = skipReason;
-  } else if (report) {
-    const ext = report.extraction;
-    generation.status = report.status;
-    generation.selected = ext.sessions_selected;
-    generation.processed = ext.sessions_processed;
-    generation.failed = ext.sessions_failed;
-    generation.skipped = ext.sessions_skipped.length;
-    generation.created = ext.totals.created;
-    generation.updated = ext.totals.updated;
-    generation.invalidated = ext.totals.invalidated;
-    generation.tokens_in = report.tokens_in;
-    generation.tokens_out = report.tokens_out;
-    generation.llm_calls = report.usage.llm_calls;
-    generation.duration_ms = report.duration_ms;
   } else {
-    generation.status = 'failed';
-    generation.reason = 'generation_error';
+    const reports = outcomes.filter((o) => o.report).map((o) => o.report!);
+    const combined = aggregateGenerationStatus(outcomes);
+    if (reports.length === 0) {
+      generation.status = 'failed';
+      generation.reason = 'generation_error';
+    } else {
+      generation.status = combined ?? reports[0].status;
+      generation.job_id = reports[0].job_id ?? null;
+      generation.selected = reports.reduce((sum, r) => sum + r.extraction.sessions_selected, 0);
+      generation.processed = reports.reduce((sum, r) => sum + r.extraction.sessions_processed, 0);
+      generation.failed = reports.reduce((sum, r) => sum + r.extraction.sessions_failed, 0);
+      generation.skipped = reports.reduce((sum, r) => sum + r.extraction.sessions_skipped.length, 0);
+      generation.created = reports.reduce((sum, r) => sum + r.extraction.totals.created, 0);
+      generation.updated = reports.reduce((sum, r) => sum + r.extraction.totals.updated, 0);
+      generation.invalidated = reports.reduce((sum, r) => sum + r.extraction.totals.invalidated, 0);
+      generation.tokens_in = reports.reduce((sum, r) => sum + r.tokens_in, 0);
+      generation.tokens_out = reports.reduce((sum, r) => sum + r.tokens_out, 0);
+      generation.llm_calls = reports.reduce((sum, r) => sum + r.usage.llm_calls, 0);
+      generation.duration_ms = reports.reduce((sum, r) => sum + r.duration_ms, 0);
+    }
   }
 
-  const insights = readProjectInsights(cfg, resolveProject({ cwd: cfg.projectRoot }).project_key, 3);
-  const samples = readActiveItemSamples(cfg, resolveProject({ cwd: cfg.projectRoot }).project_key, 3);
-  const retrievalStatus: SetupVerification['retrieval']['status'] =
-    !insights.exists ? 'not_run' : insights.totals.active > 0 ? 'available' : 'empty';
-  const retrieval: SetupVerification['retrieval'] = {
-    status: retrievalStatus,
-    active_items: insights.totals.active,
-    samples,
-    ...(samples.length > 0
-      ? { suggested_question: `关于「${samples[0].title}」记录了什么约定或事实？` }
-      : {}),
-  };
+  let retrieval: SetupRetrievalVerification;
+  if (targetVerification.length === 1) {
+    retrieval = { ...targetVerification[0].retrieval };
+  } else {
+    const samples: Array<{ id: string; page: string; title: string }> = [];
+    for (const target of targetVerification) {
+      for (const sample of target.retrieval.samples) {
+        if (samples.length >= 3) break;
+        if (!samples.some((x) => x.id === sample.id && x.page === sample.page && x.title === sample.title)) {
+          samples.push(sample);
+        }
+      }
+    }
+    const retrievalStatus: SetupRetrievalVerification['status'] = targetVerification.some(
+      (t) => t.retrieval.status === 'available',
+    )
+      ? 'available'
+      : targetVerification.some((t) => t.retrieval.status === 'empty')
+        ? 'empty'
+        : 'not_run';
+    retrieval = {
+      status: retrievalStatus,
+      active_items: targetVerification.reduce((sum, t) => sum + t.retrieval.active_items, 0),
+      samples,
+      ...(samples.length > 0
+        ? { suggested_question: `关于「${samples[0].title}」记录了什么约定或事实？` }
+        : {}),
+    };
+  }
 
   const failedStep = steps.find((s) => s.status === 'failed');
   const partialStep = steps.find((s) => s.status === 'partial');
@@ -2431,8 +2926,10 @@ function finalizeApply(
     generation.status === 'skipped' &&
     (generation.reason === 'no_history' ||
       generation.reason === 'history_skipped' ||
-      (generation.reason === 'no_new_sessions' && insights.totals.active === 0));
-  const noContent = generation.status === 'empty' || (generation.status === 'done' && generation.created + generation.updated + generation.invalidated === 0);
+      (generation.reason === 'no_new_sessions' && retrieval.active_items === 0));
+  const noContent =
+    generation.status === 'empty' ||
+    (generation.status === 'done' && generation.created + generation.updated + generation.invalidated === 0);
   const pendingTrust = hostTrust.status === 'pending';
   const states: SetupVerification['states'] = [];
   if (failed) states.push('failed');
@@ -2470,6 +2967,7 @@ function finalizeApply(
     tools: { status: toolsStatus, hosts: readiness },
     generation,
     retrieval,
+    targets: targetVerification,
     next_steps: nextSteps,
   };
   const ok = !failed && !partial;
@@ -2512,4 +3010,3 @@ function readActiveItemSamples(
     }
   }
 }
-

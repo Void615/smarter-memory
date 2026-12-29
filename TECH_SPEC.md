@@ -156,7 +156,7 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 187 项全绿（29 个单测文件 171 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 192 项全绿（29 个单测文件 176 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。
 
@@ -185,7 +185,8 @@ flowchart LR
 | 接口边界 | 从当前实现迁移的重点 |
 | --- | --- |
 | 用户与项目配置 | 用户目录保存模型、宿主模块、启用例外和时间策略。项目 `.smemory/config.yaml` 继续定义页与整理限制。安装清单只负责受管文件的恢复。用户决策与项目数据库里的旧引导完成标记分开 |
-| 发现与生成 | 三个适配器先列元信息，用户确认后才处理选中的正文。相同落点不合并来源身份。去重、锁、排除当前会话、spool 重放及修订使用一致的来源键 |
+| 发现与生成 | 三个适配器先列元信息，用户确认后才处理选中的正文。相同落点不合并来源身份，但同落点的项目配置与 Git 忽略只改一次；不同落点按目录分别读取进度、发往各自 daemon 生成并隔离验证与重试。来源不按启动目录筛选，仅无来源项目时以启动目录作为新项目落点。去重、锁、排除当前会话、spool 重放及修订使用一致的来源键 |
+| 宿主模块与选择 | 宿主模块按 `modules[<harness>]` 独立授权与重配，终端多宿主可保留差异；当前已选项目用 `overrides[sourceKey]` 显式保留，`autoEnable` 只作用于以后新发现项目 |
 | 调度与授权 | Hook 只提交触发信息。daemon 按启用状态和历史范围筛选，沿用异步队列、低信号判断、哈希去重和防回滚。批次来源记录候选集合，避免用第一条会话冒充精确来源 |
 | 模型与计量 | 一份已选配置驱动提取、冲突消解和整合。复用 `LLMRunner`，新增直接 HTTP 实现。试用只提取，计划只估算，执行结果区分各阶段的实耗与未知数据 |
 | 查询与写入 | 保留 `memory_pages` / `memory_search` / `memory_edit`，增加 `memory_add` 复用页校验、Store 与修订。默认保护等级 1。概览的篇幅预算与条目防覆盖仍是独立契约 |

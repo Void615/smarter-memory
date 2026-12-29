@@ -8,6 +8,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { getSourceActivationState } from '../src/activation';
 import { getConfig } from '../src/config';
+import { rawRequest } from '../src/daemon/client';
+import { defaultIpcPath } from '../src/platform';
 import { buildFactPack } from '../src/deposit/stage1';
 import { sourceKeyFor } from '../src/discovery';
 import { applyInstall, planInstall } from '../src/installer';
@@ -65,6 +67,53 @@ function cfgFor(sb: Sandbox) {
     skillsDir: path.join(sb.root, 'agents', 'skills'),
     dreamAuto: false,
   });
+}
+
+function cfgForRoot(sb: Sandbox, root: string) {
+  if (path.resolve(root) === path.resolve(sb.projectDir)) return cfgFor(sb);
+  const projectDir = path.join(root, '.smemory');
+  const runtimeDir = path.join(projectDir, 'runtime');
+  return getConfig({
+    cwd: root,
+    home: sb.home,
+    settingsPath: path.join(sb.home, 'config.yaml'),
+    projectRoot: root,
+    projectDir,
+    configPath: path.join(projectDir, 'config.yaml'),
+    memoryMdPath: path.join(projectDir, 'MEMORY.md'),
+    pinnedMdPath: path.join(projectDir, 'PINNED.md'),
+    wikiDir: path.join(projectDir, 'wiki'),
+    codexHome: sb.codexHome,
+    geminiHome: sb.geminiHome,
+    claudeHome: sb.claudeHome,
+    dbPath: path.join(projectDir, 'memory.db'),
+    runtimeDir,
+    spoolDir: path.join(runtimeDir, 'spool'),
+    socketPath: defaultIpcPath(projectDir),
+    pidPath: path.join(runtimeDir, 'daemon.pid'),
+    logPath: path.join(runtimeDir, 'daemon.log'),
+    disableFlagPath: path.join(sb.home, 'disabled'),
+    manifestPath: path.join(sb.home, 'install-manifest.json'),
+    skillsDir: path.join(sb.root, 'agents', 'skills'),
+    dreamAuto: false,
+  });
+}
+
+async function stopRootDaemon(rootCfg: ReturnType<typeof cfgFor>): Promise<void> {
+  try {
+    await rawRequest(rootCfg.socketPath, 'shutdown', {}, 800);
+  } catch {
+    /* ignore */
+  }
+  const deadline = Date.now() + 1500;
+  while (Date.now() < deadline) {
+    try {
+      await rawRequest(rootCfg.socketPath, 'ping', {}, 120);
+    } catch {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
 }
 
 function snapshotTree(root: string): Map<string, string> {
@@ -1045,6 +1094,263 @@ test('setup CLI: stdin drafts/confirmed plans, JSON error semantics and subcomma
 
     assert.deepEqual(diffPaths(before, snapshotTree(sb.root)), []);
   } finally {
+    cleanupSandbox(sb);
+  }
+});
+
+test('setup multi-project: host projects drive plan/apply per landing root, isolate generation/progress/retry/git, and never expand to unconfirmed roots', async () => {
+  const sb = makeSandbox('setup-multi-root');
+  let failB = true;
+  const stub = await startStub((req, res) => {
+    if (req.prompt.includes('PROJECT_B_MARKER') && failB) {
+      respondJson(res, 500, { error: { message: 'stub project B failure' } });
+      return;
+    }
+    const op = (title: string, rule: string, scope: string) => ({
+      page: 'convention',
+      op: 'create',
+      title,
+      fields: { rule, scope, why: 'multi-root stub' },
+    });
+    let operations: unknown[] = [];
+    if (req.prompt.includes('PROJECT_A_MARKER')) operations = [op('项目A约定', '只写入项目 A', 'project-a')];
+    else if (req.prompt.includes('PROJECT_B_MARKER')) operations = [op('项目B约定', '只写入项目 B', 'project-b')];
+    respondJson(res, 200, chatCompletion(JSON.stringify({ operations })));
+  });
+  const keyEnv = 'SM_TEST_SETUP_MULTI_KEY';
+  const restoreEnv = setEnv(sandboxEnv(sb, { SMARTER_MEMORY_LLM: undefined, [keyEnv]: 'sk-test-multi-root' }));
+  const rootA = sb.projectDir;
+  const rootB = path.join(sb.root, 'project-b');
+  const rootC = path.join(sb.root, 'project-c');
+  try {
+    const now = Date.now();
+    fs.mkdirSync(path.join(rootA, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(rootA, '.gitignore'), 'node_modules/\n');
+    fs.mkdirSync(rootB, { recursive: true });
+    fs.mkdirSync(rootC, { recursive: true });
+
+    const fileA = writeSession(sb, {
+      id: 'multi-a',
+      cwd: rootA,
+      user: '约定：PROJECT_A_MARKER 项目 A 的规则必须保留',
+      assistant: '已确认 PROJECT_A_MARKER 并修改 src/a.ts',
+      commands: [{ cmd: 'npm test', output: 'Tests: 1 passed', exit: 0 }],
+      files: ['src/a.ts'],
+    });
+    touch(fileA, now - 60_000);
+    const fileB = writeSession(sb, {
+      id: 'multi-b',
+      cwd: rootB,
+      user: '约定：PROJECT_B_MARKER 项目 B 的规则必须保留',
+      assistant: '已确认 PROJECT_B_MARKER 并修改 src/b.ts',
+      commands: [{ cmd: 'npm test', output: 'Tests: 1 passed', exit: 0 }],
+      files: ['src/b.ts'],
+    });
+    touch(fileB, now - 90_000);
+
+    const cfg = cfgFor(sb);
+    const cfgA = cfg;
+    const cfgB = cfgForRoot(sb, rootB);
+    const codexKeyA = sourceKeyFor('codex', canonicalPath(rootA));
+    const codexKeyB = sourceKeyFor('codex', canonicalPath(rootB));
+
+    const draft: SetupDraft = {
+      sources: ['codex'],
+      provider: apiProvider(stub.baseUrl, keyEnv),
+      modules: allOffModules(),
+      autoEnable: true,
+      windowDays: 7,
+      coldStart: { mode: 'recent', limit: 5 },
+      ignoreGit: true,
+      overrides: {},
+    };
+    const inspect = inspectSetup(cfg, { draft });
+    const codexView = inspect.agents.find((a) => a.harness === 'codex')!;
+    assert.deepEqual(
+      codexView.projects.map((p) => canonicalPath(p.root)).sort(),
+      [canonicalPath(rootA), canonicalPath(rootB)].sort(),
+      'inspect lists both host projects',
+    );
+    const beforePreview = snapshotTree(sb.root);
+    const plan = await planSetup(cfg, { draft });
+    assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
+    assert.equal(plan.warnings.some((w) => w.code === 'other_roots_excluded'), false, 'other roots are planned, not excluded');
+    assert.equal(plan.selection.selected.length, 2);
+    assert.equal(plan.targets.length, 2);
+    const targetA = plan.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootA))!;
+    const targetB = plan.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootB))!;
+    assert.ok(targetA && targetB);
+    assert.equal(targetA.new_project, false);
+    assert.equal(targetB.new_project, false);
+    assert.equal(targetA.selected, 1);
+    assert.equal(targetB.selected, 1);
+    assert.equal(targetA.memory_dir, canonicalPath(path.join(rootA, '.smemory')));
+    assert.equal(targetB.memory_dir, canonicalPath(path.join(rootB, '.smemory')));
+    assert.deepEqual(targetA.projects.map((p) => p.sourceKey), [codexKeyA]);
+    assert.deepEqual(targetB.projects.map((p) => p.sourceKey), [codexKeyB]);
+    assert.ok(targetA.changes.some((c) => c.kind === 'project-config' && c.action === 'create' && c.root === targetA.root));
+    assert.ok(targetA.changes.some((c) => c.kind === 'git-ignore' && c.action === 'update' && c.path === path.join(rootA, '.gitignore')));
+    assert.ok(targetB.changes.some((c) => c.kind === 'git-ignore' && c.action === 'skip' && c.root === targetB.root));
+    assert.ok(targetA.writes.includes(path.join(rootA, '.smemory', 'config.yaml')));
+    assert.ok(targetB.writes.includes(path.join(rootB, '.smemory', 'config.yaml')));
+    assert.ok(plan.confirmation.writes.includes(path.join(rootA, '.gitignore')));
+    assert.equal(plan.confirmation.writes.includes(path.join(rootB, '.gitignore')), false);
+    assert.equal(plan.install.roots.length, 2);
+    assert.equal(plan.selection.mode, 'cold');
+    assert.deepEqual(diffPaths(beforePreview, snapshotTree(sb.root)), [], 'multi-root preview writes nothing');
+    assert.equal(stub.requests.length, 0, 'preview makes zero model calls');
+
+    // A project discovered after preview must never be pulled into the confirmed apply scope.
+    const fileC = writeSession(sb, {
+      id: 'multi-c',
+      cwd: rootC,
+      user: '约定：PROJECT_C_MARKER 未预览项目不得被纳入',
+      assistant: '未授权项目',
+      commands: [],
+      files: [],
+    });
+    touch(fileC, now - 30_000);
+
+    const firstApply = await applySetup(cfg, { plan, confirm: true });
+    assert.equal(firstApply.ok, false, 'project B failure makes the overall result partial');
+    assert.equal(firstApply.verification.state, 'partial_failure');
+    assert.equal(firstApply.steps.find((s) => s.id === 'generate')?.status, 'partial');
+    const genStep = firstApply.steps.find((s) => s.id === 'generate')!;
+    assert.equal((genStep.data?.targets as any[]).length, 2);
+    assert.equal(fs.existsSync(path.join(rootC, '.smemory')), false, 'unconfirmed project C is never created or generated');
+    assert.equal(stub.requests.some((r) => r.prompt.includes('PROJECT_C_MARKER')), false);
+    assert.equal(stub.requests.length, 2);
+    const reqA = stub.requests.find((r) => r.prompt.includes('PROJECT_A_MARKER'))!;
+    const reqB = stub.requests.find((r) => r.prompt.includes('PROJECT_B_MARKER'))!;
+    assert.ok(reqA && reqB);
+    assert.equal(reqA.prompt.includes('PROJECT_B_MARKER'), false, 'A generation never receives B content');
+    assert.equal(reqB.prompt.includes('PROJECT_A_MARKER'), false, 'B generation never receives A content');
+
+    assert.equal(fs.existsSync(path.join(rootA, '.smemory', 'config.yaml')), true);
+    assert.equal(fs.existsSync(path.join(rootB, '.smemory', 'config.yaml')), true);
+    assert.equal(fs.readFileSync(path.join(rootA, '.gitignore'), 'utf8'), 'node_modules/\n.smemory/\n');
+    assert.equal(fs.existsSync(path.join(rootB, '.gitignore')), false, 'non-git root B is skipped for git ignore');
+
+    const verifyA = firstApply.verification.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootA))!;
+    const verifyB = firstApply.verification.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootB))!;
+    assert.equal(verifyA.generation.status, 'done');
+    assert.equal(verifyB.generation.status, 'failed');
+    assert.ok(verifyA.generation.processed >= 1);
+    assert.equal(verifyA.retrieval.status, 'available');
+    assert.ok(verifyA.config_writes.includes(path.join(rootA, '.smemory', 'config.yaml')));
+    assert.ok(verifyA.config_writes.includes(path.join(rootA, '.gitignore')));
+    assert.deepEqual(verifyB.config_writes, [path.join(rootB, '.smemory', 'config.yaml')]);
+    assert.equal(verifyA.retrieval.samples.some((s) => s.title === '项目B约定'), false);
+    assert.equal(verifyB.error, undefined);
+
+    const storeA = new Store(cfgA.dbPath);
+    try {
+      const itemsA = storeA.listItems(storeA.listProjects()[0].project_key, {});
+      assert.ok(itemsA.some((i) => i.title === '项目A约定'));
+      assert.equal(itemsA.some((i) => i.title === '项目B约定'), false, 'B content never lands in A');
+      assert.equal(getSourceActivationState(storeA, codexKeyA)?.historyApplied, true);
+      assert.equal(getSourceActivationState(storeA, codexKeyB), null, 'B source state is not written into A');
+      const sessionsA = storeA.db.prepare('SELECT session_id FROM sessions').all() as Array<{ session_id: string }>;
+      assert.deepEqual(sessionsA.map((r) => r.session_id), ['multi-a']);
+    } finally {
+      storeA.close();
+    }
+    const storeB = new Store(cfgB.dbPath);
+    try {
+      const stateB = getSourceActivationState(storeB, codexKeyB);
+      assert.ok(stateB, 'B failure records its own enable boundary in B');
+      assert.equal(stateB?.historyApplied, false, 'B cold-start retry remains pending');
+      assert.equal(getSourceActivationState(storeB, codexKeyA), null, 'A source state is not written into B');
+    } finally {
+      storeB.close();
+    }
+
+    // Retry plan sees per-root progress: A is unchanged, only B stays eligible.
+    fs.rmSync(rootC, { recursive: true, force: true });
+    fs.rmSync(fileC, { force: true });
+    const retryPlan = await planSetup(cfg, { draft });
+    assert.equal(retryPlan.ready, true);
+    assert.equal(retryPlan.selection.selected.length, 1);
+    assert.equal(retryPlan.selection.selected[0].sessionId, 'multi-b');
+    assert.equal(retryPlan.selection.source_modes[codexKeyA], 'incremental');
+    assert.equal(retryPlan.selection.source_modes[codexKeyB], 'cold');
+    assert.ok(retryPlan.selection.skipped.some((s) => s.sessionId === 'multi-a' && s.reason === 'unchanged'));
+
+    failB = false;
+    const requestsBeforeRetry = stub.requests.length;
+    const retryApply = await applySetup(cfg, { plan: retryPlan, confirm: true });
+    assert.equal(retryApply.ok, true, JSON.stringify(retryApply.error ?? retryApply.steps));
+    assert.equal(stub.requests.length, requestsBeforeRetry + 1, 'retry only calls the unfinished landing root');
+    assert.ok(stub.requests[stub.requests.length - 1].prompt.includes('PROJECT_B_MARKER'));
+    const retryA = retryApply.verification.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootA))!;
+    const retryB = retryApply.verification.targets.find((t) => canonicalPath(t.root) === canonicalPath(rootB))!;
+    assert.equal(retryA.generation.status, 'skipped');
+    assert.equal(retryA.generation.reason, 'no_new_sessions');
+    assert.equal(retryB.generation.status, 'done');
+    assert.equal(retryB.retrieval.status, 'available');
+    const retryStoreB = new Store(cfgB.dbPath);
+    try {
+      assert.equal(getSourceActivationState(retryStoreB, codexKeyB)?.historyApplied, true);
+      const itemsB = retryStoreB.listItems(retryStoreB.listProjects()[0].project_key, {});
+      assert.ok(itemsB.some((i) => i.title === '项目B约定'));
+      assert.equal(itemsB.some((i) => i.title === '项目A约定'), false, 'A content never lands in B');
+    } finally {
+      retryStoreB.close();
+    }
+  } finally {
+    await stopRootDaemon(cfgForRoot(sb, rootA));
+    await stopRootDaemon(cfgForRoot(sb, rootB));
+    await stopRootDaemon(cfgForRoot(sb, rootC));
+    await stub.close();
+    restoreEnv();
+    cleanupSandbox(sb);
+  }
+});
+
+test('setup multi-project: an unrelated launch directory is not created as a project, while a sessionless new project still configures the launch directory', async () => {
+  const sb = makeSandbox('setup-launch-dir');
+  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_SETUP_MOCK_KEY: 'sk-test-launch-dir' }));
+  const rootA = sb.projectDir;
+  const rootB = path.join(sb.root, 'project-b');
+  try {
+    fs.mkdirSync(rootB, { recursive: true });
+    const now = Date.now();
+    const fileB = writeSession(sb, {
+      id: 'launch-b',
+      cwd: rootB,
+      user: '约定：项目 B 的会话属于 B',
+      assistant: '已确认项目 B',
+      commands: [],
+      files: [],
+    });
+    touch(fileB, now - 30_000);
+    const cfg = cfgFor(sb);
+    const draft: SetupDraft = {
+      sources: ['codex'],
+      provider: apiProvider('http://127.0.0.1:9/v1', 'SM_TEST_SETUP_MOCK_KEY'),
+      modules: allOffModules(),
+      autoEnable: true,
+      windowDays: 7,
+      coldStart: { mode: 'recent', limit: 5 },
+      ignoreGit: false,
+      overrides: {},
+    };
+    const plan = await planSetup(cfg, { draft });
+    assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
+    assert.equal(plan.targets.length, 1);
+    assert.equal(canonicalPath(plan.targets[0].root), canonicalPath(rootB));
+    assert.equal(plan.targets[0].new_project, false);
+    assert.equal(plan.targets.some((t) => canonicalPath(t.root) === canonicalPath(rootA)), false);
+    assert.equal(fs.existsSync(path.join(rootA, '.smemory')), false, 'preview creates nothing in the launch directory');
+    const applied = await applySetup(cfg, { plan, confirm: true });
+    assert.equal(applied.ok, true, JSON.stringify(applied.error ?? applied.steps));
+    assert.equal(fs.existsSync(path.join(rootA, '.smemory')), false, 'launch directory stays untouched when it is not a source project');
+    assert.equal(fs.existsSync(path.join(rootB, '.smemory', 'config.yaml')), true);
+    assert.equal(fs.existsSync(path.join(rootB, '.smemory', 'memory.db')), true);
+    assert.equal(applied.verification.targets.length, 1);
+  } finally {
+    await stopRootDaemon(cfgForRoot(sb, rootB));
+    restoreEnv();
     cleanupSandbox(sb);
   }
 });
