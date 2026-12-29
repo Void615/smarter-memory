@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { getAdapter, type HarnessId } from '../adapters';
 import { antigravityPluginDir } from '../adapters/antigravity';
+import { claudePluginDir } from '../adapters/claude';
 import { getConfig } from '../config';
 import { rawRequest, spawnDaemon } from '../daemon/client';
 import { HookPayload } from '../types';
@@ -28,12 +29,12 @@ function parseHookArgv(argv: string[]): { eventArg: string; harnessArg?: Harness
     const a = argv[i];
     if (a === '--harness' && argv[i + 1]) {
       const v = argv[++i].toLowerCase();
-      if (v === 'codex' || v === 'antigravity') harnessArg = v;
+      if (v === 'codex' || v === 'antigravity' || v === 'claude') harnessArg = v;
       continue;
     }
     if (a.startsWith('--harness=')) {
       const v = a.slice('--harness='.length).toLowerCase();
-      if (v === 'codex' || v === 'antigravity') harnessArg = v;
+      if (v === 'codex' || v === 'antigravity' || v === 'claude') harnessArg = v;
       continue;
     }
     if (!a.startsWith('--') && !eventArg) {
@@ -89,10 +90,18 @@ async function main(): Promise<void> {
     return;
   }
 
-  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM && harness === 'antigravity' ? 'agy' : undefined;
+  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM
+    ? harness === 'antigravity'
+      ? 'agy'
+      : harness === 'claude'
+        ? 'claude'
+        : undefined
+    : undefined;
   const cfg = getConfig({ cwd: parsed.payload.cwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
   const inPluginOrHome =
-    isPathWithin(cfg.projectRoot, antigravityPluginDir(cfg.geminiHome)) || isPathWithin(cfg.projectRoot, cfg.home);
+    isPathWithin(cfg.projectRoot, antigravityPluginDir(cfg.geminiHome)) ||
+    isPathWithin(cfg.projectRoot, claudePluginDir(cfg.claudeHome)) ||
+    isPathWithin(cfg.projectRoot, cfg.home);
   if (fs.existsSync(cfg.disableFlagPath) || parsed.skipEnqueue || inPluginOrHome) {
     emitOutput(output);
     return;

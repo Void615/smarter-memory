@@ -1,0 +1,651 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { AppConfig } from '../config';
+import type { DoctorCheck } from '../doctor';
+import { ClaudeRunner } from '../llm/claude-runner';
+import type { LLMRunner } from '../llm/runner';
+import { execCliSync, formatHookCommand, normalizePathKey } from '../platform';
+import {
+  AGENTS_BLOCK_START,
+  removeAgentsManagedBlock,
+  renderAgentsManagedBlock,
+} from '../recall-instructions';
+import {
+  detectExitCode,
+  extractFilePaths,
+  looksFailed,
+  objectToText,
+  parseCallCommand,
+  type TranscriptEvents,
+} from '../session-reader';
+import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
+import { atomicWriteFileSync, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
+import { VERSION } from '../version';
+import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
+import {
+  BUNDLED_SKILL_NAMES,
+  type ClaudeInstallResult,
+  type ClaudeInstallStatus,
+  type ClaudeManifestFile,
+  type ClaudeUninstallResult,
+  type HarnessAdapter,
+  type HarnessInstallOptions,
+  type InstallManifest,
+  type ParsedHookInput,
+} from './types';
+
+export const CLAUDE_PLUGIN_NAME = 'smarter-memory';
+
+/**
+ * Claude Code skills-directory plugin: a folder under `<claudeHome>/skills/` containing
+ * `.claude-plugin/plugin.json` auto-loads in every session without a marketplace or any
+ * edit to `settings.json` / `~/.claude.json`; deleting the folder uninstalls it.
+ */
+export function claudePluginDir(claudeHome: string): string {
+  return path.join(path.resolve(claudeHome), 'skills', CLAUDE_PLUGIN_NAME);
+}
+
+function resolveClaudeHome(cfg: AppConfig, opts: HarnessInstallOptions): string {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  return path.resolve(opts.claudeHome || manifest?.claude?.claudeHome || cfg.claudeHome);
+}
+
+function buildPluginFiles(): Record<string, string> {
+  const nodeBin = process.execPath;
+  const hookJs = hookBridgePath();
+  const mcpJs = mcpBridgePath();
+  const files: Record<string, string> = {
+    'README.md': [
+      '# Smarter Memory (Claude Code plugin)',
+      '',
+      'Project-local structured memory for Claude Code: a SessionStart hook enqueues catch-up generation from recent sessions into `<project>/.smemory/memory.db`, and the bundled MCP server exposes `memory_pages`, `memory_search` and `memory_edit` for page-catalog-first recall. Manage it with the `smarter-memory` CLI (install / uninstall / doctor); all data stays inside the project directory.',
+      '',
+    ].join('\n'),
+    '.claude-plugin/plugin.json':
+      JSON.stringify(
+        {
+          name: CLAUDE_PLUGIN_NAME,
+          version: VERSION,
+          description:
+            'Project-local structured memory (.smemory/) with SessionStart catch-up generation and page-catalog MCP recall',
+          author: { name: 'Smarter Memory' },
+          license: 'MIT',
+        },
+        null,
+        2,
+      ) + '\n',
+    'hooks/hooks.json':
+      JSON.stringify(
+        {
+          hooks: {
+            SessionStart: [
+              {
+                hooks: [
+                  {
+                    type: 'command',
+                    command: formatHookCommand(nodeBin, hookJs, ['SessionStart', '--harness', 'claude']),
+                    timeout: 10,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    '.mcp.json':
+      JSON.stringify(
+        {
+          mcpServers: {
+            [CLAUDE_PLUGIN_NAME]: {
+              command: nodeBin,
+              args: [mcpJs, '--harness', 'claude'],
+            },
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+  };
+  for (const name of BUNDLED_SKILL_NAMES) {
+    const src = readSkillSource(name);
+    if (src) files[`skills/${name}/SKILL.md`] = src;
+  }
+  return files;
+}
+
+function removeEmptyDirsUpTo(startDir: string, stopAtDir: string): void {
+  const stopKey = normalizePathKey(stopAtDir);
+  let cur = path.resolve(startDir);
+  while (isPathWithin(cur, stopAtDir) && normalizePathKey(cur) !== stopKey) {
+    try {
+      if (fs.existsSync(cur) && fs.readdirSync(cur).length === 0) fs.rmdirSync(cur);
+      else break;
+    } catch {
+      break;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
+
+export function installClaude(cfg: AppConfig, opts: HarnessInstallOptions = {}): ClaudeInstallResult {
+  const claudeHome = resolveClaudeHome(cfg, opts);
+  const pluginDir = claudePluginDir(claudeHome);
+  const claudeMdPath = path.join(claudeHome, 'CLAUDE.md');
+  const files = buildPluginFiles();
+  const relPaths = Object.keys(files);
+
+  const writeClaudeMd = !opts.noAgentsMd;
+  const claudeMdExistedNow = fs.existsSync(claudeMdPath);
+  const claudeMdText = claudeMdExistedNow ? fs.readFileSync(claudeMdPath, 'utf8') : '';
+  let nextClaudeMd: string | null = null;
+  if (writeClaudeMd) {
+    const { text: stripped } = removeAgentsManagedBlock(claudeMdText);
+    const block = renderAgentsManagedBlock();
+    nextClaudeMd = stripped.length > 0 ? `${stripped}\n\n${block}\n` : `${block}\n`;
+  }
+
+  if (opts.dryRun) {
+    return {
+      claudeHome,
+      pluginDir,
+      filesWritten: relPaths.map((r) => path.join(pluginDir, r)),
+      claudeMdPath: writeClaudeMd ? claudeMdPath : null,
+      claudeMdUpdated: writeClaudeMd,
+      dryRun: true,
+      preview: { files, claudeMd: nextClaudeMd },
+    };
+  }
+
+  const prevManifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const prev = prevManifest?.claude;
+  const sameHome = Boolean(prev && normalizePathKey(prev.claudeHome) === normalizePathKey(claudeHome));
+  const provClaudeMdExisted =
+    sameHome && prev!.claudeMdExisted !== null && prev!.claudeMdExisted !== undefined
+      ? prev!.claudeMdExisted
+      : claudeMdExistedNow;
+
+  ensureDir(pluginDir);
+  ensureDir(cfg.home);
+  const tracked: ClaudeManifestFile[] = [];
+  const filesWritten: string[] = [];
+  for (const [relPath, content] of Object.entries(files)) {
+    const full = path.join(pluginDir, relPath);
+    ensureDir(path.dirname(full));
+    atomicWriteFileSync(full, content);
+    tracked.push({ relPath, hash: sha256(content) });
+    filesWritten.push(full);
+  }
+  if (writeClaudeMd && nextClaudeMd !== null) {
+    ensureDir(claudeHome);
+    atomicWriteFileSync(claudeMdPath, nextClaudeMd);
+  }
+
+  const nextManifest: Record<string, unknown> = prevManifest
+    ? { ...prevManifest }
+    : { version: VERSION, installedAt: nowMs() };
+  nextManifest.claude = {
+    claudeHome,
+    pluginDir,
+    files: tracked,
+    claudeMdPath: writeClaudeMd ? claudeMdPath : (sameHome ? prev?.claudeMdPath ?? null : null),
+    claudeMdExisted: writeClaudeMd ? provClaudeMdExisted : (sameHome ? prev?.claudeMdExisted ?? null : null),
+    installedAt: nowMs(),
+  };
+  atomicWriteFileSync(cfg.manifestPath, JSON.stringify(nextManifest, null, 2) + '\n');
+
+  return {
+    claudeHome,
+    pluginDir,
+    filesWritten,
+    claudeMdPath: writeClaudeMd ? claudeMdPath : null,
+    claudeMdUpdated: writeClaudeMd,
+    dryRun: false,
+  };
+}
+
+export function uninstallClaude(cfg: AppConfig, opts: HarnessInstallOptions = {}): ClaudeUninstallResult {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const claudeHome = resolveClaudeHome(cfg, opts);
+  const pluginDir = manifest?.claude?.pluginDir || claudePluginDir(claudeHome);
+  const tracked = manifest?.claude?.files ?? [];
+  const claudeMdPath = manifest?.claude?.claudeMdPath || path.join(claudeHome, 'CLAUDE.md');
+  const filesRemoved: string[] = [];
+  const filesPreserved: string[] = [];
+
+  for (const rec of tracked) {
+    const full = path.join(pluginDir, rec.relPath);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const current = fs.readFileSync(full, 'utf8');
+      const unmodified = rec.hash ? sha256(current) === rec.hash : false;
+      if (unmodified) {
+        fs.unlinkSync(full);
+        filesRemoved.push(full);
+        removeEmptyDirsUpTo(path.dirname(full), pluginDir);
+      } else {
+        filesPreserved.push(full);
+      }
+    } catch {
+      filesPreserved.push(full);
+    }
+  }
+
+  let pluginDirRemoved = false;
+  try {
+    if (fs.existsSync(pluginDir) && fs.readdirSync(pluginDir).length === 0) {
+      fs.rmdirSync(pluginDir);
+      pluginDirRemoved = true;
+      const skillsDir = path.dirname(pluginDir);
+      if (fs.existsSync(skillsDir) && fs.readdirSync(skillsDir).length === 0) fs.rmdirSync(skillsDir);
+    }
+  } catch {
+    /* ignore */
+  }
+
+  let claudeMdRemoved = false;
+  let claudeMdFileDeleted = false;
+  if (fs.existsSync(claudeMdPath)) {
+    const text = fs.readFileSync(claudeMdPath, 'utf8');
+    const { text: stripped, removed } = removeAgentsManagedBlock(text);
+    if (removed) {
+      claudeMdRemoved = true;
+      if (manifest?.claude?.claudeMdExisted === false && stripped.trim().length === 0) {
+        fs.unlinkSync(claudeMdPath);
+        claudeMdFileDeleted = true;
+      } else {
+        atomicWriteFileSync(claudeMdPath, stripped.length > 0 ? `${stripped}\n` : '');
+      }
+    }
+  }
+
+  let manifestRemoved = false;
+  if (fs.existsSync(cfg.manifestPath) && manifest?.claude) {
+    const { claude: _drop, ...rest } = manifest;
+    void _drop;
+    if (hasCodexManifest(manifest) || manifest.antigravity) {
+      atomicWriteFileSync(cfg.manifestPath, JSON.stringify(rest, null, 2) + '\n');
+    } else {
+      fs.unlinkSync(cfg.manifestPath);
+      manifestRemoved = true;
+    }
+  }
+
+  return {
+    claudeHome,
+    pluginDir,
+    filesRemoved,
+    filesPreserved,
+    pluginDirRemoved,
+    claudeMdPath: fs.existsSync(claudeMdPath) || claudeMdRemoved ? claudeMdPath : null,
+    claudeMdRemoved,
+    claudeMdFileDeleted,
+    manifestRemoved,
+  };
+}
+
+export function claudeInstallStatus(cfg: AppConfig, claudeHome?: string): ClaudeInstallStatus {
+  const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
+  const home = path.resolve(claudeHome || manifest?.claude?.claudeHome || cfg.claudeHome);
+  const pluginDir = claudePluginDir(home);
+  const required = [
+    '.claude-plugin/plugin.json',
+    'hooks/hooks.json',
+    '.mcp.json',
+    ...BUNDLED_SKILL_NAMES.map((n) => `skills/${n}/SKILL.md`),
+  ];
+  const presentFiles: string[] = [];
+  const missingFiles: string[] = [];
+  for (const rel of required) {
+    const full = path.join(pluginDir, rel);
+    if (fs.existsSync(full)) presentFiles.push(rel);
+    else missingFiles.push(rel);
+  }
+  const claudeMdPath = path.join(home, 'CLAUDE.md');
+  let claudeMdInstalled = false;
+  try {
+    claudeMdInstalled = fs.existsSync(claudeMdPath) && fs.readFileSync(claudeMdPath, 'utf8').includes(AGENTS_BLOCK_START);
+  } catch {
+    /* ignore */
+  }
+  return {
+    claudeHome: home,
+    pluginDir,
+    installed: missingFiles.length === 0,
+    presentFiles,
+    missingFiles,
+    claudeMdPath,
+    claudeMdInstalled,
+  };
+}
+
+function normalizeHookEvent(raw: string): HookEvent | null {
+  const s = raw.replace(/[_\-.\s]/g, '').toLowerCase();
+  if (s === 'sessionstart') return 'SessionStart';
+  return null;
+}
+
+function asNonEmptyString(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+interface ClaudeSessionMeta {
+  session_id: string;
+  cwd: string;
+}
+
+const CLAUDE_META_MAX_BYTES = 256 * 1024;
+const CLAUDE_META_MAX_LINES = 40;
+
+function parseClaudeMetaLine(line: string): ClaudeSessionMeta | null {
+  if (!line.trim()) return null;
+  const rec = safeJsonParse<any>(line);
+  if (!rec || typeof rec !== 'object') return null;
+  const sid = typeof rec.sessionId === 'string' ? rec.sessionId : undefined;
+  const cwd = typeof rec.cwd === 'string' ? rec.cwd : undefined;
+  if (sid && cwd) return { session_id: sid, cwd };
+  return null;
+}
+
+/** Read `sessionId` + `cwd` from the first lines of a Claude Code transcript (header records vary). */
+function readClaudeSessionMeta(file: string): ClaudeSessionMeta | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const chunk = Buffer.alloc(16 * 1024);
+    let offset = 0;
+    let carry = '';
+    let linesChecked = 0;
+    while (offset < CLAUDE_META_MAX_BYTES && linesChecked < CLAUDE_META_MAX_LINES) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, offset);
+      if (n <= 0) break;
+      offset += n;
+      carry += chunk.subarray(0, n).toString('utf8');
+      let nl: number;
+      while ((nl = carry.indexOf('\n')) >= 0 && linesChecked < CLAUDE_META_MAX_LINES) {
+        const line = carry.slice(0, nl);
+        carry = carry.slice(nl + 1);
+        linesChecked++;
+        const meta = parseClaudeMetaLine(line);
+        if (meta) return meta;
+      }
+    }
+    if (linesChecked < CLAUDE_META_MAX_LINES && carry.trim()) return parseClaudeMetaLine(carry);
+  } catch {
+    /* unreadable */
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse a Claude Code transcript (`~/.claude/projects/<dir>/<session>.jsonl`):
+ * `{type: "user"|"assistant", message: {role, content}}` with Anthropic content blocks.
+ * Noise records (attachments, queue ops, system/summary), `isSidechain` subagent records
+ * and `isMeta` injected messages are ignored.
+ */
+export function parseClaudeTranscript(raw: string): TranscriptEvents {
+  const lines = raw.split('\n');
+  const events: TranscriptEvents = {
+    users: [],
+    assistants: [],
+    commands: [],
+    orphan_outputs: [],
+    files: [],
+    original_chars: 0,
+    lines: lines.length,
+  };
+  const pendingCmds = new Map<string, number>();
+  const corpusParts: string[] = [];
+  let lastCommandIdx = -1;
+
+  const pushText = (text: string) => {
+    events.original_chars += text.length;
+    corpusParts.push(text);
+  };
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const rec = safeJsonParse<any>(line);
+    if (!rec || typeof rec !== 'object') continue;
+    if (rec.isSidechain === true) continue;
+    if (rec.type !== 'user' && rec.type !== 'assistant') continue;
+    const msg = rec.message;
+    if (!msg || typeof msg !== 'object') continue;
+    const content = msg.content;
+
+    if (rec.type === 'user') {
+      if (typeof content === 'string') {
+        if (rec.isMeta === true) continue;
+        const text = content.trim();
+        if (!text) continue;
+        pushText(text);
+        events.users.push(text);
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (!block || typeof block !== 'object') continue;
+        const b = block as Record<string, unknown>;
+        if (b.type === 'tool_result') {
+          const output = objectToText(b.content);
+          if (!output) continue;
+          pushText(output);
+          const id = typeof b.tool_use_id === 'string' ? b.tool_use_id : '';
+          const idx = id ? pendingCmds.get(id) : undefined;
+          if (idx !== undefined && events.commands[idx] && events.commands[idx].output === '') {
+            events.commands[idx].output = output;
+          } else if (lastCommandIdx >= 0 && events.commands[lastCommandIdx].output === '') {
+            events.commands[lastCommandIdx].output = output;
+          } else {
+            events.orphan_outputs.push(output);
+          }
+        } else if (b.type === 'text') {
+          const text = typeof b.text === 'string' ? b.text.trim() : '';
+          if (!text || rec.isMeta === true) continue;
+          pushText(text);
+          events.users.push(text);
+        }
+      }
+      continue;
+    }
+
+    // assistant
+    if (typeof content === 'string') {
+      const text = content.trim();
+      if (text) {
+        pushText(text);
+        events.assistants.push(text);
+      }
+      continue;
+    }
+    if (!Array.isArray(content)) continue;
+    const textParts: string[] = [];
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as Record<string, unknown>;
+      if (b.type === 'text' && typeof b.text === 'string') {
+        const text = b.text.trim();
+        if (text) textParts.push(text);
+      } else if (b.type === 'tool_use') {
+        const name = typeof b.name === 'string' ? b.name : undefined;
+        const input = b.input;
+        const cmd = parseCallCommand(name, input);
+        if (cmd) {
+          const idx = events.commands.push({ command: cmd, output: '', exit: null, failed: false }) - 1;
+          lastCommandIdx = idx;
+          if (typeof b.id === 'string') pendingCmds.set(b.id, idx);
+          continue;
+        }
+        if (input && typeof input === 'object') {
+          for (const key of ['file_path', 'path', 'notebook_path']) {
+            const p = (input as Record<string, unknown>)[key];
+            if (typeof p === 'string' && p.trim()) corpusParts.push(p.trim());
+          }
+        }
+      }
+    }
+    if (textParts.length) {
+      const text = textParts.join('\n');
+      pushText(text);
+      events.assistants.push(text);
+    }
+  }
+
+  for (const c of events.commands) {
+    c.exit = detectExitCode(c.output);
+    c.failed = looksFailed(c.output, c.exit);
+  }
+  events.files = extractFilePaths(corpusParts.join('\n')).slice(0, 40);
+  return events;
+}
+
+export const claudeAdapter: HarnessAdapter = {
+  id: 'claude',
+  displayName: 'Claude Code',
+
+  isDetected(cfg, opts) {
+    const home = path.resolve(opts?.claudeHome || cfg.claudeHome);
+    if (fs.existsSync(home)) return true;
+    try {
+      return execCliSync(cfg.claudeBin, ['--version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
+    } catch {
+      return false;
+    }
+  },
+
+  parseHookInput(eventArg, rawInput): ParsedHookInput | null {
+    const event = normalizeHookEvent(
+      eventArg || String(rawInput.hook_event_name ?? rawInput.hookEventName ?? rawInput.event ?? ''),
+    );
+    if (!event) return null;
+    const payload: HookPayload = {
+      event,
+      session_id: asNonEmptyString(rawInput.session_id ?? rawInput.sessionId),
+      cwd: asNonEmptyString(rawInput.cwd) || process.cwd(),
+      transcript_path: asNonEmptyString(rawInput.transcript_path ?? rawInput.transcriptPath),
+      received_at: nowMs(),
+    };
+    return { harness: 'claude', event, payload };
+  },
+
+  formatHookOutput(_event: HookEvent): string {
+    // Claude Code injects SessionStart stdout into the model context; stay silent for zero injection.
+    return '';
+  },
+
+  listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[] {
+    const root = project.roots[0];
+    if (!root || limit <= 0) return [];
+    const projectsDir = path.join(cfg.claudeHome, 'projects');
+    let dirs: fs.Dirent[] = [];
+    try {
+      dirs = fs.readdirSync(projectsDir, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const byId = new Map<string, ResolvedSession>();
+    for (const d of dirs) {
+      if (!d.isDirectory()) continue;
+      const dir = path.join(projectsDir, d.name);
+      let files: fs.Dirent[] = [];
+      try {
+        files = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const f of files) {
+        // Only main-session transcripts directly under the project dir; skip `subagents/` etc.
+        if (!f.isFile() || !f.name.endsWith('.jsonl')) continue;
+        const file = path.join(dir, f.name);
+        const meta = readClaudeSessionMeta(file);
+        if (!meta || !isPathWithin(meta.cwd, root)) continue;
+        let mtime = 0;
+        try {
+          mtime = fs.statSync(file).mtimeMs;
+        } catch {
+          continue;
+        }
+        const prev = byId.get(meta.session_id);
+        if (!prev || (mtime > (prev.recency ?? 0))) {
+          byId.set(meta.session_id, {
+            session_id: meta.session_id,
+            transcript_path: file,
+            cwd: meta.cwd,
+            recency: mtime,
+          });
+        }
+      }
+    }
+    return [...byId.values()]
+      .sort((a, b) => (b.recency ?? 0) - (a.recency ?? 0))
+      .slice(0, Math.max(0, limit));
+  },
+
+  canParseTranscript(firstRecord: unknown): boolean {
+    if (!firstRecord || typeof firstRecord !== 'object') return false;
+    const rec = firstRecord as Record<string, unknown>;
+    if (typeof rec.sessionId === 'string') return true;
+    return (
+      (rec.type === 'user' || rec.type === 'assistant') &&
+      !!rec.message &&
+      typeof rec.message === 'object' &&
+      typeof rec.uuid === 'string'
+    );
+  },
+
+  parseTranscript(raw: string): TranscriptEvents {
+    return parseClaudeTranscript(raw);
+  },
+
+  collectDoctorChecks(cfg, opts): DoctorCheck[] {
+    const checks: DoctorCheck[] = [];
+    const ver = execCliSync(cfg.claudeBin, ['--version'], { encoding: 'utf8', timeout: 8000 });
+    const verLine = `${ver.stdout ?? ''}\n${ver.stderr ?? ''}`
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('WARNING'))
+      .pop();
+    checks.push({
+      name: 'claude_binary',
+      group: 'claude',
+      status: ver.status === 0 ? 'PASS' : 'WARN',
+      detail:
+        ver.status === 0
+          ? `claude ${verLine || 'found'}`
+          : `claude not runnable (${cfg.claudeBin}) — install Claude Code CLI or set SMARTER_MEMORY_LLM=codex|agy|mock`,
+    });
+    const st = claudeInstallStatus(cfg, opts?.claudeHome);
+    checks.push({
+      name: 'claude_plugin',
+      group: 'install',
+      status: st.installed ? 'PASS' : 'WARN',
+      detail: st.installed
+        ? `plugin installed at ${st.pluginDir} (${st.presentFiles.length} files)`
+        : `missing in ${st.pluginDir}: ${st.missingFiles.join(', ')} (run \`smarter-memory install --target claude\`)`,
+    });
+    checks.push({
+      name: 'claude_md',
+      group: 'install',
+      status: st.claudeMdInstalled ? 'PASS' : 'WARN',
+      detail: st.claudeMdInstalled
+        ? `shallow recall block installed in ${st.claudeMdPath}`
+        : `not installed in ${st.claudeMdPath} (run \`smarter-memory install --target claude\`)`,
+    });
+    return checks;
+  },
+
+  createRunner(cfg): LLMRunner {
+    return new ClaudeRunner(cfg);
+  },
+};

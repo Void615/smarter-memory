@@ -33,6 +33,7 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
     home: sb.home,
     codexHome: sb.codexHome,
     geminiHome: sb.geminiHome,
+    claudeHome: sb.claudeHome,
     manifestPath: path.join(sb.home, 'install-manifest.json'),
     skillsDir: path.join(sb.root, 'agents', 'skills'),
   });
@@ -50,7 +51,7 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
 
   // install both harnesses
   const res = install(cfg, { target: 'all' });
-  assert.deepEqual(res.targets, ['codex', 'antigravity']);
+  assert.deepEqual(res.targets, ['codex', 'antigravity', 'claude']);
   assert.equal(fs.existsSync(pluginDir), true);
 
   const pluginJson = JSON.parse(fs.readFileSync(path.join(pluginDir, 'plugin.json'), 'utf8'));
@@ -89,9 +90,13 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
   assert.equal(fs.existsSync(cfg.manifestPath), true, 'manifest kept while Codex remains installed');
   assert.equal(installStatus(cfg, sb.codexHome, sb.geminiHome).hooksInstalled, true);
 
-  // uninstall Codex cleans up manifest
+  // uninstall Codex keeps the manifest while Claude remains installed
   const unCodex = uninstall(cfg, { target: 'codex' });
-  assert.equal(unCodex.manifestRemoved, true);
+  assert.equal(unCodex.manifestRemoved, false);
+  assert.equal(fs.existsSync(cfg.manifestPath), true);
+  // uninstall Claude removes the last harness and cleans up manifest
+  const unClaude = uninstall(cfg, { target: 'claude' });
+  assert.equal(unClaude.claude?.manifestRemoved, true);
   assert.equal(fs.existsSync(cfg.manifestPath), false);
   cleanupSandbox(sb);
 });

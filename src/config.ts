@@ -21,6 +21,7 @@ export interface AppConfig {
   wikiDir: string;
   codexHome: string;
   geminiHome: string;
+  claudeHome: string;
   dbPath: string;
   runtimeDir: string;
   spoolDir: string;
@@ -34,11 +35,13 @@ export interface AppConfig {
   debounceMs: number;
   hookBudgetStopMs: number;
   daemonStartWaitMs: number;
-  llmMode: 'codex' | 'agy' | 'mock' | 'auto';
+  llmMode: 'codex' | 'agy' | 'claude' | 'mock' | 'auto';
   codexBin: string;
   codexTimeoutMs: number;
   agyBin: string;
   agyTimeoutMs: number;
+  claudeBin: string;
+  claudeTimeoutMs: number;
   defaultK: number;
   searchDefaultLimit: number;
   dreamAuto: boolean;
@@ -79,6 +82,11 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
   const geminiHome = path.resolve(
     process.env.SMARTER_MEMORY_GEMINI_HOME || path.join(os.homedir(), '.gemini'),
   );
+  const claudeHome = path.resolve(
+    process.env.SMARTER_MEMORY_CLAUDE_HOME ||
+      process.env.CLAUDE_CONFIG_DIR ||
+      path.join(os.homedir(), '.claude'),
+  );
   const startCwd = path.resolve(
     cwdOverride || process.env.SMARTER_MEMORY_PROJECT || process.cwd(),
   );
@@ -98,6 +106,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     wikiDir: path.join(projectDir, 'wiki'),
     codexHome,
     geminiHome,
+    claudeHome,
     dbPath: path.join(projectDir, 'memory.db'),
     runtimeDir: path.join(projectDir, 'runtime'),
     spoolDir: path.join(projectDir, 'runtime', 'spool'),
@@ -111,11 +120,22 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     debounceMs: envInt('SMARTER_MEMORY_DEBOUNCE_MS', 1_500),
     hookBudgetStopMs: envInt('SMARTER_MEMORY_HOOK_BUDGET_STOP_MS', 200),
     daemonStartWaitMs: envInt('SMARTER_MEMORY_START_WAIT_MS', 2_500),
-    llmMode: llmRaw === 'mock' ? 'mock' : llmRaw === 'agy' ? 'agy' : llmRaw === 'auto' ? 'auto' : 'codex',
+    llmMode:
+      llmRaw === 'mock'
+        ? 'mock'
+        : llmRaw === 'agy'
+          ? 'agy'
+          : llmRaw === 'claude'
+            ? 'claude'
+            : llmRaw === 'auto'
+              ? 'auto'
+              : 'codex',
     codexBin: process.env.SMARTER_MEMORY_CODEX_BIN || 'codex',
     codexTimeoutMs: envInt('SMARTER_MEMORY_CODEX_TIMEOUT_MS', 180_000),
     agyBin: process.env.SMARTER_MEMORY_AGY_BIN || 'agy',
     agyTimeoutMs: envInt('SMARTER_MEMORY_AGY_TIMEOUT_MS', 180_000),
+    claudeBin: process.env.SMARTER_MEMORY_CLAUDE_BIN || 'claude',
+    claudeTimeoutMs: envInt('SMARTER_MEMORY_CLAUDE_TIMEOUT_MS', 180_000),
     defaultK: envInt('SMARTER_MEMORY_K', 5),
     searchDefaultLimit: envInt('SMARTER_MEMORY_SEARCH_LIMIT', 5),
     dreamAuto: envBool('SMARTER_MEMORY_DREAM_AUTO', true),

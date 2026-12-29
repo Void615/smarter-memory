@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { antigravityAdapter } from './adapters/antigravity';
+import { claudeAdapter } from './adapters/claude';
 import { codexAdapter } from './adapters/codex';
 import type { AppConfig } from './config';
 import { PROJECT_DIR_NAME } from './memory-config';
@@ -110,7 +111,7 @@ export function readSessionMeta(file: string): SessionMeta | null {
 }
 
 /**
- * Recent sessions belonging to the project across Codex and Antigravity.
+ * Recent sessions belonging to the project across Codex, Antigravity and Claude Code.
  * Deduplicates by session_id keeping the newest recency timestamp.
  */
 export function listRecentSessions(project: ResolvedProject, k: number, cfg: AppConfig): ResolvedSession[] {
@@ -119,6 +120,7 @@ export function listRecentSessions(project: ResolvedProject, k: number, cfg: App
   const combined = [
     ...codexAdapter.listRecentSessions(project, limit, cfg),
     ...antigravityAdapter.listRecentSessions(project, limit, cfg),
+    ...claudeAdapter.listRecentSessions(project, limit, cfg),
   ];
   const byId = new Map<string, ResolvedSession>();
   for (const s of combined) {

@@ -62,11 +62,11 @@ const HELP = `smarter-memory ${VERSION} — structured, project-local memory for
 Usage: smarter-memory <command> [options]
 
 Setup
-  install [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR] [--no-agents-md] [--dry-run]
+  install [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]
                                               Install hooks, MCP, shallow recall rules & skills (reversible)
-  uninstall [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR]
+  uninstall [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]
                                               Remove installed blocks/plugin and restore prior state
-  doctor [--target codex|antigravity|all|auto] [--gemini-home DIR] [--json]
+  doctor [--target codex|antigravity|claude|all|auto] [--gemini-home DIR] [--claude-home DIR] [--json]
                                               Environment & installation health check
 
 Memory
@@ -90,10 +90,10 @@ Control
   daemon start|stop|status                    Manage the local daemon (one per project directory)
   version | help
 
-Common options: --json  --cwd DIR  --codex-home DIR  --gemini-home DIR  --target <codex|antigravity|all|auto>
+Common options: --json  --cwd DIR  --codex-home DIR  --gemini-home DIR  --claude-home DIR  --target <codex|antigravity|claude|all|auto>
 Project data: <project>/.smemory/ (config.json, memory.db, runtime/)
 Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill backups)
-LLM modes: SMARTER_MEMORY_LLM=codex|agy|mock|auto
+LLM modes: SMARTER_MEMORY_LLM=codex|agy|claude|mock|auto
 `;
 
 function printStatus(s: StatusResult): void {
@@ -202,8 +202,8 @@ function cmdInit(cfg: AppConfig, p: Parsed): void {
 function parseTarget(raw: string | undefined): InstallTarget | undefined {
   if (!raw) return undefined;
   const t = raw.toLowerCase();
-  if (t === 'codex' || t === 'antigravity' || t === 'all' || t === 'auto') return t;
-  throw new Error(`Invalid --target value: ${raw} (expected codex | antigravity | all | auto)`);
+  if (t === 'codex' || t === 'antigravity' || t === 'claude' || t === 'all' || t === 'auto') return t;
+  throw new Error(`Invalid --target value: ${raw} (expected codex | antigravity | claude | all | auto)`);
 }
 
 function cmdInstall(cfg: AppConfig, p: Parsed): void {
@@ -211,6 +211,7 @@ function cmdInstall(cfg: AppConfig, p: Parsed): void {
     target: parseTarget(flagStr(p, 'target')),
     codexHome: flagStr(p, 'codex-home'),
     geminiHome: flagStr(p, 'gemini-home'),
+    claudeHome: flagStr(p, 'claude-home'),
     noAgentsMd: flagBool(p, 'no-agents-md'),
     dryRun: flagBool(p, 'dry-run'),
   });
@@ -244,6 +245,16 @@ function cmdInstall(cfg: AppConfig, p: Parsed): void {
       console.log('  note: Reload/restart Antigravity session to pick up the plugin and MCP tools.');
     }
   }
+  if (res.claude) {
+    console.log(`${prefix}Claude Code plugin ${res.dryRun ? 'will be written to' : 'written to'} ${res.claude.pluginDir}`);
+    console.log(`  files: ${res.claude.filesWritten.length}`);
+    if (res.claude.claudeMdUpdated && res.claude.claudeMdPath) {
+      console.log(`${prefix}Shallow recall block written to ${res.claude.claudeMdPath}`);
+    }
+    if (!res.dryRun) {
+      console.log('  note: Start a new Claude Code session (or run /reload-plugins) to pick up the plugin and MCP tools.');
+    }
+  }
   if (!res.dryRun) {
     console.log(`  manifest: ${res.manifestPath}`);
   }
@@ -254,6 +265,7 @@ function cmdUninstall(cfg: AppConfig, p: Parsed): void {
     target: parseTarget(flagStr(p, 'target')),
     codexHome: flagStr(p, 'codex-home'),
     geminiHome: flagStr(p, 'gemini-home'),
+    claudeHome: flagStr(p, 'claude-home'),
   });
   if (flagBool(p, 'json')) printJson(res);
   else {
@@ -275,6 +287,16 @@ function cmdUninstall(cfg: AppConfig, p: Parsed): void {
       console.log(`  files removed: ${res.antigravity.filesRemoved.length}${res.antigravity.pluginDirRemoved ? ' (plugin dir deleted)' : ''}`);
       if (res.antigravity.filesPreserved.length) {
         console.log(`  files preserved (modified): ${res.antigravity.filesPreserved.join(', ')}`);
+      }
+    }
+    if (res.claude) {
+      console.log(`Uninstalled Claude Code plugin from ${res.claude.pluginDir}`);
+      console.log(`  files removed: ${res.claude.filesRemoved.length}${res.claude.pluginDirRemoved ? ' (plugin dir deleted)' : ''}`);
+      if (res.claude.filesPreserved.length) {
+        console.log(`  files preserved (modified): ${res.claude.filesPreserved.join(', ')}`);
+      }
+      if (res.claude.claudeMdRemoved) {
+        console.log(`  CLAUDE.md block removed: ${res.claude.claudeMdPath}${res.claude.claudeMdFileDeleted ? ' (CLAUDE.md deleted)' : ''}`);
       }
     }
     console.log(`  manifest removed: ${res.manifestRemoved}`);
@@ -496,6 +518,7 @@ async function cmdDoctor(cfg: AppConfig, p: Parsed): Promise<void> {
   const checks = await collectDoctorChecks(cfg, {
     codexHome: flagStr(p, 'codex-home'),
     geminiHome: flagStr(p, 'gemini-home'),
+    claudeHome: flagStr(p, 'claude-home'),
     target: parseTarget(flagStr(p, 'target')),
   });
   if (flagBool(p, 'json')) {

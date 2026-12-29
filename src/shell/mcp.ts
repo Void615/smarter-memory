@@ -5,6 +5,7 @@ import * as readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { HarnessId } from '../adapters';
 import { antigravityPluginDir } from '../adapters/antigravity';
+import { claudePluginDir } from '../adapters/claude';
 import { getConfig } from '../config';
 import { callDaemon } from '../daemon/client';
 import { RECALL_INSTRUCTIONS } from '../recall-instructions';
@@ -78,12 +79,12 @@ function parseHarnessArg(argv: string[]): HarnessId | undefined {
     const a = argv[i];
     if (a === '--harness' && argv[i + 1]) {
       const v = argv[++i].toLowerCase();
-      if (v === 'codex' || v === 'antigravity') return v;
+      if (v === 'codex' || v === 'antigravity' || v === 'claude') return v;
       continue;
     }
     if (a.startsWith('--harness=')) {
       const v = a.slice('--harness='.length).toLowerCase();
-      if (v === 'codex' || v === 'antigravity') return v;
+      if (v === 'codex' || v === 'antigravity' || v === 'claude') return v;
     }
   }
   return undefined;
@@ -171,9 +172,10 @@ async function queryClientRoots(): Promise<string[]> {
   return rootsFetchPromise;
 }
 
-function isNonProjectManagedDir(dir: string, geminiHome: string, globalHome: string): boolean {
+function isNonProjectManagedDir(dir: string, geminiHome: string, claudeHome: string, globalHome: string): boolean {
   const pluginDir = antigravityPluginDir(geminiHome);
-  return isPathWithin(dir, pluginDir) || isPathWithin(dir, globalHome);
+  const claudeDir = claudePluginDir(claudeHome);
+  return isPathWithin(dir, pluginDir) || isPathWithin(dir, claudeDir) || isPathWithin(dir, globalHome);
 }
 
 async function resolveMcpConfig(
@@ -207,7 +209,7 @@ async function resolveMcpConfig(
     }
   }
 
-  if (isNonProjectManagedDir(targetCwd, baseCfg.geminiHome, baseCfg.home)) {
+  if (isNonProjectManagedDir(targetCwd, baseCfg.geminiHome, baseCfg.claudeHome, baseCfg.home)) {
     const hint =
       source === 'arg'
         ? `cwd (${targetCwd}) points inside the smarter-memory plugin/home directory, not a project workspace.`
@@ -215,7 +217,13 @@ async function resolveMcpConfig(
     return { error: hint };
   }
 
-  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM && HARNESS === 'antigravity' ? 'agy' : undefined;
+  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM
+    ? HARNESS === 'antigravity'
+      ? 'agy'
+      : HARNESS === 'claude'
+        ? 'claude'
+        : undefined
+    : undefined;
   const cfg = getConfig({ cwd: targetCwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
   return { cfg };
 }

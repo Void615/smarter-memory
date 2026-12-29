@@ -432,6 +432,7 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
     agentsMdPath: writeAgentsMd ? agentsMdPath : (sameHome ? prevManifest!.agentsMdPath ?? null : null),
     agentsMdExisted: writeAgentsMd ? provAgentsMdExisted : (sameHome ? prevManifest!.agentsMdExisted : undefined),
     ...(prevManifest?.antigravity ? { antigravity: prevManifest.antigravity } : {}),
+    ...(prevManifest?.claude ? { claude: prevManifest.claude } : {}),
   };
   atomicWriteFileSync(cfg.manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   return result;
@@ -568,12 +569,13 @@ export function uninstallCodex(cfg: AppConfig, opts: HarnessInstallOptions = {})
   result.skillRestored = primarySkill?.restored ?? false;
 
   if (fs.existsSync(cfg.manifestPath)) {
-    if (manifest?.antigravity) {
+    if (manifest?.antigravity || manifest?.claude) {
       const remaining: Partial<InstallManifest> = {
         version: VERSION,
         installedAt: manifest.installedAt,
-        antigravity: manifest.antigravity,
       };
+      if (manifest.antigravity) remaining.antigravity = manifest.antigravity;
+      if (manifest.claude) remaining.claude = manifest.claude;
       atomicWriteFileSync(cfg.manifestPath, JSON.stringify(remaining, null, 2) + '\n');
     } else {
       fs.unlinkSync(cfg.manifestPath);

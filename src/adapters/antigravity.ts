@@ -197,7 +197,7 @@ export function uninstallAntigravity(cfg: AppConfig, opts: HarnessInstallOptions
   }
 
   if (fs.existsSync(cfg.manifestPath) && manifest?.antigravity) {
-    if (hasCodexManifest(manifest)) {
+    if (hasCodexManifest(manifest) || manifest.claude) {
       const { antigravity: _drop, ...rest } = manifest;
       void _drop;
       atomicWriteFileSync(cfg.manifestPath, JSON.stringify(rest, null, 2) + '\n');
