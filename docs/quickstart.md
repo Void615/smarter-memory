@@ -5,7 +5,7 @@
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |
 | A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
-| B 接入真实 Codex / Antigravity | Codex CLI（含自定义网关/MSIX）或 Antigravity | 3–5 分钟 | 真实项目里的 Stop 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
+| B 接入真实 Codex / Antigravity / Claude Code | Codex CLI（含自定义网关/MSIX）、Antigravity 或 Claude Code | 3–5 分钟 | 真实项目里的 Stop 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
 | C TUI 首次引导 | 同 B | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
@@ -67,11 +67,23 @@ smarter-memory pages && smarter-memory list
 smarter-memory install --target antigravity --dry-run   # 预览写入的 plugin 文件
 smarter-memory install --target antigravity             # 写入 ~/.gemini/config/plugins/smarter-memory/
 smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 状态
-# 同时接入 Codex + Antigravity：smarter-memory install --target all
+# 同时接入 Codex + Antigravity + Claude Code：smarter-memory install --target all
 ```
 
 - Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `Stop`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
-- 生成通道可选：`SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）或 `auto`（探测 `codex` → `agy`）；同一项目下 Codex 与 Antigravity 共享 `.smemory/memory.db`。
+- 生成通道可选：`SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
+
+## 路径 B3：接入 Claude Code（skills-directory plugin）
+
+```bash
+smarter-memory install --target claude --dry-run   # 预览 plugin 文件与 CLAUDE.md 托管块
+smarter-memory install --target claude             # 写入 ~/.claude/skills/smarter-memory/ 与 ~/.claude/CLAUDE.md
+smarter-memory doctor --target claude              # 自检 claude 与 plugin 状态
+```
+
+- 安装后新开 Claude Code 会话（或执行 `/reload-plugins`）即可加载 hooks、MCP 工具与两个 skill。
+- 生成默认走本机 `claude -p`（未显式设置 `SMARTER_MEMORY_LLM` 时由插件默认采用 `claude` 通道）。
+- 卸载：`smarter-memory uninstall --target claude` 删除未修改的 plugin 文件并剥离 `~/.claude/CLAUDE.md` 托管块；用户改过的文件会保留。
 - 安装后重载/新开 Antigravity 会话即可看到 MCP 工具与 plugin。
 
 ---
@@ -117,6 +129,6 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 ## 卸载清单
 
-1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity`）：移除受管 Stop hook、MCP 块、用户级 `~/.codex/AGENTS.md` 托管块、双 skill 与 Antigravity 原生 Plugin，按 manifest 精确还原。
+1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity|claude`）：移除受管 SessionStart hook、MCP 块、用户级 `~/.codex/AGENTS.md` 与 `~/.claude/CLAUDE.md` 托管块、双 skill、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin，按 manifest 精确还原。
 2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）。
 3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；如全局安装则 `npm uninstall -g smarter-memory`（或 `npm unlink -g smarter-memory`）。

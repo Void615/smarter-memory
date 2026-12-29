@@ -17,9 +17,9 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 4. **单层存储难以兼顾“全局视野”与“精准长尾”**：纯工具检索存在「Agent 不知道项目有这条记忆、因此根本不去查」的冷场盲区；而无节制的 Hook 注入又会污染上下文、破坏 Prompt Cache 并推高成本。
 
 ### 1.2 产品定位
-构建一款**面向个人开发者的跨宿主（Codex / Antigravity）、跨平台（macOS / Linux / Windows）、项目级本地分层记忆系统**：
+构建一款**面向个人开发者的跨宿主（Codex / Antigravity / Claude Code）、跨平台（macOS / Linux / Windows）、项目级本地分层记忆系统**：
 
-- **全部记忆资产留在项目内 `<project>/.smemory/`**：不依赖云端、无遥测、不锁死单一 Agent，Codex 与 Antigravity 在同一项目下共享同一份记忆。
+- **全部记忆资产留在项目内 `<project>/.smemory/`**：不依赖云端、无遥测、不锁死单一 Agent，Codex、Antigravity 与 Claude Code 在同一项目下共享同一份记忆。
 - **以分层记忆模型取代单一扁平存储**：L1 结构化事实账本（SQLite，已落地）负责高精度记录、长尾检索、全溯源与确定性防回滚；L2 主题知识表征（`wiki/*.md`）与 L3 顶层工作雷达（`MEMORY.md`）由低频后台 Dreaming 单向整合（已在 `[Unreleased]` 完成 Phase 1–2 实现），兼顾跨条目抽象、人类直读与 Agent 全局开场视野。
 - **零额外密钥、轻量可逆**：复⽤本机已有 Codex / Antigravity CLI 与本地模型通道（含自定义网关/provider），单 npm 包一键安装、按 manifest 精确卸载还原。
 
@@ -80,7 +80,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ### F3. 零注入、0-LLM 召回 + 同源浅召回引导
 - 不做重型 Hook 强制注入，不破坏 Prompt Cache。
-- **同源浅召回引导**（`RECALL_INSTRUCTIONS`）：同步写入 MCP `initialize.instructions`、Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块（可用 `--no-agents-md` 关闭）以及 Antigravity Plugin `rules/AGENTS.md`。
+- **同源浅召回引导**（`RECALL_INSTRUCTIONS`）：同步写入 MCP `initialize.instructions`、Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块（可用 `--no-agents-md` 关闭）、Antigravity Plugin `rules/AGENTS.md` 以及 Claude Code `~/.claude/CLAUDE.md` 托管块。
 - **两步 0-LLM 召回**：Agent 先调 `memory_pages` 看页目录（每页用途、业务字段、active 条数，跳过 0 条页），再调 `memory_search(page, query)` 做页内词法检索（毫秒级、零 LLM 消耗，带 `readOnlyHint` 等标准 MCP annotations 降低审批打扰）。
 
 ### F4. 只编辑反馈（`memory_edit`）
@@ -96,7 +96,8 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 - **多宿主共享项目记忆**：
   - **Codex**：增量注册 `SessionStart` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 双 Skill。
   - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `SessionStart` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 双 Skill），不改用户已有配置。
-  - 两者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|all|auto`。
+  - **Claude Code**：以 skills-directory plugin（`~/.claude/skills/smarter-memory/`）形态安装，含 hooks / `.mcp.json` / 双 Skill，另写 `~/.claude/CLAUDE.md` 托管块；生成走 `claude -p`。
+  - 三者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|claude|all|auto`。
 - **双 Agent Skill**：`smarter-memory`（日常召回与纠偏工作流）与 `smarter-memory-ops`（从零到环境 Ready 的双路径安装 SOP、配置调优与排障手册）。
 - **交互式 TUI（`smarter-memory tui`）**：首次启动提供四步一次性引导（概述 → 环境自检与一键安装 → 选择项目与会话数 → 冷启与结果）；主界面采用「左导航树 + 右内容」四入口（记忆与 9 页目录、生成记录 trace、状态自检、运维），支持 `/` 页内/跨页检索与 `e` 行内编辑（`Ctrl+S` 保存并锁定 `protection=2`）。
 
@@ -145,7 +146,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 | 维度 | 明确要做（In Scope） | 明确不做（Out of Scope） |
 | --- | --- | --- |
 | **部署与归属** | 单机、个人开发者、项目内 `.smemory/` 隔离存储 | 云端同步、多人团队知识库、跨设备托管、遥测上报 |
-| **宿主与平台** | Codex + Antigravity 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
+| **宿主与平台** | Codex + Antigravity + Claude Code 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
 | **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（规划） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
 | **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
 | **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照） | 修改项目源码、Git 历史、`.gitignore` 或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
@@ -159,7 +160,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 1. **L1 底座验收（已验证）**：
    - 新项目 `init → bootstrap` 后，Agent 凭 `memory_pages + memory_search` 准确召回跨会话事实；
    - `memory_edit` / CLI / TUI 修改后的条目，在重复沉淀与冷启中 100% 受守卫保护、永不回滚；
-   - Codex 与 Antigravity 在同一项目共享读写 `.smemory/memory.db`，Windows / macOS / Linux 全链路通过。
+   - Codex、Antigravity 与 Claude Code 在同一项目共享读写 `.smemory/memory.db`，Windows / macOS / Linux 全链路通过。
 2. **L2/L3 Dreaming 验收（规划）**：
    - **开场触达率**：Agent 借助 L3 `MEMORY.md` 减少冷场漏查和前期探索步数；
    - **压缩比与不回滚**：L2/L3 严格受控于篇幅预算，且 L1 `protection >= 1` 关键约束保留率达到预期；

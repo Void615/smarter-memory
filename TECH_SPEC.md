@@ -10,7 +10,7 @@
 
 1. **项目内自洽、代码仓零侵入**：所有数据、配置、运行态和未来 Markdown 表征产物统一放在 `<project>/.smemory/`，不修改项目源码、`.gitignore` 或项目级 `AGENTS.md`。
 2. **极薄接入壳 + 单项目懒启动 Daemon**：Hook、MCP、CLI、TUI 全部是无状态薄壳，通过本地 IPC（POSIX Unix Socket / Windows Named Pipe）与项目级单实例 Daemon 通信；Daemon 串行化写操作与异步任务队列，空闲 60s 自动退出。
-3. **跨宿主隔离控制面、共享数据面**：通过 `src/adapters/` 隔离 Codex 与 Antigravity 在安装形态、Hook 协议、Transcript 解析、历史会话发现与 LLM CLI 通道上的差异；底层 `.smemory/memory.db`、Daemon 与 MCP 工具完全宿主无关。
+3. **跨宿主隔离控制面、共享数据面**：通过 `src/adapters/` 隔离 Codex、Antigravity 与 Claude Code 在安装形态、Hook 协议、Transcript 解析、历史会话发现与 LLM CLI 通道上的差异；底层 `.smemory/memory.db`、Daemon 与 MCP 工具完全宿主无关。
 4. **跨平台零原生依赖**：单一 TypeScript npm 包（CommonJS 产物），要求 Node ≥ 22.5，直接使用内置 `node:sqlite`，通过薄原语层 `src/platform.ts` 兼容 macOS / Linux / Windows。
 5. **分层演进不破坏不变量**：L1 引擎不变量（单向状态机 `active → invalidated`、`protection` 只升不降、确定性 `applyOps` 守卫、`revisions` 全溯源）独立于配置与上层 Dreaming，任何上层 Markdown 表征都以 L1 为可信真源单向生成。
 
@@ -69,12 +69,13 @@ flowchart TB
 - **原子写入重试**：`atomicWriteFileSync` 对 Windows 瞬时文件锁（`EPERM / EBUSY / EACCES`）做有限重试。
 
 ### 3.2 多宿主适配器层（`src/adapters/`）
-通过 `HarnessAdapter` 接口（`codex.ts`、`antigravity.ts`、`index.ts`）隔离宿主差异：
+通过 `HarnessAdapter` 接口（`codex.ts`、`antigravity.ts`、`claude.ts`、`index.ts`）隔离宿主差异：
 - **安装与卸载**：
   - `codexAdapter`：增量更新 `~/.codex/hooks.json`（仅 `SessionStart`，重装自动清理旧 `Stop`）、`~/.codex/config.toml`（MCP 托管块）、`~/.codex/AGENTS.md`（浅召回托管块，可 `--no-agents-md` 关闭）与 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
   - `antigravityAdapter`：安装自包含原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（`plugin.json`、扁平 `SessionStart` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 Skill）。
+  - `claudeAdapter`：安装为 skills-directory plugin `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`、`.mcp.json`、双 Skill），并在 `~/.claude/CLAUDE.md` 写浅召回托管块；独立解析 Anthropic message transcript，扫描 `~/.claude/projects/*/*.jsonl` 发现会话；`ClaudeRunner` 复用本机 `claude -p`。
   - 统一记录首次快照到 `~/.smarter-memory/install-manifest.json`，卸载精确还原并保留用户手动改动过的文件。
-- **Hook 契约差异**：Codex `SessionStart` 静默无 stdout；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `disabled` / `SMARTER_MEMORY_INTERNAL=1` / `USER_CANCELED`）均输出 `{}`。
+- **Hook 契约差异**：Codex 与 Claude Code `SessionStart` 静默无 stdout；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `disabled` / `SMARTER_MEMORY_INTERNAL=1` / `USER_CANCELED`）均输出 `{}`。
 - **会话与轨迹解析**：统一读取 Codex `sessions/*.jsonl`（16KB 分块流式解析超大 `session_meta`）与 Antigravity `conversation_summaries.db` + `transcript.jsonl`，按项目根归并后供给 `bootstrap`。
 
 ### 3.3 L1 配置驱动生成链路（`src/memory-config.ts`、`src/deposit/`）
@@ -152,6 +153,6 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 72 项全绿（12 个单测文件 56 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 104 项全绿（17 个单测文件 88 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。

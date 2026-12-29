@@ -68,7 +68,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming：`MEMORY.md` + `wiki/*.md` + 低频自动触发 + 同源浅召回指引）」。测试数字统一写「`npm test` 72 项（12 个单测文件 56 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming 与 Claude Code 适配器）」。测试数字统一写「`npm test` 104 项（17 个单测文件 88 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 

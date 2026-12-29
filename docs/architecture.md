@@ -25,12 +25,12 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
      memory_search / memory_edit)
 ```
 
-- **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、doctor 自检与 LLM Runner）。
-- **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity` 与自动识别；Codex 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
+- **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、doctor 自检与 LLM Runner）。
+- **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
-- **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|all|auto`、`--gemini-home`、`--no-agents-md`）。
+- **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
-- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）和/或 `antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
+- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）、`antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）和/或 `claudeAdapter`（`~/.claude/skills/smarter-memory/` skills-directory plugin + `~/.claude/CLAUDE.md` 浅召回块）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
 
 ## 3. 进程与文件模型
 

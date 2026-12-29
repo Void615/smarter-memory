@@ -201,6 +201,14 @@
 - **代价**：`AgyRunner` 仍通过 `-p` 传参（实测 `.exe` 正常，`.cmd` 包装器受限于 `cmd.exe` 不支持字面换行）；`eval/` 与 `scripts/demo.sh` 暂维持 POSIX 范围。
 - **替代方案**：仅依赖 WSL（增加用户环境门槛）；引入 `cross-spawn` / `tree-kill` 等三方依赖（违背零运行时依赖约束）。
 
+## D25 · Claude Code 适配器：skills-directory plugin 形态 + 独立 Anthropic transcript 解析
+
+- **背景**：Codex 与 Antigravity 之外新增 Claude Code 宿主。Claude Code 的 skills-directory plugin（`~/.claude/skills/<name>/` 内含 `.claude-plugin/plugin.json`）可在不安装 marketplace、不改 `~/.claude/settings.json` 或 `~/.claude.json` 的情况下自动加载 `hooks/hooks.json`、`.mcp.json` 与 `skills/`；SessionStart stdin 结构（`session_id` / `transcript_path` / `cwd` / `hook_event_name`）与 Codex 适配器基本一致；transcript 为 `message.content` 的 Anthropic `text`/`tool_use`/`tool_result` 块结构，与 Antigravity step 格式无共享逻辑。
+- **决策**：① 新增 `src/adapters/claude.ts`：安装为 `<claudeHome>/skills/smarter-memory/` 单一 plugin 目录（自动加载、删目录即卸载），并在 `~/.claude/CLAUDE.md` 写同源浅召回托管块；`claude.files[]` 记录 SHA-256，uninstall 只删未修改文件；② Claude transcript 解析器独立实现于 `claude.ts`（只复用 `session-reader.ts` 中格式无关的 `extractText` / `parseCallCommand` / `objectToText` / `extractFilePaths` / `detectExitCode` / `looksFailed`），不跨宿主调用；会话发现扫描 `<claudeHome>/projects/*/*.jsonl`，按记录内 `cwd` 归项目（目录名编码在长路径下会被截断），跳过 `subagents/` 与 `isSidechain`；③ Hook 输出保持静默（Claude Code 会把 SessionStart stdout 注入模型上下文）；MCP 以 `--harness claude` 启动；④ 新增 `ClaudeRunner`（`claude -p --output-format json --json-schema ... --no-session-persistence --strict-mcp-config --disable-slash-commands`，prompt 经 stdin）；不使用 `--bare`（会禁用 OAuth/keychain 认证）；子进程剥离 `CLAUDECODE` / `CLAUDE_CODE_SESSION_ID` 等嵌套标记并设置 `SMARTER_MEMORY_INTERNAL=1`；`SMARTER_MEMORY_LLM` 支持 `claude`，`auto` 顺序为 `codex → agy → claude`；⑤ `--target` 扩展为 `codex|antigravity|claude|all|auto`，新增 `--claude-home` 与 `SMARTER_MEMORY_CLAUDE_HOME` / `_BIN` / `_MODEL` / `_TIMEOUT_MS`。
+- **理由**：skills-directory plugin 形态与 Antigravity 原生 Plugin 一样零侵入、可逆，无需合并用户 JSON 配置；独立解析器避免把 Anthropic message 语义耦合进其它宿主适配器；`claude -p` 直接复用用户本机 Claude Code 认证。
+- **代价**：plugin 内 skill 带命名空间（`/smarter-memory:smarter-memory`、`/smarter-memory:smarter-memory-ops`）；组织级 managed settings 可能禁用于 skills-dir plugin（届时可改走 `settings.json` 安装）；Claude transcript 变体（compact、subagent 嵌套）覆盖度依赖实测。
+- **替代方案**：改 `~/.claude/settings.json` 与 `~/.claude.json` 写 hooks/MCP（侵入性高、需复杂 merge/还原）；让 Claude 适配器复用 `antigravityAdapter.parseTranscript`（格式完全不同，会错误耦合）；`claude --bare` 跑生成（会禁用 OAuth/keychain，破坏大多数用户认证）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）
@@ -221,7 +229,7 @@
 
 ## 未决问题（Open Questions）
 
-1. **多宿主扩展**：已落地 Codex + Antigravity（见 D23）；后续是否继续接入 Claude Code 等其他宿主？
+1. **多宿主扩展**：已落地 Codex + Antigravity（见 D23）与 Claude Code（见 D25）；后续是否继续接入更多宿主？
 2. **跨项目记忆**：哪些类型的记忆（如工具链避坑）应该跨项目？隐私与污染如何隔离？
 3. **L2/L3 Dreaming 细节**：`MEMORY.md` 的硬预算上限、触发阈值、主题拆分粒度以及 L1 护栏后校验如何设计？
 4. **Windows 支持**：已落地（见 D24：`\\.\pipe\sm-<hash>` Named Pipe + PowerShell Hook + stdin prompt + `src/platform.ts`）。

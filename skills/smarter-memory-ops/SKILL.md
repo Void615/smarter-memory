@@ -1,6 +1,6 @@
 ---
 name: smarter-memory-ops
-description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm 包或 git clone 本地构建，支持 Codex 与 Antigravity），用 CLI 自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smemory/config.json 调整页结构、业务字段、收录规则、signals、limits 与提示词，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么从零搭起来、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
+description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm 包或 git clone 本地构建，支持 Codex、Antigravity 与 Claude Code），用 CLI 自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smemory/config.json 调整页结构、业务字段、收录规则、signals、limits 与提示词，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么从零搭起来、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
 ---
 
 # Smarter Memory（运维 · 从零到 Ready / CLI / 配置 / 排障）
@@ -8,12 +8,13 @@ description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm
 Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（L1 SQLite 条目）、`wiki/*.md`（Dream 按需综合的 L2 专题文档）、`MEMORY.md`（Dream 提炼的 L3 顶层雷达）、可选人工维护的 `PINNED.md`（置顶规则，最高权威），以及 `runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
 - **Codex**：`~/.codex/hooks.json`（仅 SessionStart）、`~/.codex/config.toml` 的 MCP 托管块、`~/.codex/AGENTS.md` 浅召回指令托管块（可用 `--no-agents-md` 跳过），以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
 - **Antigravity**：原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（内含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`、`skills/`），不改用户已有配置。
+- **Claude Code**：skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（内含 `.claude-plugin/plugin.json`、`hooks/hooks.json`、`.mcp.json`、`skills/`），自动加载、删目录即卸载；另在 `~/.claude/CLAUDE.md` 写浅召回托管块（可用 `--no-agents-md` 跳过）。
 
 所有命令都支持 `--cwd DIR` 指定项目目录，查询类命令支持 `--json`；项目根从 cwd 向上找 `.smemory/` 锚定（自动跳过全局 `SMARTER_MEMORY_HOME`），不要求 git 仓库。
 
 ## 何时使用
 
-- 用户想从零安装、构建、接入 Codex 或 Antigravity，并验证环境 ready。
+- 用户想从零安装、构建、接入 Codex / Antigravity / Claude Code，并验证环境 ready。
 - 用户问 Smarter Memory 怎么开启 / 关闭、怎么看或改记忆、为什么没生效、怎么调整页结构或字段。
 - 需要安装、自检、冷启、重置引导、清空、停用、卸载、看 daemon 日志或升级后重装。
 - 需要修改或优化 `.smemory/config.json`（增删页、改字段、调 signals / include / exclude / limits / prompts）。
@@ -33,10 +34,11 @@ node -v                                     # 需要 >= 22.5.0（内置 node:sql
 which smarter-memory && smarter-memory version || echo "CLI 未安装"
 which codex && codex --version || echo "未检测到 codex"
 which agy && agy --version || ls -d ~/.gemini 2>/dev/null || echo "未检测到 antigravity"
+which claude && claude --version || ls -d ~/.claude 2>/dev/null || echo "未检测到 claude code"
 ```
 
 - 若 `smarter-memory` 已安装，先跑 `smarter-memory doctor --json` 看现有缺口与 FAIL/WARN。
-- 与用户确认本次要接入的宿主（`codex` / `antigravity` / `all`）以及目标项目根目录。
+- 与用户确认本次要接入的宿主（`codex` / `antigravity` / `claude` / `all`）以及目标项目根目录。
 
 ### Step 1：安装或升级 CLI（双路径）
 
@@ -60,7 +62,8 @@ which agy && agy --version || ls -d ~/.gemini 2>/dev/null || echo "未检测到 
 # 按需先预览：加 --dry-run
 smarter-memory install --target codex         # 仅 Codex（含 ~/.codex/AGENTS.md 托管块，可用 --no-agents-md 跳过）
 smarter-memory install --target antigravity   # 仅 Antigravity（写入原生 Plugin 目录）
-smarter-memory install --target all           # 同时接入 Codex 与 Antigravity
+smarter-memory install --target claude        # 仅 Claude Code（写入 skills-directory plugin + ~/.claude/CLAUDE.md 托管块）
+smarter-memory install --target all           # 同时接入 Codex、Antigravity 与 Claude Code
 smarter-memory install --target auto          # 自动探测已安装宿主
 ```
 
@@ -73,6 +76,9 @@ smarter-memory install --target auto          # 自动探测已安装宿主
 - **Antigravity**：
   1. 确认 `smarter-memory` plugin 已启用且 MCP 工具可见（必要时重载/新开会话）。
   2. 若用 `agy` 生成记忆，设置 `SMARTER_MEMORY_LLM=agy`（或 `auto`，在 `codex` 不可用时自动切 `agy`）。
+- **Claude Code**：
+  1. 新开会话或执行 `/reload-plugins`，在 `/mcp` 确认 `smarter-memory` 工具已连接；`SessionStart` 钩子随插件自动生效。
+  2. 若用 `claude -p` 生成记忆，默认 `SMARTER_MEMORY_LLM=claude`（插件启动时自动采用）；`auto` 依次探测 `codex` → `agy` → `claude`。
 
 ### Step 4：项目初始化与端到端验收（Ready 判据）
 
@@ -83,19 +89,19 @@ smarter-memory init                                     # 写出 .smemory/config
 smarter-memory bootstrap --k 1                          # 或 --session <id> 指定单会话验证生成
 smarter-memory pages                                    # 验证页目录可读
 smarter-memory search <page> "<关键词>"                  # 验证页内召回可读
-smarter-memory doctor --target <codex|antigravity|all>  # 验收：0 FAIL，目标宿主检查项 PASS
+smarter-memory doctor --target <codex|antigravity|claude|all>  # 验收：0 FAIL，目标宿主检查项 PASS
 ```
 
-只有当 `doctor` 无 `FAIL`、目标宿主检查项（`hooks` / `mcp` / `agents_md` / `skill` 或 `antigravity_plugin`）为 `PASS`、且至少完成一次生成 + 召回验证后，才宣告环境 Ready。
+只有当 `doctor` 无 `FAIL`、目标宿主检查项（`hooks` / `mcp` / `agents_md` / `skill`、`antigravity_plugin` 或 `claude_plugin` / `claude_md`）为 `PASS`、且至少完成一次生成 + 召回验证后，才宣告环境 Ready。
 
 ---
 
 ## 1. 安装与体检速查
 
 ```bash
-smarter-memory install [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR] [--no-agents-md] [--dry-run]
-smarter-memory uninstall [--target codex|antigravity|all|auto] [--codex-home DIR] [--gemini-home DIR]
-smarter-memory doctor [--target codex|antigravity|all|auto] [--json]
+smarter-memory install [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]
+smarter-memory uninstall [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]
+smarter-memory doctor [--target codex|antigravity|claude|all|auto] [--claude-home DIR] [--json]
 ```
 
 - `install` 是增量的：Codex 侧保留用户已有 hooks / config / `AGENTS.md` 内容；预先存在的同名非托管 skill 会被备份进 manifest，`uninstall` 时精确还原；用户改过的已装 skill 或 plugin 文件卸载时不删。
@@ -103,6 +109,7 @@ smarter-memory doctor [--target codex|antigravity|all|auto] [--json]
   - 核心：`node_version`、`node_sqlite`、`data_home`、`memory_config`、`memory_dir`、`daemon`、`llm_mode`。
   - Codex：`codex_binary`、`codex_login`、`codex_provider`、`hooks`、`mcp`、`agents_md`、`skill`。
   - Antigravity：`agy_binary`、`antigravity_plugin`。
+  - Claude Code：`claude_binary`、`claude_plugin`、`claude_md`。
 - 停用 / 启用：`smarter-memory disable` 写 `~/.smarter-memory/disabled` 并停 daemon，hook 静默退出（Antigravity 下仍输出 `{}`）；`smarter-memory enable` 恢复。
 
 ## 2. 首次引导与冷启
@@ -112,7 +119,7 @@ smarter-memory tui [--cwd DIR] [--reset-onboarding]     # 四步引导（欢迎 
 smarter-memory bootstrap [--k N] [--session ID] [--cwd DIR]   # 非 TTY 的幂等冷启入口（默认 k=5，已沉淀会话跳过）
 ```
 
-- 冷启只属于首次引导：把最近 k 个历史会话（同时扫描 Codex 与 Antigravity 会话源）批量沉淀一次；之后每次新会话启动由 `SessionStart` hook 异步捞取近期未沉淀历史会话（排除当前会话）。
+- 冷启只属于首次引导：把最近 k 个历史会话（同时扫描 Codex、Antigravity 与 Claude Code 会话源）批量沉淀一次；之后每次新会话启动由 `SessionStart` hook 异步捞取近期未沉淀历史会话（排除当前会话）。
 - `tui --reset-onboarding` 只重置引导标记，不清记忆。
 - 离线演练或无模型通道时可用 `SMARTER_MEMORY_LLM=mock`（确定性 mock runner，不调外部模型）。
 
@@ -160,21 +167,21 @@ smarter-memory clear --yes                             # 清空当前项目记�
 
 | 现象 | 先查什么 | 常见原因与处理 |
 |---|---|---|
-| 新会话启动没捞取生成记忆 | `doctor` 的 `hooks` / `antigravity_plugin` / `disabled` 标志；看 `.smemory/runtime/spool/` 与 `daemon.log` | Codex `SessionStart` hook 未信任（`/hooks`）；Antigravity plugin 未启用；`disable` 状态；daemon 启动失败、命中 `low_signal` 门控或 LLM 通道不可用 |
+| 新会话启动没捞取生成记忆 | `doctor` 的 `hooks` / `antigravity_plugin` / `claude_plugin` / `disabled` 标志；看 `.smemory/runtime/spool/` 与 `daemon.log` | Codex `SessionStart` hook 未信任（`/hooks`）；Antigravity plugin 或 Claude Code skills-directory plugin 未启用；`disable` 状态；daemon 启动失败、命中 `low_signal` 门控或 LLM 通道不可用 |
 | 召回总是空 | `smarter-memory pages` 看各页 `active` 计数 | 新项目尚未冷启（跑 `tui` 引导或 `bootstrap`）；页选错；查词与标题/字段差异太大 |
 | 改了 config 没变化 | `doctor` 的 `memory_config` 与 `status` 的 `Config:` 行 | `invalid_fallback`（JSON 语法错误或全部页非法）；改错项目根（`.smemory/` 在上级目录） |
-| 看不到 `memory_*` 工具 | Codex 查 `doctor` 的 `mcp` 与 `/mcp`；Antigravity 查 `doctor --target antigravity` 与插件列表 | 未执行对应 `--target` 的 `install`；需重启/重载宿主会话 |
+| 看不到 `memory_*` 工具 | Codex 查 `doctor` 的 `mcp` 与 `/mcp`；Antigravity 查 `doctor --target antigravity` 与插件列表；Claude Code 查 `doctor --target claude` 与 `/mcp`、`/reload-plugins` | 未执行对应 `--target` 的 `install`；需重启/重载宿主会话 |
 | 升级后行为还是旧的 | `smarter-memory daemon status` | 旧 daemon 进程仍在，`daemon stop` 后重新触发 |
 | 体检 FAIL | `doctor --json` 逐项看 | `node_sqlite` 需 Node ≥ 22.5；LLM 通道需配置 Codex provider、安装登录 `agy`，或改用 `SMARTER_MEMORY_LLM=mock` |
 
 ## 6. 环境变量（按需）
 
-`SMARTER_MEMORY_HOME`（默认 `~/.smarter-memory`）、`SMARTER_MEMORY_AGENTS_HOME`（默认 `~/.agents`，Codex skill 安装根）、`SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME`、`SMARTER_MEMORY_CODEX_BIN`、`SMARTER_MEMORY_GEMINI_HOME`（默认 `~/.gemini`）、`SMARTER_MEMORY_AGY_BIN`（默认 `agy`）、`SMARTER_MEMORY_AGY_TIMEOUT_MS`（默认 180000）、`SMARTER_MEMORY_LLM=codex|agy|mock|auto`、`SMARTER_MEMORY_DREAM_AUTO=1|0`、`SMARTER_MEMORY_K`（默认 5）、`SMARTER_MEMORY_SEARCH_LIMIT`（默认 5）、`SMARTER_MEMORY_IDLE_TIMEOUT_MS`（默认 60000）、`SMARTER_MEMORY_SOCKET`、`SMARTER_MEMORY_DEBUG=1`。
+`SMARTER_MEMORY_HOME`（默认 `~/.smarter-memory`）、`SMARTER_MEMORY_AGENTS_HOME`（默认 `~/.agents`，Codex skill 安装根）、`SMARTER_MEMORY_CODEX_HOME` / `CODEX_HOME`、`SMARTER_MEMORY_CODEX_BIN`、`SMARTER_MEMORY_GEMINI_HOME`（默认 `~/.gemini`）、`SMARTER_MEMORY_AGY_BIN`（默认 `agy`）、`SMARTER_MEMORY_AGY_TIMEOUT_MS`（默认 180000）、`SMARTER_MEMORY_CLAUDE_HOME`（默认 `CLAUDE_CONFIG_DIR` 或 `~/.claude`）、`SMARTER_MEMORY_CLAUDE_BIN`（默认 `claude`）、`SMARTER_MEMORY_CLAUDE_TIMEOUT_MS`（默认 180000）、`SMARTER_MEMORY_LLM=codex|agy|claude|mock|auto`、`SMARTER_MEMORY_DREAM_AUTO=1|0`、`SMARTER_MEMORY_K`（默认 5）、`SMARTER_MEMORY_SEARCH_LIMIT`（默认 5）、`SMARTER_MEMORY_IDLE_TIMEOUT_MS`（默认 60000）、`SMARTER_MEMORY_SOCKET`、`SMARTER_MEMORY_DEBUG=1`。
 
 ## 7. 安全边界（必须遵守）
 
 - `clear --yes`、`uninstall`、`disable`、删除 `.smemory/` 都是破坏性或停用操作：先向用户说明影响并取得明确确认再执行。
-- 不要直接改 `memory.db`（SQLite）或绕过 CLI / MCP 写数据；不要替用户删除 Codex / Antigravity 配置或项目数据目录。
+- 不要直接改 `memory.db`（SQLite）或绕过 CLI / MCP 写数据；不要替用户删除 Codex / Antigravity / Claude Code 配置或项目数据目录。
 - 不把密钥、令牌、凭据写进配置里的 prompt / signals；也不要在终端输出完整凭证。
 - 只操作当前项目的 `.smemory/`，不跨项目读写。
 <!-- smarter-memory-managed-skill: installed by `smarter-memory install`; reinstall updates this file, edits are preserved by uninstall -->

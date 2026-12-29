@@ -2,6 +2,15 @@
 
 本文件记录 Smarter Memory 所有值得注意的变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+- **Claude Code 适配器（`src/adapters/claude.ts`）**：安装为 skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`（静默 `SessionStart`）、`.mcp.json`、双 Skill），自动加载、删目录即卸载；另向 `~/.claude/CLAUDE.md` 写入可逆浅召回托管块；`uninstall` 按 manifest 哈希只删未修改文件。
+- **Claude Code transcript 与会话发现**：独立 `parseClaudeTranscript` 解析 Anthropic `message.content`（`text`/`tool_use`/`tool_result`）并跳过 `attachment`/`queue-operation`/`system` 等噪声、`isSidechain` 与 `isMeta`；会话扫描 `<claudeHome>/projects/*/*.jsonl`，按记录内 `cwd` 归项目，跳过 `subagents/`。
+- **`ClaudeRunner`（`claude -p`）**：`--output-format json --json-schema ... --no-session-persistence --strict-mcp-config --disable-slash-commands`，prompt 经 stdin；不使用 `--bare` 以保留 OAuth/keychain 认证；子进程剥离 `CLAUDECODE` 等嵌套标记并设 `SMARTER_MEMORY_INTERNAL=1`。`SMARTER_MEMORY_LLM` 新增 `claude`，`auto` 顺序为 `codex → agy → claude`。
+- **CLI / 环境变量**：`--target codex|antigravity|claude|all|auto`、`--claude-home DIR`、`SMARTER_MEMORY_CLAUDE_HOME` / `_BIN` / `_MODEL` / `_TIMEOUT_MS`；`doctor` 新增 `claude_binary` / `claude_plugin` / `claude_md`。
+- **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 104/104。
+
 ## [0.1.0-alpha.2] - 2026-12-26
 
 ### Added

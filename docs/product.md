@@ -4,11 +4,11 @@
 
 ## 1. 一句话定位
 
-**面向 Codex / Antigravity 的跨平台、项目级分层记忆系统**：会话结束时把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex 与 Antigravity 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；未来通过离线 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
+**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统**：会话结束时把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex、Antigravity 与 Claude Code 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；未来通过离线 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
 
 ## 2. 目标用户与场景
 
-- 在**同一个项目**里长期使用 Codex 或 Antigravity（或两者切换）的个人开发者（支持 macOS / Linux / Windows，不限是否 git 仓库）。
+- 在**同一个项目**里长期使用 Codex、Antigravity 或 Claude Code（或多者切换）的个人开发者（支持 macOS / Linux / Windows，不限是否 git 仓库）。
 - 跨会话续做、不想反复交代项目约定 / 踩过的坑 / 上次做到哪；希望记忆「看得见、改得动、不会被模型回滚、不污染项目代码仓」。
 - 不在目标内：团队共享知识库、跨项目记忆市场、云同步、重型向量检索服务。
 
@@ -18,7 +18,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 | 概念 | 定义 | 状态 |
 | --- | --- | --- |
-| **L0 · 原始轨迹** | 宿主本地日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl`），只读底材与溯源依据。 | ✅ 已接入 |
+| **L0 · 原始轨迹** | 宿主本地日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl` / Claude Code `projects/*/*.jsonl`），只读底材与溯源依据。 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | `<project>/.smemory/memory.db` 中的原子级结构化条目（控制字段 + 业务字段），负责高精度检索、单条纠偏、热度统计与防回滚护栏。 | ✅ 已落地 |
 | **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`：由 Dreaming 跨页综合产出的模块/主题级连贯文档（**禁止镜像 9 个 L1 页**），面向人类审阅与 Agent 复杂任务深度参考。 | 🧪 Phase 2 已实现（[Unreleased]） |
 | **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
@@ -26,7 +26,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`Stop` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
 | **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals / prompt`。定义在 `<project>/.smemory/config.json`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
-| **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
+| **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
 | **反馈（edit）** | `memory_edit`：只编辑已有 `active` 条目的标题/字段；不新增、不删除、不直接作废。 | ✅ 已落地 |
 | **项目级目录** | 项目根 = 向上查找到含 `.smemory/` 的目录（跳过全局 `SMARTER_MEMORY_HOME`），否则为 `cwd`；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 | ✅ 已落地 |
 
@@ -53,12 +53,12 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 - **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
 - **F4 反馈只编辑**：`memory_edit` 只能改已有 `active` 条目的 title/fields；不新增、不删除、不直接作废。
 - **F5 防回滚**：Agent 编辑 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
-- **F6 多宿主可控与可逆**：支持 Codex 与 Antigravity 原生 Plugin 共享 `.smemory/memory.db`；配套双 Skill（使用 + 运维闭环 SOP）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
+- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套双 Skill（使用 + 运维闭环 SOP）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
 - **F7 全本地与跨平台**：无云端、无遥测；复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地 provider）或 `agy -p`（离线可用 `mock`）；原生支持 macOS / Linux / Windows。
 
 ## 6. 边界与非目标
 
-- 绝不修改项目内源码、Git 历史、`.gitignore` 或项目级 `AGENTS.md` / `CLAUDE.md`（仅在项目内创建 `.smemory/`；安装 Codex 时默认在**用户级** `~/.codex/AGENTS.md` 写入可逆托管块，可 `--no-agents-md` 关闭；Antigravity 写入独立 Plugin 内 `rules/AGENTS.md`）。
+- 绝不修改项目内源码、Git 历史、`.gitignore` 或项目级 `AGENTS.md` / `CLAUDE.md`（仅在项目内创建 `.smemory/`；安装 Codex 时默认在**用户级** `~/.codex/AGENTS.md` 写入可逆托管块，可 `--no-agents-md` 关闭；Antigravity 写入独立 Plugin 内 `rules/AGENTS.md`；Claude Code 写入 `~/.claude/CLAUDE.md` 托管块，同样可 `--no-agents-md` 关闭）。
 - 当前不做重型 Hook 强制注入 / 会话摘要 / 关键词轻推（L3 `MEMORY.md` 未来也优先走 Pull / 文件读取验证）。
 - 不做 L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填；规划中的 L2/L3 Markdown 均为 Dreaming 单向派生（人工固化规则走独立 `PINNED.md` 或 `memory_edit`）。
 - 不做跨项目共享、团队协作、云同步、向量检索服务。
@@ -67,7 +67,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 ## 7. 交互契约（摘要）
 
-- **Codex / Antigravity → 记忆**：MCP 3 工具 `memory_pages` → `memory_search(page, query)` → `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与双 Skill。
+- **Codex / Antigravity / Claude Code → 记忆**：MCP 3 工具 `memory_pages` → `memory_search(page, query)` → `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与双 Skill。
 - **记忆 → 自动生成**：唯一入口 `SessionStart` 钩子异步入队捞取历史会话；`bootstrap` 用于一次性冷启。
 - **人 → 记忆**：CLI `pages/list/show/search/edit/clear` 与 TUI（左树右内容 + 行内编辑）；`edit` 固定 `actor=human`（`protection=2`）。
 - **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。
@@ -98,7 +98,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 ## 10. 成功标准
 
-- 新项目 `init` → `bootstrap` 后，Codex 与 Antigravity 仅凭 `memory_pages` + `memory_search` 能在正确页找到共享条目。
+- 新项目 `init` → `bootstrap` 后，Codex、Antigravity 与 Claude Code 仅凭 `memory_pages` + `memory_search` 能在正确页找到共享条目。
 - 任意 Agent / 人工编辑后的条目，在重复沉淀同一会话时保持不变（守卫命中可观测）。
 - 配置新增一页后（按请求重新加载，daemon 无需重启），新页即可被生成与检索。
 - macOS / Linux / Windows 三平台自动化测试与真机核心链路闭环通过。
