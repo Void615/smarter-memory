@@ -7,7 +7,7 @@ import {
   SearchHit,
   SearchResult,
 } from './types';
-import { clip, nowMs, tokenize } from './util';
+import { clip, normalizeTitle, nowMs, tokenize } from './util';
 
 export class RecallError extends Error {
   code: string;
@@ -123,6 +123,78 @@ export function searchPage(
     latency_ms: latency,
     items,
   };
+}
+
+export interface AddInput {
+  page: string;
+  title?: string;
+  fields?: Record<string, string>;
+  reason?: string;
+}
+
+/**
+ * 主动写入（仅新增受保护条目，不覆盖、不复活、不删除）：
+ *  - page 必须是当前配置声明的页；title 截断到 limits.title_max 且不能为空
+ *  - fields 至少一个键，key 必须属于该页声明的业务字段，长度受 config limits 约束
+ *  - 同页同名（归一化后，含已作废）已有条目返回 conflict 并附已有 ID，交由查询或编辑流程处理
+ *  - 新条目固定 protection=1、source=agent，并记录 create 修订
+ */
+export function addItem(
+  store: Store,
+  config: MemoryConfig,
+  projectKey: string,
+  input: AddInput,
+): ItemRecord {
+  const pageId = typeof input.page === 'string' ? input.page.trim() : '';
+  const page = findPage(config, pageId);
+  if (!page) {
+    throw new RecallError('unknown_page', `未知页面 "${pageId}"，可用页面：${config.pages.map((p) => p.id).join(', ')}`);
+  }
+  const limits = configLimits(config);
+  const title = typeof input.title === 'string' ? input.title.trim().slice(0, limits.title_max) : '';
+  if (!title) throw new RecallError('empty_title', 'title 不能为空');
+
+  const rawFields = input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields) ? input.fields : undefined;
+  if (!rawFields) throw new RecallError('bad_field', 'fields 必须是对象');
+  const allowed = new Set(pageFieldNames(page));
+  const entries = Object.entries(rawFields);
+  if (entries.length === 0) throw new RecallError('empty_fields', 'fields 至少需要一个业务字段');
+  const fields: Record<string, string> = {};
+  for (const [k, v] of entries) {
+    if (!allowed.has(k)) {
+      throw new RecallError('unknown_field', `页面 ${pageId} 不存在字段 "${k}"，可用字段：${[...allowed].join(', ')}`);
+    }
+    if (typeof v !== 'string') throw new RecallError('bad_field', `字段 "${k}" 的值必须是字符串`);
+    fields[k] = v.trim().slice(0, limits.field_max);
+  }
+
+  const norm = normalizeTitle(title);
+  const existing = store
+    .listItems(projectKey, { page: pageId, includeInvalidated: true })
+    .find((it) => normalizeTitle(it.title) === norm);
+  if (existing) {
+    throw new RecallError(
+      'conflict',
+      `conflict: 页面 ${pageId} 已存在同名条目 ${existing.id}（${existing.status}），请查询或用 memory_edit 编辑已有条目`,
+    );
+  }
+
+  const item = store.createItem({
+    project_key: projectKey,
+    page: pageId,
+    title,
+    fields,
+    protection: 1,
+    source: 'agent',
+    reason: input.reason,
+    session_id: null,
+    action: 'create',
+  });
+  store.addMetric('mutation', {
+    project_key: projectKey,
+    detail: { item_id: item.id, actor: 'agent', action: 'add' },
+  });
+  return item;
 }
 
 export interface EditInput {

@@ -300,7 +300,7 @@ test('E2E 05 legacy hooks (incl. Stop) are silent no-ops; SessionStart enqueues 
   if (jobs[0].status === 'done') assert.equal(jobs[0].payload.result?.sessions_processed, 0);
 });
 
-test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → memory_edit 只编辑', async () => {
+test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → memory_edit 只编辑 / memory_add 只新增', async () => {
   const client = new McpClient(sb);
   try {
     const init = await client.initialize();
@@ -308,17 +308,23 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
     assert.equal(typeof init.instructions, 'string');
     assert.ok(init.instructions.includes('memory_pages'));
     assert.ok(init.instructions.includes('memory_search'));
+    assert.ok(init.instructions.includes('memory_add'));
     assert.ok(init.instructions.includes('memory_edit'));
     assert.ok(init.instructions.includes('.smemory/MEMORY.md'));
     assert.ok(init.instructions.includes('.smemory/wiki/*.md'));
     const tools = await client.request('tools/list', {});
-    assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_edit', 'memory_pages', 'memory_search']);
+    assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['memory_add', 'memory_edit', 'memory_pages', 'memory_search']);
     const pagesTool = tools.result.tools.find((t: any) => t.name === 'memory_pages');
     assert.equal(pagesTool.annotations?.readOnlyHint, true);
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
     assert.deepEqual(searchTool.inputSchema.required, ['page']);
     assert.equal(searchTool.inputSchema.additionalProperties, false);
     assert.equal(searchTool.annotations?.readOnlyHint, true);
+    const addTool = tools.result.tools.find((t: any) => t.name === 'memory_add');
+    assert.deepEqual(addTool.inputSchema.required, ['page', 'title', 'fields']);
+    assert.equal(addTool.inputSchema.additionalProperties, false);
+    assert.equal(addTool.annotations?.readOnlyHint, false);
+    assert.equal(addTool.annotations?.destructiveHint, false);
     const editTool = tools.result.tools.find((t: any) => t.name === 'memory_edit');
     assert.deepEqual(editTool.inputSchema.required, ['id']);
     assert.equal(editTool.inputSchema.additionalProperties, false);
@@ -385,6 +391,55 @@ test('E2E 06 MCP bridge: memory_pages 目录 → memory_search 页内检索 → 
     assert.equal(noArgs.isError, true);
     const missing = await client.callTool('memory_edit', { id: 'itm_missing', title: 'x' });
     assert.equal(missing.isError, true);
+
+    // 3b. add: explicit memory_add creates a protected item immediately queryable from another host
+    const added = await client.callTool('memory_add', {
+      page: 'convention',
+      title: '主动记忆测试约定',
+      fields: { rule: '用户明确要求记住时用 memory_add 新增受保护条目', scope: 'MCP', why: '用户确认' },
+      reason: '用户明确要求记住',
+    });
+    assert.equal(added.isError, false);
+    assert.equal(added.payload.protection, 1);
+    assert.equal(added.payload.item.page, 'convention');
+    assert.equal(added.payload.item.title, '主动记忆测试约定');
+    assert.equal(added.payload.item.protection, 1);
+    assert.equal(added.payload.item.version, 1);
+    const addedShown = runCliJson(sb, ['show', added.payload.item.id]);
+    assert.equal(addedShown.revisions.length, 1);
+    assert.equal(addedShown.revisions[0].action, 'create');
+    assert.equal(addedShown.revisions[0].source, 'agent');
+    assert.equal(addedShown.latest_source.source, 'agent');
+    // duplicate request: conflict with existing id, no silent overwrite or second item
+    const duplicate = await client.callTool('memory_add', {
+      page: 'convention',
+      title: '主动记忆测试约定',
+      fields: { rule: '重复写入' },
+    });
+    assert.equal(duplicate.isError, true);
+    assert.match(duplicate.text, /conflict|已存在/);
+    assert.ok(duplicate.text.includes(added.payload.item.id));
+    // unknown page / unknown field rejected with page config validation
+    const badAddPage = await client.callTool('memory_add', { page: 'nope', title: 'x', fields: { rule: 'x' } });
+    assert.equal(badAddPage.isError, true);
+    assert.match(badAddPage.text, /未知页面|nope/);
+    const badAddField = await client.callTool('memory_add', {
+      page: 'convention',
+      title: '另一个约定',
+      fields: { bogus: 'x' },
+    });
+    assert.equal(badAddField.isError, true);
+    assert.match(badAddField.text, /unknown_field|不存在字段/);
+    // another host (separate MCP process) sees the new item immediately without waiting for generation
+    const otherHost = new McpClient(sb);
+    try {
+      await otherHost.initialize();
+      const otherFound = await otherHost.callTool('memory_search', { page: 'convention', query: '主动记忆测试约定' });
+      assert.equal(otherFound.isError, false);
+      assert.ok(otherFound.payload.items.some((it: any) => it.id === added.payload.item.id));
+    } finally {
+      await otherHost.close();
+    }
 
     // 4. JSON-RPC errors
     const badTool = await client.request('tools/call', { name: 'memory_delete', arguments: {} });

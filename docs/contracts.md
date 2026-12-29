@@ -105,7 +105,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `title` | string | 标题（≤ `limits.title_max`） |
 | `fields` | `Record<string,string>` | 业务字段，key 必须是页声明字段；单值 ≤ `limits.field_max` |
 | `status` | `'active' \| 'invalidated'` | 召回只看 active |
-| `protection` | `0 \| 1 \| 2` | 0 自动；1 agent 编辑；2 人工编辑；只升不降 |
+| `protection` | `0 \| 1 \| 2` | 0 自动；1 agent 编辑或主动新增（`memory_add`）；2 人工编辑；只升不降 |
 | `version` | number | 每次更新 +1（创建=1） |
 | `use_count` / `last_used_at` | number / number\|null | `memory_search` 命中时累加 |
 | `created_at` / `updated_at` / `invalidated_at` / `invalidated_reason` | number(ms) / string | 时间与作废原因 |
@@ -175,17 +175,18 @@ dream:                                      # 可选，所有字段均有默认�
 
 ## 6. MCP（stdio，`dist/shell/mcp.js`）
 
-协议：JSON-RPC 2.0 行协议；方法 `initialize`（返回 `serverInfo {name:"smarter-memory", version}`、`capabilities.tools` 与同源 `instructions: RECALL_INSTRUCTIONS`）、`ping`、`tools/list`、`tools/call`；未知工具 → `-32602`，未知方法 → `-32601`。工具错误以 `{content:[{type:"text",text}], isError:true}` 返回。三个工具均声明标准 MCP `annotations`（`memory_pages` / `memory_search` 为 `readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false`；`memory_edit` 为 `readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false`）。
+协议：JSON-RPC 2.0 行协议；方法 `initialize`（返回 `serverInfo {name:"smarter-memory", version}`、`capabilities.tools` 与同源 `instructions: RECALL_INSTRUCTIONS`）、`ping`、`tools/list`、`tools/call`；未知工具 → `-32602`，未知方法 → `-32601`。工具错误以 `{content:[{type:"text",text}], isError:true}` 返回。四个工具均声明标准 MCP `annotations`（`memory_pages` / `memory_search` 为 `readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false`；`memory_edit` 为 `readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false`；`memory_add` 为 `readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false`）。
 
 | 工具 | 入参（`additionalProperties:false`） | 返回 |
 | --- | --- | --- |
 | `memory_pages` | `cwd?`（当前工作区绝对路径） | `{project_key, config_source, pages:[{page,title,description,fields:[name],count}], memory_md:{exists,path,last_run_at}, wiki:[{slug,title,path}]}`（文本形式为 JSON 字符串；L2/L3 仅返回只读入口索引，不注入全文） |
 | `memory_search` | `page`（必填）, `query?`（可选；空/省略时按 `protection DESC` → `updated_at DESC` → `id ASC` 列出 top `limit` active 条目）, `limit?`（1..50）, `cwd?` | `SearchResult`：`{project_key, page, query, candidate_count, result_count, latency_ms, items:[{id, page, title, fields, score, updated_at}]}`；非空检索对 `protection>=2` 加 `+1.0`、`protection=1` 加 `+0.5`；空结果 `result_count=0`；未知页 `isError:true`（列出可用页） |
+| `memory_add` | `page`（必填）, `title`（必填）, `fields`（必填，对象，值为字符串，key 必须属于该页声明字段）, `reason?`, `cwd?` | `{item, protection}`：固定 `protection=1`、`source=agent`、记录 `create` 修订，立即对同项目其他宿主可查，后续自动沉淀不可同名合并、更新或作废；同页同名（归一化后，含已作废）返回 `conflict` 错误并附已有条目 ID；错误：`unknown_page / empty_title / empty_fields / bad_field / unknown_field / conflict` |
 | `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`, `cwd?`；`title`/`fields` 至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
 
 - **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity / Claude Code 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。项目尚未初始化（不存在 `.smemory/memory.db`）时，`memory_pages` 从只读配置返回全 0 页目录与空的 `memory_md`/`wiki` 索引，`memory_search` 返回空结果（未知页仍报错），`memory_edit` 返回条目不存在；均不启动 daemon、不创建 `.smemory/` 或数据库。来源停用/关闭只影响自动触发与增量采集，MCP 仍可按落点检索已有共享知识。
 - Antigravity 插件 `mcp_config.json` 以 `--harness antigravity` 启动 MCP，Claude Code plugin `.mcp.json` 以 `--harness claude` 启动；`--harness` 只用于宿主协议适配，不再据此切换生成模型通道（统一读取用户级 `provider`）。`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
-- 无新增/删除/作废参数（schema 拒绝额外参数）。
+- 无删除/作废/复活参数（schema 拒绝额外参数）；`memory_add` 只新增受保护条目，服务端固定 `source=agent`、`protection=1`，不接受 `actor` / `source` 入参。
 
 ## 7. Daemon RPC（Unix Socket / Windows Named Pipe，行分隔 JSON）
 
@@ -199,6 +200,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `PagesResult`：`{project_key, config_source, pages:[PageCatalogEntry], memory_md:{exists,path,last_run_at}, wiki:[WikiPageSummary]}` |
 | `memory_search` | `{page, query?, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误；`query` 为空或省略时列出页内 active 条目，按权威度与更新时间排序） |
+| `memory_add` | `{page, title, fields, reason?, cwd?}`（忽略任何 `actor` / `source`） | `{item, protection}`（固定 `protection=1`、`source=agent`、`action=create`；同页同名冲突返回 `conflict` 错误并附已有条目 ID） |
 | `memory_edit` | `{id, title?, fields?, reason?, actor?}`（`actor='human'` 为 CLI；否则 agent） | `{item, protection}` |
 | `list_items` | `{page?, all?}` | `{project, count, items}` |
 | `show_item` | `{item_id}` | `{item, page: PageDef\|null, latest_source, revisions}` |

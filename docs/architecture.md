@@ -22,7 +22,7 @@
 CLI (dist/cli.js) / TUI ── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 SessionStart 落盘        │
                                           ├──► 单项目 daemon（懒启动 · 空闲 60s 退出）                    │
 MCP (dist/shell/mcp.js: memory_pages /    ┘      └──────────────────────────────────────────────────────┘
-     memory_search / memory_edit)
+     memory_search / memory_add / memory_edit)
 ```
 
 - **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、只读来源发现 `listSessionRefs`、doctor 自检与 LLM Runner）。
@@ -30,7 +30,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **selection**（`src/selection.ts`）：统一会话选择。`selectSessions(projects, policy, nowMs)` 对 cold / incremental / manual 使用同一套过滤顺序：来源启用状态（`policy.settings` 的 sources / autoEnable / overrides，区分明确关闭 `source_disabled` 与手动新项目 `not_enabled`，同目录不同来源互不影响）→ 内部生成会话（`INTERNAL_PROMPT_MARKER`）→ 当前触发会话（按 `sessionKey` 排除，来源限定）→ 已处理哈希未变的会话（`processedHashes` 按 `sessionKey` 匹配）→ 模式资格 → 最后按来源应用冷启上限。项目顺序同输入，来源内按 `lastActiveMs` 倒序、`sessionId` 升序。cold：`coldStart.mode = skip` 只把历史计划置空（`history_skipped`），`recent` 按来源截取最近 `limit` 个（默认 5），`window` 不设上限；窗口严格排除 `lastActiveMs <= nowMs - windowDays×24h`。incremental：要求 `enabledAt`，仅选择 `lastActiveMs > enabledAt` 且仍在窗口内的会话（其余记 `before_enable` / `out_of_window`）；入选项携带 `incrementalFromMs = enabledAt` 作为增量起点。manual 与一次性 `explicitSessions` 绕过窗口、冷启上限与跳过历史并读取完整会话。未选中/跳过记录都带原因。增量读取由 `readTranscript(file, { afterMs })` 与 Codex / Claude / Antigravity 解析器执行：时间戳不晚于边界的记录不进入提取（无时间戳记录保留），因此启用前已存在但未导入的旧会话被重开后只提取启用边界后的新增内容，不因文件 mtime 更新重读整段历史。
 - **模型通道**（`src/llm/`）：`runnerFor(provider)` 复用现有 `CodexRunner` / `AgyRunner` / `ClaudeRunner`，或为 `{kind:"api"}` 构造 `ApiRunner` 直连 `<baseUrl>/chat/completions`（发送 `system`、`prompt` 与 `response_format.json_schema` 约束，映射 JSON、用量与耗时）。daemon 不缓存 runner，每个正式任务（bootstrap / dream / 后台 job）开始时通过 `selectProvider` / `resolveRunner` 重新读取用户级 `$SMARTER_MEMORY_HOME/config.yaml` 的 `provider`，配置更新下一任务生效；触发任务的宿主不决定模型通道。`SMARTER_MEMORY_LLM=mock` 保留为离线/测试通道，旧模式仅在没有用户配置时回退。`checkProvider` 只验证本机配置（api 的 URL/model/`keyEnv` 环境变量或本机 CLI/配置就绪），不发模型请求；`probeProvider` 才实际发起一次最小结构化调用。错误信息不回显密钥，配置无效时不自动切换通道。
 - **activation**（`src/activation.ts`）：来源激活策略与启用边界。`resolveActivation(settings, sourceKey)` 返回 `off`（未选中宿主、显式关闭、手动模式未见来源或无效配置）| `first`（自动模式首用）| `active`（显式 `on` 覆盖）；启用边界与一次性冷启标记按来源存于落点库 `meta['source_activation:<sourceKey>'] = {enabledAt, historyApplied}`（`clear_project` 一并清除）。`hook.js`（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别（仅用于协议适配，不切换模型）；在写 spool 或唤起 daemon 前按 `settings` 判定当前来源并保留 `harness`/`sourceKey` 到 `HookPayload`，`off` 时静默返回且不创建任何目录/spool/daemon；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。daemon 的 `handleHook` / `drainSpool` 重放按当前设置重新判定来源范围；自动 catch-up 仅选择同落点已启用来源、按来源限定 `sessionKey` 排除当前会话，首启来源套用一次冷启策略后按 `enabledAt` 做增量（边界后新增内容）。`mcp.js` 对未初始化项目只读返回空目录/空结果，不启动 daemon 或创建 `.smemory/`；`doctor` 不写入任何项目目录。
-- **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
+- **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 4 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
 - **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）、`antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）和/或 `claudeAdapter`（`~/.claude/skills/smarter-memory/` skills-directory plugin + `~/.claude/CLAUDE.md` 浅召回块）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
@@ -103,6 +103,13 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 7. 反馈链路
 
+`addItem(store, config, projectKey, input)`：
+
+- `page` 必须在当前配置中声明（否则 `unknown_page`）；`title` 去空白并截断到 `limits.title_max`，为空 → `empty_title`。
+- `fields` 必须是对象且至少一个键（否则 `empty_fields`）；key 必须属于该页声明字段（否则 `unknown_field`），值为字符串（否则 `bad_field`），截断到 `limits.field_max`。
+- 同页同名（`normalizeTitle` 归一化，含已作废）已有条目 → `conflict` 并附已有 ID，不隐式覆盖或复活。
+- 创建固定 `protection=1`、`source=agent`、`action=create` 修订，写 `mutation` metric（`detail.action=add`）；新条目立即对共享同一项目 DB 的其他宿主可查，后续自动沉淀按 `protection>0` 守卫拦截同名 create / update / invalidate。
+
 `editItem(store, config, projectKey, itemId, input, actor)`：
 
 - 条目不存在 / 不属于该项目 → `not_found`；`invalidated` → `invalidated`。
@@ -122,7 +129,7 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 | 输出 schema `buildOpsSchema/buildBatchOpsSchema` | `page.fields` |
 | 落库校验 `validateOps/cleanPageFields` | `page.fields` + limits |
 | 召回目录/检索 | `config.pages`、`page.fields` |
-| 编辑校验 `editItem` | `page.fields` + limits |
+| 编辑/新增校验 `editItem` / `addItem` | `page.fields` + limits |
 | Dream prompt / guard / mock | `dream.l3.sections`（含 `wiki_index` 标题）、`dream.l2.guidance`、dream limits；其余安全约束与数据块由代码生成 |
 | 派生 `memory_pages` / `status` | 同上 |
 

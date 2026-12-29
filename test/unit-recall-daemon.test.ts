@@ -236,8 +236,8 @@ test('memory_pages RPC & MCP expose read-only memory_md and wiki entry indexes w
     const tools = await client.request('tools/list', {});
     assert.deepEqual(
       tools.result.tools.map((t: any) => t.name).sort(),
-      ['memory_edit', 'memory_pages', 'memory_search'],
-      'still exactly 3 MCP tools',
+      ['memory_add', 'memory_edit', 'memory_pages', 'memory_search'],
+      'exactly 4 MCP tools',
     );
     const searchTool = tools.result.tools.find((t: any) => t.name === 'memory_search');
     assert.deepEqual(searchTool.inputSchema.required, ['page'], 'query is optional in memory_search schema');

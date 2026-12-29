@@ -19,7 +19,7 @@ Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.yaml`（页
 - 需要安装、自检、冷启、重置引导、清空、停用、卸载、看 daemon 日志或升级后重装。
 - 需要修改或优化 `.smemory/config.yaml`（增删页、改字段、调 signals / include / exclude / limits / dream 章节与规则）。
 
-**不要用**：普通任务里查记忆、纠偏编辑条目（那是 `smarter-memory` skill 的 `memory_pages / memory_search / memory_edit`，内容编辑别用 CLI 代劳）。
+**不要用**：普通任务里查记忆、纠偏编辑或按用户要求新增条目（那是 `smarter-memory` skill 的 `memory_pages / memory_search / memory_add / memory_edit`，内容编辑别用 CLI 代劳）。
 
 ---
 
@@ -72,7 +72,7 @@ smarter-memory install --target auto          # 自动探测已安装宿主
 - **Codex**：
   1. 确认本地 Codex provider / 认证可用（无登录或离线演练时，询问用户是否使用 `SMARTER_MEMORY_LLM=mock`）。
   2. 打开 Codex 执行 `/hooks` **信任一次**新的 `SessionStart` Hook（否则不会自动沉淀）。
-  3. 执行 `/mcp` 确认 `memory_pages` / `memory_search` / `memory_edit` 已加载。
+  3. 执行 `/mcp` 确认 `memory_pages` / `memory_search` / `memory_add` / `memory_edit` 已加载。
 - **Antigravity**：
   1. 确认 `smarter-memory` plugin 已启用且 MCP 工具可见（必要时重载/新开会话）。
   2. 若用 `agy` 生成记忆，设置 `SMARTER_MEMORY_LLM=agy`（或 `auto`，在 `codex` 不可用时自动切 `agy`）。
@@ -137,7 +137,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 ```
 
 - 查询与编辑走同一个项目 daemon（每个项目根一个，空闲 60s 自动退出，首次访问懒启动）。
-- CLI `edit` 是**人工编辑**（`actor=human`，保护等级升到 2）；MCP `memory_edit` 是 agent 纠偏（`protection=1`）。两者都只能改已有 active 条目，不能新建 / 删除 / 作废 / 复活；作废只来自生成侧 reconcile。
+- CLI `edit` 是**人工编辑**（`actor=human`，保护等级升到 2）；MCP `memory_edit` 是 agent 纠偏（`protection=1`）；MCP `memory_add` 只在用户明确要求记住时新增受保护条目（固定 `protection=1`、`source=agent`，同页同名冲突返回已有 ID）。三者都不能删除 / 作废 / 复活；作废只来自生成侧 reconcile。
 
 ## 4. 调整配置 `.smemory/config.yaml`
 
