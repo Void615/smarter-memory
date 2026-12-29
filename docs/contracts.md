@@ -128,7 +128,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `search <page> <query...> [--limit N]` | 页内检索（= MCP `memory_search`） | `SearchResult` |
 | `edit <item_id> [--title T] [--fields JSON] [--reason R]` | 人工编辑（`actor=human` → protection 2） | `{item, protection}` |
 | `clear --yes` | 清空当前项目 items/revisions/sessions/jobs | `{project_key, cleared_items}` |
-| `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 Stop Hook 与 MCP 工具静默/报错 | `{disabled}` |
+| `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 SessionStart Hook 与 MCP 工具静默/报错 | `{disabled}` |
 | `install [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]` | 幂等写宿主 SessionStart hook + MCP + 浅召回规则 + 单一 Skill（`SKILL.md` + `references/*.md`；Antigravity 为原生 Plugin；Claude Code 为 skills-directory plugin）；manifest 记录首次快照与逐文件归属 | `InstallResult`（含 `skills[]` / `antigravity` / `claude`） |
 | `uninstall [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]` | 移除受管配置/Plugin 与单一 Skill（按 manifest 逐文件还原），保留用户修改与独立安装的 Skill；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
 | `doctor [--target codex\|antigravity\|claude\|all\|auto] [--gemini-home DIR] [--claude-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_provider` 等；`llm_provider` 按用户级 `provider` 调用 `checkProvider` 仅做本机配置检查，不发模型请求；自定义 provider 就绪时 `codex_login` 报 PASS；用户设置中主动关闭或未选中的模块报 `SKIP`，应启用但缺失报 `WARN`） | `{checks:[{name,status:PASS\|WARN\|FAIL\|SKIP,detail,group}]}` |
@@ -136,7 +136,6 @@ dream:                                      # 可选，所有字段均有默认�
 | `setup`（无子命令，T12） | TTY 内明确进入交互式重新配置（`src/setup-terminal.ts`）；已启用来源沿增量，不重复冷启；非 TTY 打印 setup 帮助且不读输入 | 无（人类界面；机器接口用上面子命令） |
 | （无子命令，T12 裸命令） | TTY：首次（无设置且无旧安装）进入七阶段行式问答，完成后退出；之后一屏项目状态且不提问。非 TTY：不读取 stdin、不写入、不阻塞，未接入输出引导说明，已接入输出状态；`--json` 输出机器可读状态/引导 | 无（`--json` 输出 `SetupInspect` 或引导说明对象） |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
-| `tui [--cwd DIR] [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1）：四步引导 + 左树右内容（记忆 / 生成记录 / 状态 / 运维） | — |
 | `version` / `help` | 版本 / 帮助 | — |
 
 `edit --fields` 必须是 JSON 对象且 key 属于该页字段，否则退出码非 0；`edit` 失败信息来自 daemon 错误（`not_found / invalidated / unknown_field / empty_edit`）。
@@ -211,7 +210,8 @@ dream:                                      # 可选，所有字段均有默认�
 | `metrics` | — | `MetricsSummary` |
 | `drain` | — | 等待当前 queued/running job 完成 → `{drained:true}` |
 | `shutdown` | — | `{ok:true}`（随即退出） |
-| `onboarding_status` / `onboarding_plan` / `onboarding_complete` / `onboarding_reset` | 见 `src/protocol.ts` | 引导状态与计划 |
+
+旧引导 RPC（`onboarding_status` / `onboarding_plan` / `onboarding_complete` / `onboarding_reset`）已移除并返回 `UNKNOWN_METHOD`；旧 `meta.onboarding_*` 完成标记在打开数据库时清理。
 
 `PageTrace`：`{page, signal_active, evidence_count, nodes:[{name, skipped?, skip_reason?, tokens_in?, tokens_out?, latency_ms?, op_count?}], applied:{created,updated,invalidated,skipped}, guards:[string], tokens_in, tokens_out, error?}`。守卫字符串：`blocked_protected:<item_id>` / `blocked_resurrect:<item_id>` / `missing_item:<item_id|none>`。
 
@@ -223,7 +223,7 @@ dream:                                      # 可选，所有字段均有默认�
 - `SessionOutcome`：`{session_id, source_key, session_key, status: processed|skipped|failed, reason?, error?, batch_index?, transcript_path?, transcript_hash?, incremental_from_ms?}`；`sessions` 覆盖全部选中项（含低信号、已沉淀、缺失、空切片与截断跳过），`incrementalFromMs` 传入 `readTranscript({afterMs})`，无新增内容的空切片标记 `empty_transcript` 且不写哈希；被完全截断的包标记 `truncated` 且不写哈希。
 - 每批 `GenerationBatch`：`{index, session_keys, session_ids, source_keys, chars, status: done|partial|failed, error?, duration_ms, tokens_in, tokens_out, llm_calls, pages}`；批次修订只记录本批 `session_keys`，单会话批次写精确 `session_id`。
 - 全部批次结束后 daemon 汇总本落点变化量，按 `dream.enabled`、`SMARTER_MEMORY_DREAM_AUTO` 与既有阈值只调用一次 `maybeEnqueueAutoDream`（`cold/bootstrap` 触发立即入队，其余需满足 `min_changes`；已排队/运行中的 dream 去重），调度结果写入 `dream:{auto,scheduled,job_id,reason,changed,trigger}`。手动 `generate`/`bootstrap` 与自动 `catchup` job 在 payload/result 中记录 `trigger`（`manual|auto`），`dream` job 独立记录整理结果（payload `trigger`）。
-- `recent_jobs` 解析其中 `result` 并附加 `trigger/source_keys/duration_ms/usage/skipped/errors`（TUI「生成记录」与 CLI/评测据此展示逐页 trace、用量与失败原因）。
+- `recent_jobs` 解析其中 `result` 并附加 `trigger/source_keys/duration_ms/usage/skipped/errors`（终端状态、CLI 与评测据此展示逐页 trace、用量与失败原因）。
 
 ## 8. SQLite schema v3
 
@@ -246,7 +246,7 @@ jobs(id PK AUTOINCREMENT, kind, project_key, session_id, payload JSON, status,
 metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_ms, detail JSON, created_at)
 ```
 
-`meta` 额外记录按来源限定的激活状态：`source_activation:<sourceKey>` = JSON `{enabledAt, historyApplied}`（首次符合条件启动建立启用边界；`historyApplied` 表示一次性冷启历史策略已应用；`clear_project` 一并清除）。
+`meta` 额外记录按来源限定的激活状态：`source_activation:<sourceKey>` = JSON `{enabledAt, historyApplied}`（首次符合条件启动建立启用边界；`historyApplied` 表示一次性冷启历史策略已应用；`clear_project` 一并清除）。已下线的旧引导标记 `onboarding_*` 在打开数据库时删除，不参与新状态。
 
 迁移：`meta.schema_version` 存在且 ≠ `3` 时按版本处理：
 - `2 → 3`：旧 `sessions` 按原始 session ID 建键，无法可靠映射到来源键，改名为 `legacy_v2_sessions` 并从空进度重建；`revisions` 增加 `session_keys` 列（旧行默认 `[]`，保留原 `session_id`，`revisionSources` 返回 `[]`，不归因到宿主）；items / projects / metrics / jobs 保留。

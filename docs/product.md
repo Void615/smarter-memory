@@ -2,13 +2,13 @@
 
 > 适用版本：**`0.1.0-alpha.2`**。本文件是日常开发与对外表述的精炼产品口径；完整需求与演进设计见 [PRD.md](../PRD.md)，高层技术蓝图见 [TECH_SPEC.md](../TECH_SPEC.md)，接口契约见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
 
-## 下一版定稿 · 待实现
+## 统一接入与会话生成（T01–T14 已交付）
 
 用户可以自己运行 `smarter-memory`，也可以请 Agent 按同一份引导协助接入。用户选定会话来源、共用的生成模型和授权范围。各 Agent 分开记录处理进度，同一目录共享项目记忆。
 
 [引导与产品规则](superpowers/specs/2026-12-29-onboarding-design.md) · [独立任务与验收](superpowers/plans/2026-12-29-onboarding.md)
 
-下文记录当前实现。新设计已落地单一 Skill（含按需 `references/` 分册，按 T13）、统一 `setup` 接口、Direct API 与可选 Git 忽略规则（`memory_add` 已按 T09 落地）；TUI 替换等其余任务完成前，安装与使用仍按[当前快速上手](quickstart.md)执行。
+下文记录当前实现：单一 Skill（含按需 `references/` 分册）、裸命令行式引导与 `setup` 机器接口、Direct API、可选 Git 忽略规则、`memory_add` 与跨宿主来源进度均已落地；旧全屏入口及其引导 RPC 已移除。
 
 ## 1. 一句话定位
 
@@ -37,7 +37,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 单一 Skill（按需读取 `references/` 分册），引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
 | **反馈（edit）** | `memory_edit`：只编辑已有 `active` 条目的标题/字段；不新增、不删除、不直接作废。 | ✅ 已落地 |
 | **主动新增（add）** | `memory_add`：用户明确要求记住某条项目事实时新增受保护条目（`protection=1`、`source=agent`）；只接受有效页与声明字段，同页同名（含已作废）冲突返回已有 ID，不覆盖或复活。 | ✅ 已落地 |
-| **项目级目录** | 项目根 = 向上查找到含 `.smemory/` 的目录（跳过全局 `SMARTER_MEMORY_HOME`），否则为 `cwd`；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 | ✅ 已落地 |
+| **项目级目录** | 项目根 = 向上查找到含 `.smemory/` 的目录（跳过全局 `SMARTER_MEMORY_HOME`），否则为 `cwd`；一个项目一个 daemon、一份配置与数据库。不要求 git；Git 忽略仅在用户确认的接入流程中可选追加一次 `.smemory/` 规则。 | ✅ 已落地 |
 
 ## 4. L1 默认 9 页结构
 
@@ -62,12 +62,12 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 - **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与单一 Skill（含按需参考资料）引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
 - **F4 反馈与主动新增**：`memory_edit` 只能改已有 `active` 条目的 title/fields；`memory_add` 只在用户明确要求时新增 `protection=1` 条目；不提供删除、作废或复活，同页同名冲突返回已有条目 ID。
 - **F5 防回滚**：Agent 编辑或主动新增 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
-- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套单一 Skill（接入/配置/记忆/排障分册）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
-- **F7 本地存储与跨平台**。记忆保存在项目内，模型请求由本机 `codex exec`、`agy -p` 或 `claude -p` 交给配置的服务处理。离线演练可用 `mock`。支持 macOS、Linux 和 Windows。
+- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套单一 Skill（接入/配置/记忆/排障分册）、裸命令行式引导与 `setup` 机器接口；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据与独立安装的 Skill。
+- **F7 本地存储与跨平台**。记忆保存在项目内，模型请求由本机 `codex exec`、`agy -p`、`claude -p` 或 OpenAI Compatible 直接 API 交给用户选定的服务处理（生成与 Dreaming 共用同一配置）。离线演练可用 `mock`。支持 macOS、Linux 和 Windows。
 
 ## 6. 边界与非目标
 
-- 绝不修改项目内源码、Git 历史、`.gitignore` 或项目级 `AGENTS.md` / `CLAUDE.md`（仅在项目内创建 `.smemory/`；安装 Codex 时默认在**用户级** `~/.codex/AGENTS.md` 写入可逆托管块，可 `--no-agents-md` 关闭；Antigravity 写入独立 Plugin 内 `rules/AGENTS.md`；Claude Code 写入 `~/.claude/CLAUDE.md` 托管块，同样可 `--no-agents-md` 关闭）。
+- 不修改项目内源码、Git 历史或项目级 `AGENTS.md` / `CLAUDE.md`；项目内只创建 `.smemory/`，并仅在接入确认时可选向 `.gitignore` 追加一次 `.smemory/` 规则（非 Git 项目跳过，关闭则不写）。安装 Codex 时默认在**用户级** `~/.codex/AGENTS.md` 写入可逆托管块（可 `--no-agents-md` 关闭）；Antigravity 写入独立 Plugin 内 `rules/AGENTS.md`；Claude Code 写入 `~/.claude/CLAUDE.md` 托管块（同样可 `--no-agents-md` 关闭）。
 - 当前不做重型 Hook 强制注入 / 会话摘要 / 关键词轻推（L3 `MEMORY.md` 未来也优先走 Pull / 文件读取验证）。
 - 不做 L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填；规划中的 L2/L3 Markdown 均为 Dreaming 单向派生（人工固化规则走独立 `PINNED.md` 或 `memory_edit`）。
 - 不做跨项目共享、团队协作、云同步、向量检索服务。
@@ -78,17 +78,17 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 - **Codex / Antigravity / Claude Code → 记忆**：MCP 4 工具 `memory_pages` → `memory_search(page, query)` → `memory_add(page, title, fields, reason?)` / `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与单一 Skill。
 - **记忆 → 自动生成**：唯一入口 `SessionStart` 钩子异步入队捞取历史会话；`bootstrap` 用于一次性冷启。
-- **人 → 记忆**：CLI `pages/list/show/search/edit/clear` 与 TUI（左树右内容 + 行内编辑）；`edit` 固定 `actor=human`（`protection=2`）。
+- **人 → 记忆**：裸命令 `smarter-memory` 行式引导与一屏状态、`setup` 重配；CLI `pages/list/show/search/edit/clear`；`edit` 固定 `actor=human`（`protection=2`）。
 - **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。
 
 ## 8. 术语表
 
 | 术语 | 含义 |
 | --- | --- |
-| L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（规划）· L3 有界 `MEMORY.md` 顶层雷达（规划） |
+| L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（`[Unreleased]` 已实现）· L3 有界 `MEMORY.md` 顶层雷达（`[Unreleased]` 已实现） |
 | page / 页 | L1 的一种结构化记忆分类（`.smemory/config.yaml` 定义） |
 | 控制字段 / 业务字段 | 引擎维护的系统字段 / 页声明的内容字段（`fields`） |
-| protection | `0` 自动生成；`1` Agent 纠偏或主动新增；`2` 人工编辑（CLI/TUI）；只升不降 |
+| protection | `0` 自动生成；`1` Agent 纠偏或主动新增；`2` 人工编辑（CLI）；只升不降 |
 | invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
 | deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `SessionStart` 异步捞取触发） |
@@ -102,7 +102,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 - 不说「Markdown 双向同步 / 1:1 视图投影」——已下线且不再采用；未来 Markdown 属于 L2/L3 单向整合表征。
 - 不说「完全不写任何 `AGENTS.md`」——应精确表述为「绝不修改项目内 `AGENTS.md`；Codex 安装默认在用户级 `~/.codex/AGENTS.md` 写入可逆托管块（支持 `--no-agents-md`）」。
 - 不说 `memory_add` 可删除、作废或复活条目——它只在用户明确要求时按有效页与声明字段新增受保护条目；`memory_edit` 只编辑已有 active 条目。
-- 不说「跨项目」「团队共享」「云同步」。
+- 不说「跨项目」「团队共享」「云同步」；不再宣传已下线的旧全屏入口或旧引导 RPC。
 - 不把「置信度 / 生效条件 / 过期时间」当作已有字段描述。
 
 ## 10. 成功标准

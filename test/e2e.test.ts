@@ -278,7 +278,7 @@ test('E2E 05 legacy hooks (incl. Stop) are silent no-ops; SessionStart enqueues 
   assert.ok(after.metrics.llm_tokens_in > tokensBefore, 'async catchup deposit should consume LLM tokens');
   assert.equal(after.metrics.job_errors, 0);
 
-  // TUI 「生成记录」 RPC: recent jobs come back newest first with parsed result totals/pages.
+  // recent_jobs RPC: history comes back newest first with parsed result totals/pages.
   const recent = await daemonCall(sb, 'recent_jobs', { cwd: sb.projectDir, limit: 5 });
   assert.ok(recent.jobs.length >= 1);
   assert.equal(recent.jobs[0].kind, 'catchup');

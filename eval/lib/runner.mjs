@@ -165,7 +165,7 @@ export async function runEvaluation({ cfg, dataset, runId, log = () => {} }) {
         if (agentRes.status === 'error') row.error = agentRes.error || 'agent error';
         row.status = agentRes.status === 'timeout' ? 'timeout' : agentRes.status === 'error' ? 'error' : 'completed';
 
-        // Wait for Smarter Memory's async Stop-hook extraction before grading / next task,
+        // Wait for Smarter Memory's async SessionStart catch-up extraction before grading / next task,
         // so the next task's hooks can already see what was just learned.
         const after = await drainMemory(seqEnv, cfg, { timeoutMs: cfg.memory.drain_timeout_ms, log });
         if (after && memoryBefore) {

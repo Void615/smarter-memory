@@ -1,10 +1,10 @@
 # Smarter Memory 产品需求文档（PRD）
 
-> **文档状态**　现有实现与下一版定稿分列。当前发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **文档状态**　开发分支已包含统一接入与会话生成（T01–T14）的完整交付；当前 npm 发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
 > **更新日期**　2026-12-29
 > **文档分工**：本文件定义产品定位、分层记忆模型、当前已落地功能与下一阶段规划；快速口径摘要见 [docs/product.md](docs/product.md)，高层技术方案见 [TECH_SPEC.md](TECH_SPEC.md)，字段级契约见 [docs/contracts.md](docs/contracts.md)。
 
-> **下一版 · 待实现**　[统一接入与会话生成设计](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张独立任务卡](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1 节起记录现有基线，新行为见文末及设计稿。
+> **已交付 · 统一接入与会话生成**　[设计与产品规则](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张任务卡与验收](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1–5 节记录现有能力，第 7 节记录本期交付范围。
 
 ---
 
@@ -27,7 +27,7 @@ Codex Native Memory、Claude Code Auto Memory 等方案已经验证了「跨会�
 
 ### 1.3 核心产品原则
 1. **分层各司其职，不互相替代**：L0–L3 在角色、形态、粒度、抽象度与服务对象上泾渭分明，不做脆弱的 1:1 镜像投影与双向文本回填。
-2. **不侵入项目代码仓**：绝不修改用户项目源码、Git 历史、`.gitignore` 与项目内 `AGENTS.md` / `CLAUDE.md`；宿主管控配置仅写入用户级目录（如 `~/.codex/`、`~/.gemini/config/plugins/`、`~/.agents/skills/`）且全部可逆还原。
+2. **不侵入项目代码仓**：不修改用户项目源码、Git 历史与项目内 `AGENTS.md` / `CLAUDE.md`；宿主管控配置仅写入用户级目录（如 `~/.codex/`、`~/.gemini/config/plugins/`、`~/.agents/skills/`）且全部可逆还原。项目内只创建 `.smemory/`，并仅在用户确认的接入流程中可选向 `.gitignore` 追加一次 `.smemory/` 规则。
 3. **确定性守卫优先于提示词祈愿**：防回滚、状态机与溯源由代码级规则强制执行；人工修改（`protection=2`）与 Agent 纠偏（`protection=1`）既是 L1 写入红线，也是未来上层 Dreaming 整合的不可违背约束。
 4. **真相优先级铁律**：当记忆与现实冲突时，永远以 **当前代码与测试 > 用户明确指令 > 记忆** 为准，并驱动 Agent 就地纠偏。
 5. **全本地、单机隔离、开箱即用**：零原生编译依赖（Node ≥ 22.5 内置 `node:sqlite`），支持 macOS / Linux / Windows 原生运行。
@@ -91,21 +91,21 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 - 严格收敛权限：**`memory_edit` 只允许编辑已有 `active` 条目的标题和声明字段**；`memory_add` 只允许按有效页与声明字段新增；不提供删除或直接作废入口，`invalidated` 条目拒绝编辑。
 
 ### F5. 确定性防回滚与全链路溯源
-- **保护级别只升不降**：自动生成为 `0`，Agent `memory_edit` / `memory_add` 为 `1`，人工 CLI / TUI `edit` 升为 `2`。
+- **保护级别只升不降**：自动生成为 `0`，Agent `memory_edit` / `memory_add` 为 `1`，人工 CLI `edit` 升为 `2`。
 - **代码级守卫（`applyOps`）**：自动沉淀不得覆盖或作废 `protection >= 1` 条目（`blocked_protected`），不得复活 `invalidated` 条目（`blocked_resurrect`），无保护同名 `create` 自动降级为 `merge`；所有守卫命中写入 `jobs` trace 可观测。
 - **全量修订账本**：每次创建、合并、更新、作废、Agent 编辑、人工编辑均记录前后快照、动作、来源与 `session_id` 到 `revisions`。
 
-### F6. 跨宿主适配、单一 Skill 与交互式 TUI
+### F6. 跨宿主适配、单一 Skill 与终端引导
 - **多宿主共享项目记忆**：
   - **Codex**：增量注册 `SessionStart` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 单一 Skill（`SKILL.md` + `references/` 分册）。
   - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `SessionStart` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 单一 Skill 含 `references/`），不改用户已有配置。
   - **Claude Code**：以 skills-directory plugin（`~/.claude/skills/smarter-memory/`）形态安装，含 hooks / `.mcp.json` / 单一 Skill 含 `references/`，另写 `~/.claude/CLAUDE.md` 托管块；生成走 `claude -p`。
   - 三者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|claude|all|auto`。
 - **单一 Agent Skill**：`skills/smarter-memory/SKILL.md` 负责按任务分流，按需读取同目录 `references/{onboarding,configuration,memory,troubleshooting}.md`，覆盖未安装 CLI 的委托接入、模型与配置、主动记忆、检索与排障；安装/检查/卸载按 manifest 逐文件记录，保留独立安装与用户修改的文件。
-- **交互式 TUI（`smarter-memory tui`）**：首次启动提供四步一次性引导（概述 → 环境自检与一键安装 → 选择项目与会话数 → 冷启与结果）；主界面采用「左导航树 + 右内容」四入口（记忆与 9 页目录、生成记录 trace、状态自检、运维），支持 `/` 页内/跨页检索与 `e` 行内编辑（`Ctrl+S` 保存并锁定 `protection=2`）。
+- **终端引导与日常概览**：裸命令 `smarter-memory` 在 TTY 首次进入七阶段行式问答（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证，含「先试试」单次提取），接入后再次运行显示一屏项目状态；无 TTY 不读输入不阻塞。`setup options|inspect|check|plan|trial|apply --json` 供脚本与 Skill 共用同一套选项、预览与确认语义；`setup` 明确重配且已启用来源走增量。
 
 ### F7. 全本地、零密钥、跨平台运行
-- **模型通道复用本机 CLI**：`SMARTER_MEMORY_LLM=codex|agy|auto|mock`，复用本地 `codex exec`（兼容 OpenAI 登录与自定义网关/provider 如 `bearer-token`）或 `agy -p --json-schema`，离线测试可切 `mock`。
+- **模型通道复用本机 CLI 或直接 API**：`SMARTER_MEMORY_LLM=codex|agy|claude|auto|mock`，复用本地 `codex exec`（兼容 OpenAI 登录与自定义网关/provider 如 `bearer-token`）、`agy -p --json-schema` 或 `claude -p`；统一接入也可选择 OpenAI Compatible 直接 API（`baseUrl/model/keyEnv`，密钥只经环境变量提供），离线测试可切 `mock`。
 - **跨平台原生支持（macOS / Linux / Windows）**：POSIX 走 Unix Socket，Windows 走 Named Pipe（`\\.\pipe\sm-<hash>`）；Windows 自动探测 MSIX Codex Desktop 内置 `codex.exe`，`codex exec` 经 stdin 传 prompt，Hook 适配 PowerShell 调用语法（`& '...'`）。
 
 ---
@@ -124,7 +124,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
    - 段落可附带引用的 L1 `itm_xxx` 溯源标识，支持从文档顺藤摸瓜查到原始修订记录。
 3. **人类介入的清晰边界**
    - L2 / L3 Markdown 均为 **Dreaming 单向派生**，**绝不引入双向 HTML 注释解析回填**。
-   - 人类希望直接手写永久性背景/规矩时，通过独立的只读人工文件 `<project>/.smemory/PINNED.md` 提供最高权威输入，或通过 CLI / TUI `edit` 钉死 L1 条目（`protection=2`），由 Dreaming 自动反映到 L2/L3。
+   - 人类希望直接手写永久性背景/规矩时，通过独立的只读人工文件 `<project>/.smemory/PINNED.md` 提供最高权威输入，或通过 CLI `edit` 钉死 L1 条目（`protection=2`），由 Dreaming 自动反映到 L2/L3。
 
 ### 4.2 Dreaming 离线整合机制（Phase 1–2 已实现）
 - **低频异步触发（去重队列 `kind='dream'`）**：
@@ -152,7 +152,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 | **宿主与平台** | Codex + Antigravity + Claude Code 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
 | **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（开发分支） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
 | **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_add` 主动新增 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
-| **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照） | 修改项目源码、Git 历史、`.gitignore` 或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
+| **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照）；项目内仅在授权时追加 `.smemory/` 到 `.gitignore` | 修改项目源码、Git 历史或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
 
 ---
 
@@ -162,20 +162,20 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 1. **L1 底座验收（已验证）**：
    - 新项目 `init → bootstrap` 后，Agent 凭 `memory_pages + memory_search` 准确召回跨会话事实；
-   - `memory_edit` / CLI / TUI 修改后的条目，在重复沉淀与冷启中 100% 受守卫保护、永不回滚；
+   - `memory_edit` / `memory_add` / CLI 修改后的条目，在重复沉淀与冷启中 100% 受守卫保护、永不回滚；
    - Codex、Antigravity 与 Claude Code 在同一项目共享读写 `.smemory/memory.db`，Windows / macOS / Linux 全链路通过。
 2. **L2/L3 Dreaming 验收（规划）**：
    - **开场触达率**：Agent 借助 L3 `MEMORY.md` 减少冷场漏查和前期探索步数；
    - **压缩比与不回滚**：L2/L3 严格受控于篇幅预算，且 L1 `protection >= 1` 关键约束保留率达到预期；
    - **净总账**：在线探索节省的 Token 与轮次，整体抵消 L1 沉淀 + 低频 Dreaming 的离线开销。
 
-## 7. 下一版需求 · 统一接入与会话生成（定稿，待实现）
+## 7. 统一接入与会话生成（T01–T14 已交付）
 
 用户在终端或对话里都能完成首次接入，清楚哪些会话将被读取、生成由谁计费、插件会改什么，有产出时能立即核验一条真实记忆。进入日常使用后，Agent 承担检索、记录、纠偏和排障，用户可以随时查看或修改授权。
 
 | 用户任务 | 本期交付 | 验收位置 |
 | --- | --- | --- |
-| 把安装交给已有 Agent，或自己在终端接入 | 仓库提供独立 Skill，裸命令提供行式引导。双入口复用同一套产品选项。替代旧双 Skill 与 TUI | T11–T14 |
+| 把安装交给已有 Agent，或自己在终端接入 | 仓库提供独立 Skill，裸命令提供行式引导。双入口复用同一套产品选项。替代旧双 Skill 与旧全屏入口（已移除） | T11–T14 |
 | 理解历史范围与未来行为 | 按 Agent → Project → Session 决定来源，分开选择一次性冷启与以后新项目的启用策略。相同目录共享已生成知识 | T01–T03、T05、T08 |
 | 控制用量和环境改动 | 生成与 Dreaming 共用一个明确选择的 Provider。本期支持本地 Agent 与直接 API。逐模块授权，Git 忽略只有是或否。可在正式接入前单次试用 | T04、T07、T10 |
 | 确认记住了什么 | 对照实际结果与生成历史，允许明确要求 Agent 当场新增受保护的条目 | T06、T09 |
@@ -183,3 +183,5 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 **交付判断**。同样的选择通过两个入口得到相同作用范围。两个宿主可共享一份知识，关闭其中一个来源后不会继续采集该来源。用户可以在确认前退出，也可以只体验一次，且能区分配置完成与真正生效。
 
 完整问答、默认值和例外见[产品设计](docs/superpowers/specs/2026-12-29-onboarding-design.md)。实施顺序与跨宿主样例见[独立任务清单](docs/superpowers/plans/2026-12-29-onboarding.md)。本期不增加常驻客户端、逐会话长期权限矩阵或跨目录知识同步。
+
+**交付状态**：T01–T14 已在本地开发分支集成并通过联合验收（详见计划索引与 `test/unit-onboarding.test.ts`），未发版；npm 版本与发布保持 `0.1.0-alpha.2`。

@@ -1,17 +1,17 @@
 # Smarter Memory 技术架构方案（Tech Spec）
 
-> **文档状态**　现有实现与下一版定稿分列。当前发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **文档状态**　开发分支已交付统一接入与会话生成（T01–T14）；当前 npm 发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
 > **更新日期**　2026-12-29
 > **关联文档**：[PRD.md](PRD.md) · [docs/architecture.md](docs/architecture.md) · [docs/contracts.md](docs/contracts.md) · [docs/decisions.md](docs/decisions.md)
 
-> **下一版 · 待实现**　[统一接入与会话生成设计](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张独立任务卡](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1 节起记录现有基线，新行为见文末及设计稿。
+> **已交付 · 统一接入与会话生成**　[设计与产品规则](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张任务卡与验收](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1–5 节记录现有架构，第 6 节记录本期接入与迁移边界。
 
 ---
 
 ## 1. 当前架构目标与硬约束
 
-1. **项目内自洽、代码仓零侵入**：所有数据、配置、运行态和未来 Markdown 表征产物统一放在 `<project>/.smemory/`，不修改项目源码、`.gitignore` 或项目级 `AGENTS.md`。
-2. **极薄接入壳 + 单项目懒启动 Daemon**：Hook、MCP、CLI、TUI 全部是无状态薄壳，通过本地 IPC（POSIX Unix Socket / Windows Named Pipe）与项目级单实例 Daemon 通信；Daemon 串行化写操作与异步任务队列，空闲 60s 自动退出。
+1. **项目内自洽、代码仓零侵入**：所有数据、配置、运行态和 Markdown 表征产物统一放在 `<project>/.smemory/`，不修改项目源码或项目级 `AGENTS.md`；仅在用户确认的接入流程中可选向 `.gitignore` 追加一次 `.smemory/` 规则。
+2. **极薄接入壳 + 单项目懒启动 Daemon**：Hook、MCP、CLI 与终端引导全部是无状态薄壳，通过本地 IPC（POSIX Unix Socket / Windows Named Pipe）与项目级单实例 Daemon 通信；Daemon 串行化写操作与异步任务队列，空闲 60s 自动退出。
 3. **跨宿主隔离控制面、共享数据面**：通过 `src/adapters/` 隔离 Codex、Antigravity 与 Claude Code 在安装形态、Hook 协议、Transcript 解析、历史会话发现与 LLM CLI 通道上的差异；底层 `.smemory/memory.db`、Daemon 与 MCP 工具完全宿主无关。
 4. **跨平台零原生依赖**：单一 TypeScript npm 包（CommonJS 产物），要求 Node ≥ 22.5，直接使用内置 `node:sqlite`，通过薄原语层 `src/platform.ts` 兼容 macOS / Linux / Windows。
 5. **分层演进不破坏不变量**：L1 引擎不变量（单向状态机 `active → invalidated`、`protection` 只升不降、确定性 `applyOps` 守卫、`revisions` 全溯源）独立于配置与上层 Dreaming，任何上层 Markdown 表征都以 L1 为可信真源单向生成。
@@ -29,8 +29,8 @@ flowchart TB
 
     subgraph Shells["2. 极薄接入壳（单 npm 包 · 零原生依赖）"]
         HB["dist/shell/hook.js<br/>SessionStart-only · Fail-open · spool 兜底"]
-        MB["dist/shell/mcp.js<br/>stdio JSON-RPC · initialize.instructions<br/>memory_pages / memory_search / memory_edit"]
-        CLI["dist/cli.js & TUI<br/>install / init / bootstrap / pages / search / edit / doctor / tui"]
+        MB["dist/shell/mcp.js<br/>stdio JSON-RPC · initialize.instructions<br/>memory_pages / memory_search / memory_add / memory_edit"]
+        CLI["dist/cli.js<br/>裸命令引导 / setup / install / init / bootstrap / pages / search / edit / dream / doctor"]
     end
 
     subgraph Daemon["3. 单项目 Local Daemon（Unix Socket / Windows Named Pipe · 空闲 60s 退出）"]
@@ -38,12 +38,12 @@ flowchart TB
         L1R["L1 召回与反馈引擎 (0-LLM)<br/>页目录 / 页内词法打分 / 新增与编辑校验"]
         L1W["L1 异步沉淀引擎<br/>去抖队列 → Stage1 压缩 → 按页信号门控 → extract/reconcile → applyOps 守卫"]
         DRM["L2/L3 Dreaming 引擎（规划）<br/>低频异步整合 · 消歧/跨页综合/晋升沉降 · L1 护栏校验"]
-        LLM["LLMRunner 抽象<br/>CodexRunner (stdin) / AgyRunner / MockRunner"]
+        LLM["LLMRunner 抽象<br/>CodexRunner (stdin) / AgyRunner / ClaudeRunner / ApiRunner / MockRunner"]
     end
 
     subgraph Store["4. 项目本地数据面 (<project>/.smemory/)"]
         CFG["config.yaml<br/>默认 9 页预设 · 字段/信号/结构单一来源"]
-        DB["memory.db (SQLite v2, L1 真源)<br/>items / revisions / sessions / jobs / projects / metrics / meta"]
+        DB["memory.db (SQLite v3, L1 真源)<br/>items / revisions / sessions / jobs / projects / metrics / meta"]
         RT["runtime/ (pid, log) · spool/"]
         MD["L2/L3 Markdown（规划 · 单向派生）<br/>MEMORY.md (L3 雷达) · wiki/*.md (L2 专题)<br/>PINNED.md (人类只写输入)"]
     end
@@ -95,22 +95,22 @@ flowchart TB
   - `memory_pages`（`readOnlyHint: true`）：返回各页用途、声明字段与 active 条数；
   - `memory_search(page, query, limit?)`（`readOnlyHint: true`）：指定页内 0-LLM 词法打分（ASCII 词 + CJK 二元组），命中即累加 `use_count` 与 `last_used_at`；
   - `memory_add(page, title, fields, reason?)`（`readOnlyHint: false, destructiveHint: false`）：用户明确要求记住时新增受保护条目，校验页/字段/长度上限，同页同名（含已作废）返回 `conflict` 与已有 ID，固定 `protection=1`、`source=agent`；
-  - `memory_edit(id, title?, fields?, reason?)`（`readOnlyHint: false, destructiveHint: false`）：只编辑已有 active 条目，字段严格校验，`actor=agent` 升为 `protection=1`（CLI/TUI `actor=human` 为 `2`）。
+  - `memory_edit(id, title?, fields?, reason?)`（`readOnlyHint: false, destructiveHint: false`）：只编辑已有 active 条目，字段严格校验，`actor=agent` 升为 `protection=1`（CLI `actor=human` 为 `2`）。
 
 ### 3.5 LLMRunner 隔离与本地通道复用（`src/llm/`）
 - `CodexRunner`：调用 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json [--no-read-memories | -c features.memories=false] -`，**prompt 通过 stdin 传入**以规避 Windows 命令行长度与转义限制；子进程继承 `CODEX_HOME`（原生兼容 OpenAI 登录与自定义 provider/gateway 如 `bearer-token`），并注入 `SMARTER_MEMORY_INTERNAL=1` 防止 Hook 递归。
 - `AgyRunner`：调用 `agy -p --json-schema`，通过 `SMARTER_MEMORY_INTERNAL=1` 与 `[SMARTER_MEMORY_INTERNAL]` 前缀守卫防递归。
 - `MockRunner`：确定性启发式实现，供单测、E2E 与离线演示使用。
 
-### 3.6 存储 Schema（SQLite v2）与 TUI
-- 项目数据库 `<project>/.smemory/memory.db`（WAL 模式）维护 7 张表：`meta / projects / items / revisions / sessions / jobs / metrics`。
-- TUI（`src/tui/`）采用纯函数渲染（`renderScreen`）+ 状态机，全部业务读写走 Daemon RPC（含 `recent_jobs` 与 `onboarding_*`），提供四步首次引导与「左导航树 + 右内容」四入口。
+### 3.6 存储 Schema（SQLite v3）与终端 / 机器接入
+- 项目数据库 `<project>/.smemory/memory.db`（WAL 模式）维护 7 张表：`meta / projects / items / revisions / sessions / jobs / metrics`；`sessions` 以来源限定 `session_key` 为主键，`revisions` 记录 `session_keys` 与单会话 `session_id`。
+- 统一接入由 `src/setup.ts`（选项、只读检查、计划预览、单次试用、确认应用与验证）、`src/setup-cli.ts`（`setup options|inspect|check|plan|trial|apply --json`）、`src/setup-terminal.ts`（裸命令七阶段行式引导与一屏状态）共用；`src/cli.ts` 只做路由。`setup` 应用按确认计划写入用户级 `config.yaml`、宿主模块、项目配置与可选 Git 忽略，并调用 daemon `generate` / `activation`；旧引导 RPC 与全屏入口已移除，旧 `meta.onboarding_*` 标记在打开数据库时清理。
 
 ---
 
 ## 4. L2 / L3 Dreaming 整合层（Phase 1–2 已在 `[Unreleased]` 实现）
 
-> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 `SCHEMA_VERSION = 2` 与 MCP 4 工具不变。
+> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 MCP 4 工具不变；当前 `SCHEMA_VERSION = 3`。
 
 ### 4.1 产物目录布局
 在 `<project>/.smemory/` 内维护 Markdown 表征资产，与 L1 数据库解耦：
@@ -118,7 +118,7 @@ flowchart TB
 ```text
 <project>/.smemory/
 ├── config.yaml          # L1 结构与门控 + dream 预算/触发/章节配置
-├── memory.db            # L1 事实账本、溯源与计量真源（SCHEMA_VERSION = 2）
+├── memory.db            # L1 事实账本、溯源与计量真源（SCHEMA_VERSION = 3）
 ├── MEMORY.md            # [Phase 1] L3 顶层工作雷达（单向派生，默认 ≤120 行 / 6000 字）
 ├── wiki/                # [Phase 2] L2 主题知识表征（按真实主题/模块按需涌现，单向派生）
 │   └── <slug>.md        # slug 匹配 /^[a-z0-9][a-z0-9-]{0,48}$/ 且禁止镜像 L1 页 ID
@@ -156,11 +156,11 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 108 项全绿（18 个单测文件 92 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 187 项全绿（29 个单测文件 171 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。
 
-## 6. 下一版设计 · 分离来源身份、知识落点和模型选择（待实现）
+## 6. 统一接入 · 分离来源身份、知识落点和模型选择（T01–T14 已交付）
 
 ```mermaid
 flowchart LR
@@ -188,7 +188,7 @@ flowchart LR
 | 发现与生成 | 三个适配器先列元信息，用户确认后才处理选中的正文。相同落点不合并来源身份。去重、锁、排除当前会话、spool 重放及修订使用一致的来源键 |
 | 调度与授权 | Hook 只提交触发信息。daemon 按启用状态和历史范围筛选，沿用异步队列、低信号判断、哈希去重和防回滚。批次来源记录候选集合，避免用第一条会话冒充精确来源 |
 | 模型与计量 | 一份已选配置驱动提取、冲突消解和整合。复用 `LLMRunner`，新增直接 HTTP 实现。试用只提取，计划只估算，执行结果区分各阶段的实耗与未知数据 |
-| 查询与写入 | 保留三个 MCP 工具，增加 `memory_add` 复用页校验、Store 与修订。默认保护等级 1。概览的篇幅预算与条目防覆盖仍是独立契约 |
-| 升级 | 能沿用的配置与知识继续使用。无法可靠迁移时允许重建，明确提示历史修订和人工内容的损失，不让旧会话键归错来源。新入口验证通过后再移除 TUI 运行路径 |
+| 查询与写入 | 保留 `memory_pages` / `memory_search` / `memory_edit`，增加 `memory_add` 复用页校验、Store 与修订。默认保护等级 1。概览的篇幅预算与条目防覆盖仍是独立契约 |
+| 升级 | 能沿用的配置与知识继续使用。无法可靠迁移时允许重建，明确提示历史修订和人工内容的损失，不让旧会话键归错来源。新入口验证通过后已移除旧全屏入口，旧引导完成标记在打开数据库时清理 |
 
 [设计与权衡](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [实现接口、测试和依赖](docs/superpowers/plans/2026-12-29-onboarding.md)。现有命令、RPC 和表结构仍以 [contracts.md](docs/contracts.md) 为准。

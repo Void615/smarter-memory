@@ -1,13 +1,12 @@
 # 快速上手
 
-下文对应当前仓库代码。行式裸命令首次引导与 `setup` 机器接口已实现；[统一引导](superpowers/specs/2026-12-29-onboarding-design.md) 的 Skill 入口与旧 TUI 下线见后续任务。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
+下文对应当前仓库代码，已包含[统一接入与会话生成](superpowers/specs/2026-12-29-onboarding-design.md)的 14 项任务（行式裸命令引导、单一 Skill、`setup` 机器接口，旧全屏入口已移除）。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
 
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |
 | A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
-| B 裸命令接入（推荐） | 交互终端 TTY + 本机 Codex / Antigravity / Claude Code 或 API Key | 3–5 分钟 | 七阶段行式问答（含一次性冷启与验证），之后再次运行看一屏状态 |
+| B 裸命令接入（推荐） | 交互终端 TTY + 本机 Codex / Antigravity / Claude Code 或 API Key | 3–5 分钟 | 七阶段行式问答（含一次性冷启与验证），之后再次运行看一屏状态；也可先委托 Agent 按 Skill 走同一份 `setup` 选项 |
 | C 手动分步接入真实 Codex / Antigravity / Claude Code | 同 B | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 单一 Skill（含 references/ 分册） |
-| D TUI 首次引导 | 同 C | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
 
@@ -112,10 +111,6 @@ smarter-memory doctor --target claude              # 自检 claude 与 plugin �
 
 ---
 
-## 路径 D：TUI 首次引导
-
-在项目目录运行 `smarter-memory tui`：首次进入四步引导（欢迎与产品概述 → 环境检查，按 `i` 安装 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开直接进主界面。详见 [tui.md](./tui.md)。
-
 ---
 
 ## 试用一次与用量参考（下一版统一引导）
@@ -145,7 +140,7 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 **改结构**：直接编辑 `<project>/.smemory/config.yaml`（pages/fields 用 map；可改字段说明、收录规则、信号、limits、`dream.l3.sections` 与 `dream.l2.guidance`）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置有 error 时阻止生成，`doctor` 的 `memory_config` 报 FAIL；旧 `config.json` 需手工迁移为 YAML。
 
-**改条目**：TUI 里选中条目 → `Enter` 看详情 → `e` 行内编辑（`Ctrl+S` 保存，human 编辑，protection=2）；让 Codex 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
+**改条目**：`smarter-memory edit <item_id> --fields '{"rule":"…"}'`（human 编辑，protection=2）；让 Agent 调 `memory_edit`（protection=1）。两者都不会被后续自动沉淀覆盖。
 
 ---
 

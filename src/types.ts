@@ -9,7 +9,7 @@ import type { HarnessId } from './adapters/types';
 
 export type ItemStatus = 'active' | 'invalidated';
 
-/** protection: 0 = 自动生成, 1 = agent 纠偏（memory_edit）, 2 = 人工（CLI / TUI） */
+/** protection: 0 = 自动生成, 1 = agent 纠偏（memory_edit）, 2 = 人工（CLI） */
 export type Protection = 0 | 1 | 2;
 
 /** 业务字段定义：字段名 + 给 LLM / 人看的说明。 */

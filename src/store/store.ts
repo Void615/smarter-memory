@@ -114,6 +114,8 @@ export class Store {
       }
     }
     this.db.exec(SCHEMA_SQL);
+    // Retired TUI completion markers must not leak into the shared setup workflow or status output.
+    this.db.prepare("DELETE FROM meta WHERE key LIKE 'onboarding_%'").run();
     if (!current || current !== String(SCHEMA_VERSION)) this.setMeta('schema_version', String(SCHEMA_VERSION));
   }
 
@@ -575,7 +577,7 @@ export class Store {
     return Number(info.changes ?? 0);
   }
 
-  /** Most recent jobs for a project (any status), newest first — used by the TUI 生成记录 view. */
+  /** Most recent jobs for a project (any status), newest first — used by status and setup history. */
   listRecentJobs(projectKey: string, limit = 20): JobRecord[] {
     const n = Math.max(1, Math.min(100, Math.floor(Number(limit) || 20)));
     return this.db
