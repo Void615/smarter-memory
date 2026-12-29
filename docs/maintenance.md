@@ -72,7 +72,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与双 Skill + 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming 与 Claude Code 适配器）」。测试数字统一写「`npm test` 108 项（18 个单测文件 92 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity 双宿主适配 + Windows 原生支持 + 同源浅引导与单一 Skill（含按需 `references/` 分册）+ 左树右内容 TUI；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming 与 Claude Code 适配器）」。测试数字统一写「`npm test` 183 项（29 个单测文件 167 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 
@@ -122,6 +122,7 @@
 
 | 日期 | 结论 / 主要改动 |
 | --- | --- |
+| 2026-12-29 | **T13 单一 Skill 与仓库安装入口**：合并 `skills/smarter-memory/SKILL.md` 单入口与 `references/{onboarding,configuration,memory,troubleshooting}.md`，移除旧 `smarter-memory-ops` 源目录；三宿主安装完整嵌套资料，manifest 逐文件记录并保留独立安装/用户修改文件；同步 `README.md`、`docs/contracts.md`、`docs/quickstart.md`、`docs/architecture.md`、`docs/product.md`、`docs/tui.md`、`PRD.md`、`TECH_SPEC.md`、`CHANGELOG.md` 与宿主描述/错误提示。测试：`npm test` 183 项（29 个单测文件 167 项 + E2E 16 步）。 |
 | 2026-12-27 | **Phase 2 L2/L3 Dreaming 文档同步**：更新 `README.md`、`PRD.md`、`TECH_SPEC.md`、`docs/contracts.md`、`docs/architecture.md`、`docs/product.md`、`docs/maintenance.md`、`CHANGELOG.md` 与双 Skill，记录 L2 `.smemory/wiki/*.md`、后台低频自动触发、`Store.enqueueJob` NULL 去重与浅召回指引。测试：`npm test` 72 项（12 个单测文件 56 项 + E2E 16 步）。 |
 | 2026-12-27 | **分层记忆架构与 `0.1.0-alpha.2` 全量同步**：动态重写 `PRD.md`、`TECH_SPEC.md`、`README.md`，同步 `docs/product.md`、`docs/contracts.md`、`docs/README.md`、`docs/decisions.md`、`docs/maintenance.md`；确立 L0–L3 分层记忆定位（L1 SQLite 已落地；L2 `wiki/*.md` 与 L3 `MEMORY.md` 规划中，由离线 Dreaming 以 L1 护栏单向生成）；重排主打功能并消除 README 中 npm 状态、AGENTS.md 口径、架构图与测试项数矛盾。测试：`npm test` 58 项（11 个单测文件 43 项 + E2E 15 步）、`eval:test` 35 项、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2 口径重构体检**：全量重写 README / product / architecture / contracts / quickstart / tui / decisions（新增 D16–D20 并标注 Supersedes D1/D3/D4/D6/D11）/ maintenance / demo.sh；CHANGELOG 记 0.2.0；eval hooks 断言与 README 同步。测试：`npm test` 41 项（9 单测 26 项 + E2E 15 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |

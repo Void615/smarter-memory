@@ -131,10 +131,13 @@ test('installer: on a fresh Codex home, uninstall deletes the files it created',
   assert.equal(un.agentsMdRemoved, true);
   assert.equal(un.agentsMdFileDeleted, true);
   assert.equal(un.skillRemoved, true);
-  assert.equal(un.skills.length, 2);
-  assert.ok(un.skills.every((s) => s.removed), 'both bundled skills removed');
+  assert.equal(un.skills.length, 1);
+  assert.ok(un.skills.every((s) => s.removed), 'bundled skill removed');
   assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory', 'SKILL.md')), false);
-  assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory-ops', 'SKILL.md')), false);
+  assert.equal(
+    fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory', 'references', 'onboarding.md')),
+    false,
+  );
   assert.equal(fs.existsSync(hooksPath), false);
   assert.equal(fs.existsSync(configPath), false);
   assert.equal(fs.existsSync(agentsMdPath), false);

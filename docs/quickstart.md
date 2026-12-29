@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
 | B 裸命令接入（推荐） | 交互终端 TTY + 本机 Codex / Antigravity / Claude Code 或 API Key | 3–5 分钟 | 七阶段行式问答（含一次性冷启与验证），之后再次运行看一屏状态 |
-| C 手动分步接入真实 Codex / Antigravity / Claude Code | 同 B | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
+| C 手动分步接入真实 Codex / Antigravity / Claude Code | 同 B | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 单一 Skill（含 references/ 分册） |
 | D TUI 首次引导 | 同 C | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
@@ -23,7 +23,7 @@ bash scripts/demo.sh
 
 8 步与预期：
 
-1. **install**：`hooks.json` 只多 1 个 `SessionStart`（无其它事件）；`config.toml` 多一个 MCP 托管块；2 个 skill（`smarter-memory` / `smarter-memory-ops`）写入临时 agents 目录。
+1. **install**：`hooks.json` 只多 1 个 `SessionStart`（无其它事件）；`config.toml` 多一个 MCP 托管块；单一 skill（`smarter-memory`，含 `references/` 分册）写入临时 agents 目录。
 2. **init + doctor**：`<project>/.smemory/config.yaml` 写出 9 页预设；`doctor` 的 `memory_config` / `memory_dir` / `hooks` / `mcp` 为 PASS（`codex` 未登录只是 WARN）。
 3. **bootstrap --k 1**：按页生成 L1 条目（MockRunner），输出 9 页 trace（有信号的页 `signal_active=true`）。
 4. **pages + list**：先看到 9 页目录（用途、字段、条数），再看到条目与业务字段。
@@ -62,7 +62,7 @@ npm install -g smarter-memory@alpha       # 方式 A：直接安装 npm 预发�
 
 # 2. 安装到 Codex（幂等，可反复执行；不想要用户级 ~/.codex/AGENTS.md 托管块可加 --no-agents-md）
 smarter-memory install --dry-run          # 看会写什么
-smarter-memory install                    # ~/.codex/hooks.json（SessionStart）+ config.toml MCP 块 + ~/.codex/AGENTS.md 托管块 + 双 skill
+smarter-memory install                    # ~/.codex/hooks.json（SessionStart）+ config.toml MCP 块 + ~/.codex/AGENTS.md 托管块 + 单一 skill（含 references/）
 smarter-memory doctor                     # 体检（codex 登录/自定义 provider、hooks、mcp、skill、项目配置等）
 
 # 3. 到你的项目目录
@@ -90,7 +90,7 @@ smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 
 # 同时接入 Codex + Antigravity + Claude Code：smarter-memory install --target all
 ```
 
-- Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `SessionStart`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
+- Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `SessionStart`）、`mcp_config.json`、`rules/AGENTS.md` 和单一 skill（含 `references/` 分册），不改用户既有配置、不脏 Git 仓库。
 - 触发宿主不决定模型通道：统一使用用户级 `provider`（未配置时回退 `SMARTER_MEMORY_LLM`）；旧模式仍可选 `SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
 
 ## 路径 C3：接入 Claude Code（skills-directory plugin）
@@ -101,7 +101,7 @@ smarter-memory install --target claude             # 写入 ~/.claude/skills/sma
 smarter-memory doctor --target claude              # 自检 claude 与 plugin 状态
 ```
 
-- 安装后新开 Claude Code 会话（或执行 `/reload-plugins`）即可加载 hooks、MCP 工具与两个 skill。
+- 安装后新开 Claude Code 会话（或执行 `/reload-plugins`）即可加载 hooks、MCP 工具与 `smarter-memory` Skill（含 `references/` 分册）。
 - Claude Code 会话触发的生成不再按宿主自动切换模型通道；统一使用用户级 `provider`（未配置时回退 `SMARTER_MEMORY_LLM`，默认 `codex`）。
 - 卸载：`smarter-memory uninstall --target claude` 删除未修改的 plugin 文件并剥离 `~/.claude/CLAUDE.md` 托管块；用户改过的文件会保留。
 - 安装后重载/新开 Antigravity 会话即可看到 MCP 工具与 plugin。
@@ -140,7 +140,7 @@ smarter-memory edit <item_id> --fields '{"rule":"新规则"}'    # 人工编辑 
 smarter-memory edit <item_id> --title "新标题" --reason "复核"
 smarter-memory status | disable | enable
 smarter-memory clear --yes                                 # 清当前项目数据
-smarter-memory uninstall                                   # 还原 Codex 配置与 2 个 skill，保留项目记忆
+smarter-memory uninstall                                   # 还原 Codex 配置与单一 skill（含 references/），保留项目记忆
 ```
 
 **改结构**：直接编辑 `<project>/.smemory/config.yaml`（pages/fields 用 map；可改字段说明、收录规则、信号、limits、`dream.l3.sections` 与 `dream.l2.guidance`）。保存后下一次生成与召回立即生效（配置按请求加载，无需重启 daemon）；`smarter-memory pages` 可立即看到新页。配置有 error 时阻止生成，`doctor` 的 `memory_config` 报 FAIL；旧 `config.json` 需手工迁移为 YAML。
@@ -161,10 +161,10 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 | `memory_edit` 报 `unknown_field` | 字段名不在该页 fields 里 | 看 `show <id>` 的 `Page fields` |
 | `memory_edit` 报 `invalidated` | 条目已作废 | 不可编辑/复活；重新生成新条目（或等生成侧） |
 | 生成一直用到 mock | `SMARTER_MEMORY_LLM=mock` 还在环境里 | `unset SMARTER_MEMORY_LLM` |
-| Codex 不调用记忆工具 | skill 未被发现或 MCP 未加载 | `doctor` 查 `mcp`/`skill`；显式 `$smarter-memory`（或问运维类问题触发 `$smarter-memory-ops`）；看 `/mcp` |
+| Codex 不调用记忆工具 | skill 未被发现或 MCP 未加载 | `doctor` 查 `mcp`/`skill`；显式 `$smarter-memory`（按需读取 Skill 内 `references/` 分册）；看 `/mcp` |
 
 ## 卸载清单
 
-1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity|claude`）：移除受管 SessionStart hook、MCP 块、用户级 `~/.codex/AGENTS.md` 与 `~/.claude/CLAUDE.md` 托管块、双 skill、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin，按 manifest 精确还原；预先存在或被用户修改的文件与独立安装的 Skill 会保留/还原。
+1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity|claude`）：移除受管 SessionStart hook、MCP 块、用户级 `~/.codex/AGENTS.md` 与 `~/.claude/CLAUDE.md` 托管块、单一 Skill（含 `references/` 分册）、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin，按 manifest 精确还原；预先存在或被用户修改的文件与独立安装的 Skill 会保留/还原。
 2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）；项目 `.gitignore` 中忽略 `.smemory/` 的规则保留，如需恢复可手动移除。
 3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；如全局安装则 `npm uninstall -g smarter-memory`（或 `npm unlink -g smarter-memory`）。

@@ -10,7 +10,7 @@ import {
 } from './activation';
 import { antigravityPluginDir } from './adapters/antigravity';
 import { claudePluginDir } from './adapters/claude';
-import { skillTargetPath } from './adapters/codex';
+import { skillBundleRelPaths, skillTargetPath } from './adapters/codex';
 import type { HarnessId, ManualStep } from './adapters/types';
 import { resolveCodexProvider } from './codex-config';
 import type { AppConfig } from './config';
@@ -963,36 +963,28 @@ function buildStatusView(cfg: AppConfig, ctx: DraftContext): SetupStatusView {
 function hostFiles(cfg: AppConfig): Record<HarnessId, Record<keyof HarnessModules, string[]>> {
   const claudePlugin = claudePluginDir(cfg.claudeHome);
   const agyPlugin = antigravityPluginDir(cfg.geminiHome);
+  const skillRels = skillBundleRelPaths('smarter-memory');
   return {
     codex: {
       guidance: [path.join(cfg.codexHome, 'AGENTS.md')],
       mcp: [path.join(cfg.codexHome, 'config.toml')],
       hook: [path.join(cfg.codexHome, 'hooks.json')],
       dreaming: [],
-      skill: [
-        skillTargetPath(cfg, {}, 'smarter-memory'),
-        skillTargetPath(cfg, {}, 'smarter-memory-ops'),
-      ],
+      skill: skillRels.map((rel) => skillTargetPath(cfg, {}, 'smarter-memory', rel)),
     },
     claude: {
       guidance: [path.join(cfg.claudeHome, 'CLAUDE.md')],
       mcp: [path.join(claudePlugin, '.mcp.json')],
       hook: [path.join(claudePlugin, 'hooks', 'hooks.json')],
       dreaming: [],
-      skill: [
-        path.join(claudePlugin, 'skills', 'smarter-memory', 'SKILL.md'),
-        path.join(claudePlugin, 'skills', 'smarter-memory-ops', 'SKILL.md'),
-      ],
+      skill: skillRels.map((rel) => path.join(claudePlugin, 'skills', 'smarter-memory', rel)),
     },
     antigravity: {
       guidance: [path.join(agyPlugin, 'rules', 'AGENTS.md')],
       mcp: [path.join(agyPlugin, 'mcp_config.json')],
       hook: [path.join(agyPlugin, 'hooks.json')],
       dreaming: [],
-      skill: [
-        path.join(agyPlugin, 'skills', 'smarter-memory', 'SKILL.md'),
-        path.join(agyPlugin, 'skills', 'smarter-memory-ops', 'SKILL.md'),
-      ],
+      skill: skillRels.map((rel) => path.join(agyPlugin, 'skills', 'smarter-memory', rel)),
     },
   };
 }
@@ -1108,7 +1100,7 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       id: 'skill',
       label: 'Skill',
       description: '在所选宿主安装一份带参考资料的 Skill。',
-      impact: '在宿主 skill 目录写入受管 Skill 文件，便于 Agent 使用同一套决策。',
+      impact: '在宿主 skill 目录写入一份带 references/ 资料的受管 Skill，便于 Agent 使用同一套决策。',
       disabled_behavior: 'CLI 可独立使用；预先独立安装的 Skill 与本次受管文件区分处理。',
       default: true,
       host_files: {

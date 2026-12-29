@@ -86,7 +86,7 @@ export interface OpsAction {
 
 export const OPS_ACTIONS: OpsAction[] = [
   { id: 'init_config', label: '写出 / 修复项目配置（config.yaml）', desc: '不存在时写入默认 9 页预设；已存在则保留你的修改' },
-  { id: 'install', label: '安装 / 修复 Codex SessionStart hook、MCP 与 skill', desc: '幂等写入 hooks.json / config.toml / 两个 skill，可卸载还原' },
+  { id: 'install', label: '安装 / 修复 Codex SessionStart hook、MCP 与 skill', desc: '幂等写入 hooks.json / config.toml / 带参考资料的 Skill，可卸载还原' },
   { id: 'reonboard', label: '重新运行首次引导（可对当前项目重新冷启）', desc: '只重置引导标记，不清空记忆；冷启幂等，已沉淀会话自动跳过' },
   { id: 'clear', label: '清空当前项目记忆', desc: '删除当前项目的条目、修订与会话沉淀记录（不可恢复）', danger: true, confirm: 'yes' },
   { id: 'toggle_disable', label: '停用 / 启用插件', desc: '停用后 Hook 静默、MCP 报错、daemon 退出；启用即恢复' },
