@@ -11,7 +11,7 @@ import {
   buildReconcilePrompt,
   SYSTEM_EXTRACT,
 } from '../llm/prompts';
-import { isUsageUnknown, LLMRunner } from '../llm/runner';
+import { isUsageUnknown, LLMRequest, LLMResult, LLMRunner } from '../llm/runner';
 
 export interface DepositOp {
   op: 'create' | 'update' | 'invalidate';
@@ -52,20 +52,11 @@ export interface DepositCtx {
   config: MemoryConfig;
 }
 
-/** Call the runner and record precise token/latency metering into the metrics table. */
-export async function callLLM(
-  store: Store,
-  runner: LLMRunner,
-  projectKey: string | null,
-  req: Parameters<LLMRunner['run']>[0],
-): Promise<{ json: unknown; tokens_in: number; tokens_out: number; latency_ms: number; channel: string }> {
-  const res = await runner.run(req);
-  const tokensIn = res.usage.input_tokens ?? 0;
-  const tokensOut = res.usage.output_tokens ?? 0;
+function recordLLMMetric(store: Store, projectKey: string | null, req: LLMRequest, res: LLMResult): void {
   store.addMetric('llm_call', {
     project_key: projectKey,
-    tokens_in: tokensIn,
-    tokens_out: tokensOut,
+    tokens_in: res.usage.input_tokens ?? 0,
+    tokens_out: res.usage.output_tokens ?? 0,
     latency_ms: res.duration_ms,
     detail: {
       purpose: req.purpose,
@@ -76,12 +67,148 @@ export async function callLLM(
       ...(res.usage.thinking_tokens !== undefined ? { thinking_tokens: res.usage.thinking_tokens } : {}),
     },
   });
+}
+
+async function invokeLLM(
+  runner: LLMRunner,
+  req: LLMRequest,
+  meter?: ExtractCallMeter,
+): Promise<LLMResult> {
+  const res = await runner.run(req);
+  if (meter) recordLLMMetric(meter.store, meter.projectKey, req, res);
+  return res;
+}
+
+/** Call the runner and record precise token/latency metering into the metrics table. */
+export async function callLLM(
+  store: Store,
+  runner: LLMRunner,
+  projectKey: string | null,
+  req: Parameters<LLMRunner['run']>[0],
+): Promise<{ json: unknown; tokens_in: number; tokens_out: number; latency_ms: number; channel: string }> {
+  const res = await invokeLLM(runner, req, { store, projectKey });
   return {
     json: res.json,
-    tokens_in: tokensIn,
-    tokens_out: tokensOut,
+    tokens_in: res.usage.input_tokens ?? 0,
+    tokens_out: res.usage.output_tokens ?? 0,
     latency_ms: res.duration_ms,
     channel: res.channel,
+  };
+}
+
+/** Optional metrics sink; trial omits it so no project storage is touched. */
+export interface ExtractCallMeter {
+  store: Store;
+  projectKey: string | null;
+}
+
+export interface ExtractCallResult {
+  ops: DepositOp[];
+  /** Provider-reported usage; null means unknown (never coerced to zero). */
+  tokens_in: number | null;
+  tokens_out: number | null;
+  usage_unknown: boolean;
+  latency_ms: number;
+  channel: string;
+  model?: string;
+  prompt: string;
+}
+
+export interface ExtractBatchCallResult {
+  opsByPage: Record<string, DepositOp[]>;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  usage_unknown: boolean;
+  latency_ms: number;
+  channel: string;
+  model?: string;
+  prompt: string;
+}
+
+/**
+ * Single-page extraction shared by formal generation and trial: builds the same prompt/schema and
+ * validates operations, without reconcile or apply. Callers decide whether metrics are recorded.
+ */
+export async function extractPageOps(
+  runner: LLMRunner,
+  config: MemoryConfig,
+  page: PageDef,
+  existing: ItemRecord[],
+  factPack: string,
+  meter?: ExtractCallMeter,
+): Promise<ExtractCallResult> {
+  const limits = configLimits(config);
+  const schema = buildOpsSchema(page);
+  const prompt = buildExtractPrompt({ page, existing, factPack, config });
+  const res = await invokeLLM(
+    runner,
+    {
+      purpose: 'deposit_extract',
+      system: SYSTEM_EXTRACT,
+      prompt,
+      outputSchema: schema,
+      context: {
+        kind: 'l1_extract',
+        page,
+        existing,
+        factPack,
+        limits,
+      },
+    },
+    meter,
+  );
+  return {
+    ops: validateOps(res.json, page, limits),
+    tokens_in: res.usage.input_tokens,
+    tokens_out: res.usage.output_tokens,
+    usage_unknown: isUsageUnknown(res.usage),
+    latency_ms: res.duration_ms,
+    channel: res.channel,
+    model: res.model,
+    prompt,
+  };
+}
+
+/**
+ * Batched extraction shared by formal generation and trial: one model call across multiple
+ * signaled pages. Token usage is partitioned later by callers that build per-page traces.
+ */
+export async function extractBatchPageOps(
+  runner: LLMRunner,
+  config: MemoryConfig,
+  pages: PageDef[],
+  existingByPage: Record<string, ItemRecord[]>,
+  factPack: string,
+  meter?: ExtractCallMeter,
+): Promise<ExtractBatchCallResult> {
+  const limits = configLimits(config);
+  const schema = buildBatchOpsSchema(pages);
+  const prompt = buildBatchExtractPrompt({ pages, existingByPage, factPack, config });
+  const res = await invokeLLM(
+    runner,
+    {
+      purpose: 'deposit_extract',
+      system: SYSTEM_EXTRACT,
+      prompt,
+      outputSchema: schema,
+      context: {
+        kind: 'l1_batch_extract',
+        pages: pages.map((page) => ({ page, existing: existingByPage[page.id] ?? [] })),
+        factPack,
+        limits,
+      },
+    },
+    meter,
+  );
+  return {
+    opsByPage: validateOpsByPage(res.json, pages, limits),
+    tokens_in: res.usage.input_tokens,
+    tokens_out: res.usage.output_tokens,
+    usage_unknown: isUsageUnknown(res.usage),
+    latency_ms: res.duration_ms,
+    channel: res.channel,
+    model: res.model,
+    prompt,
   };
 }
 
@@ -440,37 +567,27 @@ export async function runPageDag(
     tokens_in: 0,
     tokens_out: 0,
   };
-  const limits = configLimits(ctx.config);
-  const schema = buildOpsSchema(page);
   const existing = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
 
-  // Node 1: extract
-  const extractPrompt = buildExtractPrompt({ page, existing, factPack, config: ctx.config });
-  const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
-    purpose: 'deposit_extract',
-    system: SYSTEM_EXTRACT,
-    prompt: extractPrompt,
-    outputSchema: schema,
-    context: {
-      kind: 'l1_extract',
-      page,
-      existing,
-      factPack,
-      limits,
-    },
+  // Node 1: extract (shared with trial; only formal generation records metrics)
+  const extractRes = await extractPageOps(ctx.runner, ctx.config, page, existing, factPack, {
+    store: ctx.store,
+    projectKey: ctx.projectKey,
   });
-  const ops1 = validateOps(extractRes.json, page, limits);
+  const ops1 = extractRes.ops;
+  const tokensIn = extractRes.tokens_in ?? 0;
+  const tokensOut = extractRes.tokens_out ?? 0;
   trace.nodes.push({
     name: 'extract',
-    tokens_in: extractRes.tokens_in || estimateTokens(extractPrompt),
-    tokens_out: extractRes.tokens_out,
+    tokens_in: tokensIn || estimateTokens(extractRes.prompt),
+    tokens_out: tokensOut,
     latency_ms: extractRes.latency_ms,
     op_count: ops1.length,
   });
   ctx.llmLog.push({
     purpose: 'deposit_extract',
-    tokens_in: extractRes.tokens_in,
-    tokens_out: extractRes.tokens_out,
+    tokens_in: tokensIn,
+    tokens_out: tokensOut,
     latency_ms: extractRes.latency_ms,
     channel: extractRes.channel,
   });
@@ -493,39 +610,26 @@ export async function runBatchPageDags(
   if (items.length === 1) {
     return [await runPageDag(ctx, items[0].page, factPack, items[0].evidenceCount)];
   }
-  const limits = configLimits(ctx.config);
   const pages = items.map((it) => it.page);
   const existingByPage: Record<string, ItemRecord[]> = {};
   for (const page of pages) {
     existingByPage[page.id] = ctx.store.listItems(ctx.projectKey, { page: page.id, includeInvalidated: true });
   }
 
-  const schema = buildBatchOpsSchema(pages);
-  const extractPrompt = buildBatchExtractPrompt({
+  const extractRes = await extractBatchPageOps(
+    ctx.runner,
+    ctx.config,
     pages,
     existingByPage,
     factPack,
-    config: ctx.config,
-  });
-  const extractRes = await callLLM(ctx.store, ctx.runner, ctx.projectKey, {
-    purpose: 'deposit_extract',
-    system: SYSTEM_EXTRACT,
-    prompt: extractPrompt,
-    outputSchema: schema,
-    context: {
-      kind: 'l1_batch_extract',
-      pages: pages.map((page) => ({ page, existing: existingByPage[page.id] ?? [] })),
-      factPack,
-      limits,
-    },
-  });
-  const opsByPage = validateOpsByPage(extractRes.json, pages, limits);
-  const totalIn = extractRes.tokens_in || estimateTokens(extractPrompt);
-  const totalOut = extractRes.tokens_out;
+    { store: ctx.store, projectKey: ctx.projectKey },
+  );
+  const totalIn = (extractRes.tokens_in ?? 0) || estimateTokens(extractRes.prompt);
+  const totalOut = extractRes.tokens_out ?? 0;
   ctx.llmLog.push({
     purpose: 'deposit_extract',
-    tokens_in: extractRes.tokens_in,
-    tokens_out: extractRes.tokens_out,
+    tokens_in: extractRes.tokens_in ?? 0,
+    tokens_out: extractRes.tokens_out ?? 0,
     latency_ms: extractRes.latency_ms,
     channel: extractRes.channel,
   });
@@ -533,7 +637,7 @@ export async function runBatchPageDags(
   const traces: PageTrace[] = [];
   for (let i = 0; i < items.length; i++) {
     const { page, evidenceCount } = items[i];
-    const ops1 = opsByPage[page.id] ?? [];
+    const ops1 = extractRes.opsByPage[page.id] ?? [];
     const trace: PageTrace = {
       page: page.id,
       signal_active: true,
