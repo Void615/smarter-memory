@@ -14,6 +14,7 @@ import { defaultMemoryConfig } from '../src/memory-config';
 import { resolveProject } from '../src/project-resolver';
 import { TranscriptEvents } from '../src/session-reader';
 import { Store } from '../src/store/store';
+import { sessionKeyOf } from '../src/session-key';
 import { ItemRecord, MemoryConfig } from '../src/types';
 import { sha256 } from '../src/util';
 import { cleanupSandbox, makeSandbox } from './helpers';
@@ -179,7 +180,7 @@ test('engine: normalizes transcript_full.jsonl to sibling transcript.jsonl to av
     kind: 'deposit',
   });
   assert.equal(first.sessions_processed, 1);
-  assert.equal(store.hasSessionHash('conv-1', sha256(fs.readFileSync(compactPath))), true);
+  assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'conv-1' }), sha256(fs.readFileSync(compactPath))), true);
 
   // Subsequent bootstrap scanning transcript.jsonl hits the exact same hash and skips.
   const second = await depositSessions(store, runner, cfg, {
@@ -200,7 +201,7 @@ test('engine: normalizes transcript_full.jsonl to sibling transcript.jsonl to av
     kind: 'deposit',
   });
   assert.equal(third.sessions_processed, 1);
-  assert.equal(store.hasSessionHash('conv-2', sha256(fs.readFileSync(soloFull))), true);
+  assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'conv-2' }), sha256(fs.readFileSync(soloFull))), true);
 
   store.close();
   cleanupSandbox(sb);
@@ -266,7 +267,7 @@ test('mergeFields: replaces on update, deduplicates/avoids mechanical stacking o
     project.project_key,
     page,
     [{ op: 'update', item_id: created.id, fields: { status: '已完成' } }],
-    { source: 'deposit', sessionIds: ['s1'], field_max: 400 },
+    { source: 'deposit', sessionKeys: [sessionKeyOf({ session_id: 's1' })], sessionId: 's1', field_max: 400 },
   );
   assert.equal(store.getItem(created.id)?.fields.status, '已完成');
   store.close();
@@ -370,7 +371,7 @@ test('batch extract: merges all signaled pages into 1 call, meters accurately, a
   assert.equal(failed.totals.errors, signaled.length);
   assert.equal(failed.note, 'all_pages_failed');
   assert.ok(signaled.every((p) => p.error?.includes('rate limit 429')));
-  assert.equal(store.hasSessionHash('batch-fail', sha256(fs.readFileSync(sessionPath2))), false);
+  assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'batch-fail' }), sha256(fs.readFileSync(sessionPath2))), false);
 
   store.close();
   cleanupSandbox(sb);

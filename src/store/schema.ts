@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -41,13 +41,16 @@ CREATE TABLE IF NOT EXISTS revisions (
   after_json TEXT,
   reason TEXT,
   session_id TEXT,
+  session_keys TEXT NOT NULL DEFAULT '[]',
   source TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_revisions_item ON revisions(item_id, id);
 
 CREATE TABLE IF NOT EXISTS sessions (
-  session_id TEXT PRIMARY KEY,
+  session_key TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  source_key TEXT NOT NULL,
   project_key TEXT NOT NULL,
   cwd TEXT,
   transcript_path TEXT,
@@ -56,6 +59,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   first_deposited_at INTEGER NOT NULL,
   last_deposited_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_key);
 
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -157,7 +157,10 @@ export interface RevisionRecord {
   before_json: string | null;
   after_json: string | null;
   reason: string | null;
+  /** Single precise session reference (host-native ID) only when exactly one session authored the change. */
   session_id: string | null;
+  /** Source-qualified session keys of all candidate sessions in the batch that produced this revision. */
+  session_keys: string[];
   source: string;
   created_at: number;
 }
@@ -170,6 +173,8 @@ export interface ResolvedProject {
 
 export interface ResolvedSession {
   session_id: string;
+  /** Source identity (harness + projectId) when known; absent for legacy callers without source metadata. */
+  sourceKey?: string;
   transcript_path: string;
   cwd?: string;
   recency?: number;

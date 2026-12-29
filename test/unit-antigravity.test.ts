@@ -17,6 +17,7 @@ import { killProcessTree } from '../src/platform';
 import { listRecentSessions, projectKeyForRoot, resolveProject } from '../src/project-resolver';
 import { readTranscript } from '../src/session-reader';
 import { Store } from '../src/store/store';
+import { sessionKeyOf } from '../src/session-key';
 import {
   cleanupSandbox,
   HOOK_JS,
@@ -591,7 +592,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
   // Session hash must NOT be recorded so retrying once LLM recovers works.
   const rawHash = fs.readFileSync(sessionPath);
   const { sha256 } = await import('../src/util');
-  assert.equal(store.hasSessionHash('sess-fail-1', sha256(rawHash)), false);
+  assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'sess-fail-1' }), sha256(rawHash)), false);
 
   // Metrics must distinguish extract:error from extract:skipped and preserve error text.
   const dbCheck = new DatabaseSync(cfg.dbPath, { readOnly: true });
@@ -618,7 +619,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
     assert.ok(recent.jobs[0].result.pages.some((p: any) => p.error && p.error.includes('401 unauthorized')));
     const metrics = await rawRequest<{ job_errors: number }>(cfg.socketPath, 'metrics', {});
     assert.ok(metrics.job_errors >= 1);
-    assert.equal(store.hasSessionHash('sess-fail-1', sha256(rawHash)), false);
+    assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'sess-fail-1' }), sha256(rawHash)), false);
   } finally {
     // Close server without process.exit so test runner finishes cleanly.
     (daemon as any).shuttingDown = true;
@@ -677,7 +678,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
   assert.equal(partialSummary.totals.errors, 1);
   assert.notEqual(partialSummary.note, 'all_pages_failed');
   assert.ok(partialSummary.pages.some((p) => p.error?.includes('single page timeout')));
-  assert.equal(store.hasSessionHash('sess-fail-1', sha256(rawHash)), true);
+  assert.equal(store.hasSessionHash(sessionKeyOf({ session_id: 'sess-fail-1' }), sha256(rawHash)), true);
 
   store.close();
   cleanupSandbox(sb);

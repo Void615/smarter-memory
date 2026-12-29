@@ -44,7 +44,10 @@ export interface DepositCtx {
   runner: LLMRunner;
   projectKey: string;
   source: 'bootstrap' | 'deposit';
-  sessionIds: string[];
+  /** Source-qualified keys of all sessions in this batch (batch provenance). */
+  sessionKeys: string[];
+  /** Single precise host session ID; null when the batch spans multiple sessions. */
+  sessionId: string | null;
   llmLog: LLMCallRecord[];
   config: MemoryConfig;
 }
@@ -167,10 +170,11 @@ export function applyOps(
   projectKey: string,
   page: PageDef,
   ops: DepositOp[],
-  opts: { source: string; sessionIds: string[]; reason?: string; field_max: number },
+  opts: { source: string; sessionKeys: string[]; sessionId?: string | null; reason?: string; field_max: number },
 ): ApplyStats {
   const stats: ApplyStats = { created: 0, updated: 0, invalidated: 0, skipped: 0, guards: [] };
-  const sessionId = opts.sessionIds[0] ?? null;
+  const sessionId = opts.sessionId ?? null;
+  const sessionKeys = opts.sessionKeys;
 
   for (const op of ops) {
     if (op.op === 'create') {
@@ -206,6 +210,7 @@ export function applyOps(
           action: 'merge',
           reason: op.reason ?? 'duplicate title merge',
           session_id: sessionId,
+          session_keys: sessionKeys,
         });
         stats.updated++;
         continue;
@@ -219,6 +224,7 @@ export function applyOps(
         source: opts.source,
         reason: op.reason ?? opts.reason,
         session_id: sessionId,
+        session_keys: sessionKeys,
       });
       stats.created++;
       continue;
@@ -249,6 +255,7 @@ export function applyOps(
         action: 'update',
         reason: op.reason ?? opts.reason,
         session_id: sessionId,
+        session_keys: sessionKeys,
       });
       stats.updated++;
       continue;
@@ -277,6 +284,7 @@ export function applyOps(
         action: 'invalidate',
         reason: op.reason ?? opts.reason ?? 'invalidated by deposit',
         session_id: sessionId,
+        session_keys: sessionKeys,
       });
       stats.invalidated++;
     }
@@ -358,7 +366,8 @@ async function finishPageDag(
   // Node 3: deterministic apply with anti-rollback guards
   const applied = applyOps(ctx.store, ctx.projectKey, page, ops, {
     source: ctx.source,
-    sessionIds: ctx.sessionIds,
+    sessionKeys: ctx.sessionKeys,
+    sessionId: ctx.sessionId,
     field_max: limits.field_max,
   });
   trace.applied = {

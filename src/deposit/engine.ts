@@ -6,6 +6,7 @@ import { LLMRunner } from '../llm/runner';
 import { readTranscript, type TranscriptEvents } from '../session-reader';
 import { detectPageSignals } from '../signals';
 import { Store } from '../store/store';
+import { sessionKey, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { DepositSummary, MemoryConfig, PageDef, PageTrace, ResolvedSession } from '../types';
 import { clip, sha256 } from '../util';
 import { buildFactPack, FactPack } from './stage1';
@@ -136,9 +137,17 @@ export async function depositSessions(
   }
 
   const packs: FactPack[] = [];
-  const processed: Array<{ session: ResolvedSession; transcriptPath: string; hash: string }> = [];
+  const processed: Array<{
+    session: ResolvedSession;
+    transcriptPath: string;
+    hash: string;
+    key: string;
+    sourceKey: string;
+  }> = [];
 
   for (const session of opts.sessions) {
+    const sourceKey = session.sourceKey ?? UNKNOWN_SOURCE_KEY;
+    const key = sessionKey({ sourceKey, sessionId: session.session_id });
     const transcriptPath = session.transcript_path ? normalizeTranscriptPath(session.transcript_path) : '';
     if (!transcriptPath || !fs.existsSync(transcriptPath)) {
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'transcript_missing' });
@@ -152,7 +161,7 @@ export async function depositSessions(
       continue;
     }
     const hash = sha256(raw);
-    if (store.hasSessionHash(session.session_id, hash)) {
+    if (store.hasSessionHash(key, hash)) {
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'already_deposited' });
       store.addMetric('deposit_skipped', {
         project_key: opts.projectKey,
@@ -181,6 +190,7 @@ export async function depositSessions(
       summary.sessions_skipped.push({ session_id: session.session_id, reason: 'low_signal' });
       store.recordSession({
         session_id: session.session_id,
+        source_key: sourceKey,
         project_key: opts.projectKey,
         cwd: session.cwd,
         transcript_path: transcriptPath,
@@ -193,7 +203,7 @@ export async function depositSessions(
       continue;
     }
     packs.push(pack);
-    processed.push({ session, transcriptPath, hash });
+    processed.push({ session, transcriptPath, hash, key, sourceKey });
     summary.stage1.push({
       session_id: session.session_id,
       original_chars: pack.stats.original_chars,
@@ -216,7 +226,8 @@ export async function depositSessions(
     runner,
     projectKey: opts.projectKey,
     source: opts.kind,
-    sessionIds: processed.map((p) => p.session.session_id),
+    sessionKeys: processed.map((p) => p.key),
+    sessionId: processed.length === 1 ? processed[0].session.session_id : null,
     llmLog: [],
     config,
   };
@@ -285,6 +296,7 @@ export async function depositSessions(
     for (const p of processed) {
       store.recordSession({
         session_id: p.session.session_id,
+        source_key: p.sourceKey,
         project_key: opts.projectKey,
         cwd: p.session.cwd,
         transcript_path: p.transcriptPath,
