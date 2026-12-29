@@ -1,5 +1,3 @@
-import * as path from 'node:path';
-
 /**
  * Zero-dependency terminal styling for line-based CLI output.
  * Contract: style helpers are pure wrappers over SGR codes; width helpers measure visible text
@@ -130,18 +128,36 @@ export function middleTruncate(text: string, maxWidth: number): string {
   return `${left}…${right}`;
 }
 
+function underPrefix(child: string, parent: string): number | null {
+  const same =
+    process.platform === 'win32'
+      ? child.toLowerCase() === parent.toLowerCase()
+      : child === parent;
+  if (same) return parent.length;
+  if (
+    child.length > parent.length &&
+    (child[parent.length] === '/' || child[parent.length] === '\\') &&
+    (process.platform === 'win32'
+      ? child.slice(0, parent.length).toLowerCase() === parent.toLowerCase()
+      : child.slice(0, parent.length) === parent)
+  ) {
+    return parent.length;
+  }
+  return null;
+}
+
 export function shortenPath(p: string, roots: { home?: string; cwd?: string }): string {
   const strip = (value: string): string => value.replace(/[\\/]+$/, '');
   const clean = strip(p) || p;
   const home = roots.home ? strip(roots.home) : '';
   if (home.length > 1) {
-    if (clean === home) return '~';
-    if (clean.startsWith(home + path.sep)) return '~' + clean.slice(home.length);
+    const matched = underPrefix(clean, home);
+    if (matched !== null) return '~' + clean.slice(matched);
   }
   const cwd = roots.cwd ? strip(roots.cwd) : '';
   if (cwd) {
-    if (clean === cwd) return '.';
-    if (clean.startsWith(cwd + path.sep)) return '.' + clean.slice(cwd.length);
+    const matched = underPrefix(clean, cwd);
+    if (matched !== null) return '.' + clean.slice(matched);
   }
   return p;
 }

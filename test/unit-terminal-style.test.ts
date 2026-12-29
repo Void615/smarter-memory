@@ -48,6 +48,8 @@ test('shortenPath replaces home and cwd prefixes', () => {
   assert.equal(shortenPath('/tmp/other', { cwd: '/tmp/other' }), '.');
   assert.equal(shortenPath('/tmp/other/sub', { cwd: '/tmp/other' }), './sub');
   assert.equal(shortenPath('/var/data', roots), '/var/data');
+  // Backslash paths are recognized on any platform (Windows users and mixed inputs).
+  assert.equal(shortenPath('C:\\Users\\me\\work\\shop', { home: 'C:\\Users\\me' }), '~\\work\\shop');
 });
 
 test('createTerminalStyle(false) returns plain text', () => {
