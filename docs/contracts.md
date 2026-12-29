@@ -8,7 +8,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | `<projectRoot>/.smemory/config.yaml` | 项目级生成配置（页 / 字段 / 规则 / L2-L3 结构 / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化。旧 `config.json` 已不再读取 |
-| `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
+| `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v3 schema：items / revisions / sessions / jobs / projects / metrics / meta |
 | `<projectRoot>/.smemory/MEMORY.md` | L3 顶层工作雷达（由 `smarter-memory dream` 或后台自动触发单向派生，严格受行数/字符数硬上限约束） |
 | `<projectRoot>/.smemory/wiki/*.md` | L2 主题知识表征（按真实模块/问题域自然涌现，禁止镜像 L1 页 ID，单向派生） |
 | `<projectRoot>/.smemory/PINNED.md` | 可选：人类只写、机器只读的永久置顶背景/红线（作为 Dreaming 最高权威输入，`clear` 绝不删除） |
@@ -84,7 +84,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `use_count` / `last_used_at` | number / number\|null | `memory_search` 命中时累加 |
 | `created_at` / `updated_at` / `invalidated_at` / `invalidated_reason` | number(ms) / string | 时间与作废原因 |
 
-`RevisionRecord`：`id, item_id, project_key, action, before_json, after_json, reason, session_id, source, created_at`。`action ∈ {create, merge, update, invalidate, agent_edit, human_edit}`。
+`RevisionRecord`：`id, item_id, project_key, action, before_json, after_json, reason, session_id, session_keys, source, created_at`。`action ∈ {create, merge, update, invalidate, agent_edit, human_edit}`；`source ∈ {bootstrap, deposit, agent, human, …}`。`session_id` 是单条精确引用：仅当该修订只来自一个会话时写宿主原始 session ID，多会话批次为 `null`；`session_keys` 是该批次的全部候选来源键（来源限定 `sessionKey` 数组，顺序同批次输入），`Store.revisionSources(revisionId)` 返回该数组。旧 schema 迁入的修订保留原始 `session_id`，`session_keys` 为空数组，不归因到任何宿主。
 
 ## 4. CLI（`smarter-memory <command>`）
 
@@ -119,7 +119,7 @@ dream:                                      # 可选，所有字段均有默认�
 - 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`（`--harness antigravity` 且未显式设置 `SMARTER_MEMORY_LLM` 时默认以 `agy` 通道启动 daemon；`--harness claude` 同理默认 `claude`）。
 - **输出**：Codex 与 Claude Code（`--harness claude`）静默无 stdout（Claude Code SessionStart 的 stdout 会被注入上下文）；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open、零注入）。
 - **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
-- daemon 侧 `handleHook`：只认 `SessionStart` → `enqueueJob('catchup', project_key, null, {exclude_session_id, cwd})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`，后台扫描本项目最近 `defaultK` 条历史会话（排除当前刚启动的 `exclude_session_id`）并调用 `depositSessions`（命中 `isLowSignalSession` 的单轮低信号会话 0-LLM 跳过）；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
+- daemon 侧 `handleHook`：只认 `SessionStart` → `enqueueJob('catchup', project_key, null, {exclude_session_key, exclude_session_id, source_key, cwd})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`，后台扫描本项目最近 `defaultK` 条历史会话（按来源限定 `sessionKey` 排除当前刚启动的会话；payload 可带 `source_key`/`sourceKey`，缺省为空来源键 `""`，旧 `exclude_session_id` payload 在重放时按同一规则换算）并调用 `depositSessions`（命中 `isLowSignalSession` 的单轮低信号会话 0-LLM 跳过）；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
 
 ## 6. MCP（stdio，`dist/shell/mcp.js`）
 
@@ -164,7 +164,9 @@ dream:                                      # 可选，所有字段均有默认�
 
 `jobs.payload.result`（job 完成或全页失败时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards, error?}]}`；当全部有信号页均抛错时，不向 `sessions` 写入已沉淀哈希（保留重试能力），且 daemon 将该 job 标为 `status='failed'` 并记入 `job_error` metric 与 `daemon.log`；`recent_jobs` 会把其中 `result` 解析后随 job 一起返回（TUI「生成记录」用它展示逐页 trace 与错误）。
 
-## 8. SQLite schema v2
+## 8. SQLite schema v3
+
+来源限定会话键：`sessionKey(ref) = JSON.stringify([sourceKey, sessionId])`，其中 `sourceKey = JSON.stringify([harness, projectId])`。`sessions.session_key` 主键、并发锁、spool/任务重放中的当前会话排除均使用同一个键；没有来源元数据的旧调用方使用空来源键 `""`，不与任何宿主键相等。`items` 与页查询仍按 `project_key` 隔离，跨宿主共享同一落点知识库。
 
 ```sql
 meta(key PK, value)
@@ -173,15 +175,21 @@ items(id PK, project_key, page, title, fields JSON, status, protection, version,
       last_used_at, created_at, updated_at, invalidated_at, invalidated_reason)
   INDEX idx_items_project_page(project_key, page, status)
 revisions(id PK AUTOINCREMENT, item_id, project_key, action, before_json, after_json,
-          reason, session_id, source, created_at)  INDEX idx_revisions_item(item_id, id)
-sessions(session_id PK, project_key, cwd, transcript_path, transcript_hash,
-         deposit_count, first_deposited_at, last_deposited_at)
+          reason, session_id, session_keys JSON, source, created_at)
+  INDEX idx_revisions_item(item_id, id)
+sessions(session_key PK, session_id, source_key, project_key, cwd, transcript_path,
+         transcript_hash, deposit_count, first_deposited_at, last_deposited_at)
+  INDEX idx_sessions_project(project_key)
 jobs(id PK AUTOINCREMENT, kind, project_key, session_id, payload JSON, status,
      attempts, error, created_at, started_at, finished_at)  INDEX idx_jobs_status(status, id)
 metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_ms, detail JSON, created_at)
 ```
 
-迁移：`meta.schema_version` 存在且 ≠ `2` 时把 `items/revisions/pushes/md_files` 依次改名为 `legacy_v<N>_*`，再建 v2 表；v1 数据不转换。
+迁移：`meta.schema_version` 存在且 ≠ `3` 时按版本处理：
+- `2 → 3`：旧 `sessions` 按原始 session ID 建键，无法可靠映射到来源键，改名为 `legacy_v2_sessions` 并从空进度重建；`revisions` 增加 `session_keys` 列（旧行默认 `[]`，保留原 `session_id`，`revisionSources` 返回 `[]`，不归因到宿主）；items / projects / metrics / jobs 保留。
+- 更早版本（如 v1）：把 `items/revisions/pushes/md_files/sessions/jobs` 依次改名为 `legacy_v<N>_*`，再建 v3 表；v1 数据不转换。
+
+升级影响：旧会话进度被重建，已沉淀的旧会话会按既有守卫重新评估一次（同标题未保护条目走 merge，受保护/已作废条目仍被拦截）；无法从会话恢复人工修改和历史修订。
 
 ## 9. 环境变量
 

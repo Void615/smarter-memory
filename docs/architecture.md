@@ -43,21 +43,22 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.yaml` 无需重启 daemon）；用 `yaml` 的 `parseDocument` 解析并严格校验：缺失 → 内置 9 页预设（`source=default`），合法项目配置 → `source=project`，警告随结果返回，错误 → `ok=false` 阻止生成且 doctor FAIL（不再静默丢弃或回退）；仅存在旧 `config.json` 时拒绝加载并提示迁移。
 - **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页（YAML map 形态）写到 `.smemory/config.yaml`，已存在绝不覆盖；旧 `config.json` 存在时拒绝创建。
 
-## 4. 数据模型（SQLite schema v2）
+## 4. 数据模型（SQLite schema v3）
 
+- **来源限定会话键**（`src/session-key.ts`）：`sessionKey({ sourceKey, sessionId }) = JSON.stringify([sourceKey, sessionId])`，其中 `sourceKey = JSON.stringify([harness, projectId])`。同一宿主内项目与原始会话 ID 唯一确定来源；不同宿主即使同目录、同会话 ID 也得到不同键。会话进度主键、并发锁、spool/任务重放与排除当前会话共用该键；缺少来源元数据的旧调用方使用空来源键 `""`，不归因到具体宿主。条目与页查询仍按 `project_key` 隔离。
 - `items`：`id (itm_<8hex>)`, `project_key`, `page`, `title`, `fields`(JSON `{field: string}`), `status`(active|invalidated), `protection`(0/1/2), `version`, `use_count`, `last_used_at`, `created_at`, `updated_at`, `invalidated_at`, `invalidated_reason`。
-- `revisions`：每次变更一行（`action`: `create|merge|update|invalidate|agent_edit|human_edit`；`source`: `bootstrap|deposit|agent|human|...`；`session_id`；`before_json/after_json`；`reason`）。
-- `sessions`：已沉淀会话（`transcript_hash` 幂等，`deposit_count`）。
+- `revisions`：每次变更一行（`action`: `create|merge|update|invalidate|agent_edit|human_edit`；`source`: `bootstrap|deposit|agent|human|...`；`session_id` 单条精确引用，仅批次只含一个会话时写宿主原始 ID；`session_keys` 该批次全部候选来源键 JSON 数组；`before_json/after_json`；`reason`）。`Store.revisionSources(revisionId)` 返回 `session_keys`。
+- `sessions`：已沉淀会话进度，主键 `session_key`，并保留 `session_id`、`source_key`、`project_key`、`transcript_hash`（幂等）、`deposit_count`。
 - `jobs`：生成与整合任务队列（kind=`deposit` / `dream`；queued/running/done/failed；payload 含参数与 result 摘要）。
 - `projects`：`project_key/name/roots`。
 - `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|dream|job_error|mutation|onboarding|clear_project`）+ tokens/latency/detail。
 - `meta`：`schema_version`、`onboarding_*`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_wiki_hash / dream_last_summary`）。
-- **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 2，把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files）后按 v2 新建；v1 数据不自动转换（旧四类内容 != 新结构）。
+- **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 3：v2→v3 把旧 `sessions` 改名为 `legacy_v2_sessions` 并从空进度重建（旧键无法可靠映射来源），`revisions` 增加 `session_keys`（旧行默认 `[]`，保留原 `session_id`，不归因宿主），items/projects/metrics/jobs 保留；更早版本（v1）把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files/sessions/jobs）后按 v3 新建，v1 数据不自动转换。升级后旧会话会按既有守卫重新评估一次。
 
 ## 5. 生成链路（L1）
 
 ```
-SessionStart hook → daemon: enqueueJob(catchup)（同项目去重 queued/running，排除当前会话）
+SessionStart hook → daemon: enqueueJob(catchup)（同项目去重 queued/running，按来源限定 sessionKey 排除当前会话）
           → worker 去抖 debounceMs 后 claim → processJob → depositSessions
 bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目根, mtime desc).slice(k) → depositSessions
 ```
@@ -65,7 +66,7 @@ bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目�
 `depositSessions`（`src/deposit/engine.ts`）：
 
 1. `ensureProjectConfig` + `loadMemoryConfig`。
-2. 逐 session：文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（已沉淀则 `already_deposited` 跳过）→ `readTranscript` → `buildFactPack`（Stage1）。
+2. 逐 session：按 `sessionKey({sourceKey, sessionId})` 定位进度；文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（同一来源键已沉淀则 `already_deposited` 跳过，跨来源同 ID 互不命中）→ `readTranscript` → `buildFactPack`（Stage1）。
 3. 合并 fact packs，`detectPageSignals(config.pages, combinedFactPack)`：按页 `signals` 正则做 0-LLM 门控；不命中或信号为空的页写 `signal_active=false` 的 trace 并跳过（0 LLM）。
 4. 对每个 active 页执行 `runPageDag`（`src/deposit/stage2.ts`）：
    - **extract**：`buildExtractPrompt({page, existing, factPack, config})`，首行 `PAGE: <page.id>`，输出 schema `buildOpsSchema(page)`（`operations[].fields` 只允许页声明的字段）。
@@ -79,7 +80,7 @@ bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目�
      - update/invalidate 受保护目标 → `blocked_protected:<id>`；
      - update/invalidate 已作废目标 → `blocked_resurrect:<id>`；
      - 否则执行并写 revision。
-5. 记录 `sessions`（transcript_hash 幂等）、`deposit` metric（含每页 trace 摘要）；返回 `DepositSummary`（stage1 压缩统计 + 每页 trace：signal/evidence/nodes/applied/guards/tokens + totals）。
+5. 记录 `sessions`（按来源限定 `session_key` 幂等，保留原始 session_id 与 source_key）、`deposit` metric（含每页 trace 摘要）；返回 `DepositSummary`（stage1 压缩统计 + 每页 trace：signal/evidence/nodes/applied/guards/tokens + totals）。`applyOps` 写修订时把批次全部候选键写入 `session_keys`；仅当批次恰含一个会话时写单条精确引用 `session_id`，不再取首个 session 归因。
 
 MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json ... -` 调用，prompt 经 stdin 传入（避开 Windows 命令行长度限制），并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。
 

@@ -12,6 +12,7 @@ import { MockRunner } from '../src/llm/mock-runner';
 import { defaultMemoryConfig } from '../src/memory-config';
 import { resolveProject } from '../src/project-resolver';
 import { Store } from '../src/store/store';
+import { sessionKeyOf } from '../src/session-key';
 import { cleanupSandbox, makeSandbox, writeSession } from './helpers';
 
 test('cost-control: effort resolution & usage cache/thinking parsing for agy and codex runners', () => {
@@ -87,7 +88,10 @@ test('cost-control: 0-LLM low-signal gate skips trivial sessions and keeps subst
     assert.equal(summary.sessions_processed, 0);
     assert.equal(summary.totals.llm_calls, 0);
     assert.deepEqual(summary.sessions_skipped, [{ session_id: 'sess-trivial', reason: 'low_signal' }]);
-    assert.ok(store.getSession('sess-trivial'), 'low-signal session hash recorded so future catchups skip immediately');
+    assert.ok(
+      store.getSession(sessionKeyOf({ session_id: 'sess-trivial' })),
+      'low-signal session hash recorded so future catchups skip immediately',
+    );
 
     // A single-turn session WITH a convention still passes the gate and deposits.
     const rulePath = writeSession(sb, {

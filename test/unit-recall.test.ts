@@ -239,7 +239,7 @@ test('recall + store: page catalog, in-page search ranking, edit guards, merge a
   }
 });
 
-test('store: schema v1 databases are migrated aside and v2 tables are created', () => {
+test('store: schema v1 databases are migrated aside and current tables are created', () => {
   const root = tmpProject();
   const dbFile = path.join(root, 'memory.db');
   const old = new DatabaseSync(dbFile);
@@ -249,7 +249,7 @@ test('store: schema v1 databases are migrated aside and v2 tables are created', 
 
   const store = new Store(dbFile);
   try {
-    assert.equal(store.getMeta('schema_version'), '2');
+    assert.equal(store.getMeta('schema_version'), '3');
     const item = store.createItem({ project_key: 'pk', page: 'nav', title: 't', fields: { area: 'a' }, source: 'test' });
     assert.equal(item.page, 'nav');
     assert.deepEqual(item.fields, { area: 'a' });

@@ -11,7 +11,26 @@ import {
   RevisionRecord,
   SourceInfo,
 } from '../types';
+import { sessionKey, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { ensureDir, nowMs, randomId, safeJsonParse } from '../util';
+
+export interface SessionRecord {
+  session_key: string;
+  session_id: string;
+  source_key: string;
+  project_key: string;
+  cwd: string | null;
+  transcript_path: string | null;
+  transcript_hash: string | null;
+  deposit_count: number;
+  first_deposited_at: number;
+  last_deposited_at: number;
+}
+
+function parseSessionKeys(raw: unknown): string[] {
+  const parsed = typeof raw === 'string' ? safeJsonParse<unknown>(raw) : raw;
+  return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+}
 
 export interface JobRecord {
   id: number;
@@ -38,6 +57,7 @@ export interface CreateItemInput {
   source: string;
   reason?: string;
   session_id?: string | null;
+  session_keys?: string[];
   action?: string;
 }
 
@@ -52,14 +72,40 @@ export class Store {
     this.migrate();
   }
 
+  private columnExists(table: string, column: string): boolean {
+    try {
+      const rows = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      return rows.some((r) => r.name === column);
+    } catch {
+      return false;
+    }
+  }
+
   private migrate(): void {
     const hasMeta = Boolean(
       this.db.prepare(`SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'meta'`).get(),
     );
     const current = hasMeta ? this.getMeta('schema_version') : null;
-    if (current && current !== String(SCHEMA_VERSION)) {
-      // Older schema (v1: category/content/triggers): keep a renamed copy, then start the v2 tables fresh.
-      for (const t of ['items', 'revisions', 'pushes', 'md_files']) {
+    if (current === '2') {
+      // v2 sessions were keyed by raw host ID and cannot be mapped to a source key: keep them aside
+      // and rebuild progress. Items and revision history remain intact.
+      if (!this.columnExists('sessions', 'session_key')) {
+        try {
+          this.db.exec('ALTER TABLE sessions RENAME TO legacy_v2_sessions');
+        } catch {
+          /* table may not exist */
+        }
+      }
+      if (this.columnExists('revisions', 'session_keys') === false) {
+        try {
+          this.db.exec(`ALTER TABLE revisions ADD COLUMN session_keys TEXT NOT NULL DEFAULT '[]'`);
+        } catch {
+          /* table may not exist */
+        }
+      }
+    } else if (current && current !== String(SCHEMA_VERSION)) {
+      // Older schema (v1: category/content/triggers): keep renamed copies, then start fresh.
+      for (const t of ['items', 'revisions', 'pushes', 'md_files', 'sessions', 'jobs']) {
         try {
           this.db.exec(`ALTER TABLE ${t} RENAME TO legacy_v${current}_${t}`);
         } catch {
@@ -205,6 +251,7 @@ export class Store {
       after: item,
       reason: input.reason ?? null,
       session_id: input.session_id ?? null,
+      session_keys: input.session_keys ?? [],
       source: input.source,
     });
     return item;
@@ -243,6 +290,7 @@ export class Store {
       invalidated_at?: number | null;
       bumpVersion?: boolean;
       session_id?: string | null;
+      session_keys?: string[];
       source: string;
       action: string;
       reason?: string | null;
@@ -288,6 +336,7 @@ export class Store {
       after,
       reason: patch.reason ?? null,
       session_id: patch.session_id ?? null,
+      session_keys: patch.session_keys ?? [],
       source: patch.source,
     });
     return after;
@@ -327,12 +376,13 @@ export class Store {
     after: ItemRecord | null;
     reason: string | null;
     session_id: string | null;
+    session_keys?: string[];
     source: string;
   }): void {
     this.db
       .prepare(
-        `INSERT INTO revisions(item_id, project_key, action, before_json, after_json, reason, session_id, source, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO revisions(item_id, project_key, action, before_json, after_json, reason, session_id, session_keys, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.item_id,
@@ -342,6 +392,7 @@ export class Store {
         input.after ? JSON.stringify(input.after) : null,
         input.reason,
         input.session_id,
+        JSON.stringify(input.session_keys ?? []),
         input.source,
         nowMs(),
       );
@@ -351,7 +402,15 @@ export class Store {
     const rows = this.db
       .prepare('SELECT * FROM revisions WHERE item_id = ? ORDER BY id ASC')
       .all(itemId) as any[];
-    return rows.map((r) => ({ ...r }));
+    return rows.map((r) => ({ ...r, session_keys: parseSessionKeys(r.session_keys) }));
+  }
+
+  /** Source-qualified session keys of every candidate session in the batch that produced this revision. */
+  revisionSources(revisionId: number): string[] {
+    const row = this.db.prepare('SELECT session_keys FROM revisions WHERE id = ?').get(revisionId) as
+      | { session_keys: string }
+      | undefined;
+    return row ? parseSessionKeys(row.session_keys) : [];
   }
 
   latestSource(itemId: string): SourceInfo {
@@ -371,29 +430,31 @@ export class Store {
   }
 
   // ------------------------------------------------------------ sessions
-  getSession(sessionId: string): {
-    session_id: string;
-    project_key: string;
-    transcript_hash: string | null;
-    deposit_count: number;
-  } | null {
-    const row = this.db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sessionId) as any;
+  getSession(sessionKey: string): SessionRecord | null {
+    const row = this.db.prepare('SELECT * FROM sessions WHERE session_key = ?').get(sessionKey) as
+      | SessionRecord
+      | undefined;
     return row ? { ...row } : null;
   }
 
   recordSession(input: {
     session_id: string;
+    source_key?: string;
     project_key: string;
     cwd?: string;
     transcript_path?: string;
     transcript_hash: string;
   }): void {
     const now = nowMs();
+    const sourceKey = input.source_key ?? UNKNOWN_SOURCE_KEY;
+    const key = sessionKey({ sourceKey, sessionId: input.session_id });
     this.db
       .prepare(
-        `INSERT INTO sessions(session_id, project_key, cwd, transcript_path, transcript_hash, deposit_count, first_deposited_at, last_deposited_at)
-         VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET
+        `INSERT INTO sessions(session_key, session_id, source_key, project_key, cwd, transcript_path, transcript_hash, deposit_count, first_deposited_at, last_deposited_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(session_key) DO UPDATE SET
+           session_id = excluded.session_id,
+           source_key = excluded.source_key,
            project_key = excluded.project_key,
            cwd = excluded.cwd,
            transcript_path = excluded.transcript_path,
@@ -402,7 +463,9 @@ export class Store {
            last_deposited_at = excluded.last_deposited_at`,
       )
       .run(
+        key,
         input.session_id,
+        sourceKey,
         input.project_key,
         input.cwd ?? null,
         input.transcript_path ?? null,
@@ -412,10 +475,10 @@ export class Store {
       );
   }
 
-  hasSessionHash(sessionId: string, hash: string): boolean {
+  hasSessionHash(sessionKey: string, hash: string): boolean {
     const row = this.db
-      .prepare('SELECT 1 AS ok FROM sessions WHERE session_id = ? AND transcript_hash = ?')
-      .get(sessionId, hash) as { ok: number } | undefined;
+      .prepare('SELECT 1 AS ok FROM sessions WHERE session_key = ? AND transcript_hash = ?')
+      .get(sessionKey, hash) as { ok: number } | undefined;
     return !!row;
   }
 

@@ -10,11 +10,18 @@ import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesResult, StatusResult } from '../protocol';
 import { editItem, listPageCatalog, searchPage } from '../recall';
+import { sessionKey, sessionKeyOf, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { fileExists, JobRecord, Store } from '../store/store';
 import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
 import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
 import { VERSION } from '../version';
 import { LLMRunner } from '../llm/runner';
+
+function sourceKeyFromPayload(payload: Record<string, unknown>): string {
+  if (typeof payload.source_key === 'string') return payload.source_key;
+  if (typeof payload.sourceKey === 'string') return payload.sourceKey;
+  return UNKNOWN_SOURCE_KEY;
+}
 
 export class DaemonServer {
   private server: net.Server | null = null;
@@ -239,9 +246,9 @@ export class DaemonServer {
     }
   }
 
-  /** Serialize concurrent bootstrap / background deposit work targeting the same session_id(s). */
-  private async withSessionLocks<T>(sessionIds: string[], fn: () => Promise<T>): Promise<T> {
-    const unique = [...new Set(sessionIds.filter(Boolean))].sort();
+  /** Serialize concurrent bootstrap / background deposit work targeting the same source-qualified session key(s). */
+  private async withSessionLocks<T>(sessionKeys: string[], fn: () => Promise<T>): Promise<T> {
+    const unique = [...new Set(sessionKeys.filter(Boolean))].sort();
     if (unique.length === 0) return fn();
 
     const prevWaits: Promise<void>[] = [];
@@ -294,8 +301,12 @@ export class DaemonServer {
     let outcome: HookOutcome = { hit: false };
 
     if (event === 'SessionStart') {
+      const sourceKey = sourceKeyFromPayload(params);
+      const excludeSessionKey = sessionId ? sessionKey({ sourceKey, sessionId }) : null;
       const enqueued = this.store.enqueueJob('catchup', project.project_key, null, {
+        exclude_session_key: excludeSessionKey,
         exclude_session_id: sessionId ?? null,
+        source_key: sourceKey,
         cwd,
       });
       if (enqueued) this.lastEnqueueAt = nowMs();
@@ -416,7 +427,7 @@ export class DaemonServer {
       cwd: s.cwd ?? null,
       transcript_path: s.transcript_path,
       recency: s.recency ?? null,
-      already_deposited: Boolean(this.store.getSession(s.session_id)),
+      already_deposited: Boolean(this.store.getSession(sessionKeyOf(s))),
     }));
     const counts = this.store.pageCounts(project.project_key);
     const existingActive = Object.values(counts).reduce((a, c) => a + c.active, 0);
@@ -472,7 +483,7 @@ export class DaemonServer {
       ? listRecentSessions(project, Number.MAX_SAFE_INTEGER, this.cfg).filter((s) => s.session_id === sessionId)
       : listRecentSessions(project, k, this.cfg);
     const summary = await this.withSessionLocks(
-      sessions.map((s) => s.session_id),
+      sessions.map((s) => sessionKeyOf(s)),
       () =>
         depositSessions(this.store, this.runner, this.cfg, {
           projectKey: project.project_key,
@@ -740,8 +751,14 @@ export class DaemonServer {
           typeof payload.exclude_session_id === 'string' && payload.exclude_session_id
             ? payload.exclude_session_id
             : undefined;
+        const excludeKey =
+          typeof payload.exclude_session_key === 'string' && payload.exclude_session_key
+            ? payload.exclude_session_key
+            : excludeId
+              ? sessionKey({ sourceKey: sourceKeyFromPayload(payload), sessionId: excludeId })
+              : null;
         sessions = listRecentSessions(project, this.cfg.defaultK, this.cfg).filter(
-          (s) => !excludeId || s.session_id !== excludeId,
+          (s) => !excludeKey || sessionKeyOf(s) !== excludeKey,
         );
       } else {
         const sessionId = typeof payload.session_id === 'string' ? payload.session_id : job.session_id;
@@ -750,13 +767,14 @@ export class DaemonServer {
         sessions = [
           {
             session_id: sessionId,
+            sourceKey: sourceKeyFromPayload(payload),
             transcript_path: transcriptPath,
             cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
           },
         ];
       }
       const summary = await this.withSessionLocks(
-        sessions.map((s) => s.session_id),
+        sessions.map((s) => sessionKeyOf(s)),
         () =>
           depositSessions(this.store, this.runner, this.cfg, {
             projectKey: project.project_key,
@@ -843,8 +861,11 @@ export class DaemonServer {
       const sessionId = typeof payload.session_id === 'string' ? payload.session_id : null;
       try {
         const project = this.resolveProjectFromParams(payload);
+        const sourceKey = sourceKeyFromPayload(payload);
         const enq = this.store.enqueueJob('catchup', project.project_key, null, {
+          exclude_session_key: sessionId ? sessionKey({ sourceKey, sessionId }) : null,
           exclude_session_id: sessionId,
+          source_key: sourceKey,
           cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
         });
         if (enq) {
