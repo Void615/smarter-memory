@@ -28,7 +28,7 @@ import { dreamLimits, findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
 import { listRecentSessions, resolveProject } from '../project-resolver';
 import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesResult, StatusResult } from '../protocol';
-import { editItem, listPageCatalog, searchPage } from '../recall';
+import { addItem, editItem, listPageCatalog, searchPage } from '../recall';
 import { selectSessions, type SelectionPointer, type SelectionSettings, type SelectedSession, type SkippedSession } from '../selection';
 import { sessionKey, sessionKeyOf, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { loadSettings } from '../settings';
@@ -272,6 +272,8 @@ export class DaemonServer {
           return this.handlePages();
         case 'memory_search':
           return this.handleSearch(params);
+        case 'memory_add':
+          return this.handleAdd(params);
         case 'memory_edit':
           return this.handleEdit(params);
         case 'list_items':
@@ -1107,6 +1109,24 @@ export class DaemonServer {
     const limit = params.limit !== undefined ? Number(params.limit) : undefined;
     const loaded = this.config();
     return searchPage(this.store, loaded.config, project.project_key, page, query, Number.isFinite(limit) ? limit : undefined);
+  }
+
+  // ------------------------------------------------------------------- add
+  private handleAdd(params: Record<string, unknown>): unknown {
+    const project = this.resolveProjectFromParams(params);
+    const page = typeof params.page === 'string' ? params.page.trim() : '';
+    if (!page) throw Object.assign(new Error('page is required'), { code: 'INVALID_ARGUMENT' });
+    const loaded = this.config();
+    const item = addItem(this.store, loaded.config, project.project_key, {
+      page,
+      title: typeof params.title === 'string' ? params.title : undefined,
+      fields:
+        params.fields && typeof params.fields === 'object' && !Array.isArray(params.fields)
+          ? (params.fields as Record<string, string>)
+          : undefined,
+      reason: typeof params.reason === 'string' ? params.reason : undefined,
+    });
+    return { item, protection: item.protection };
   }
 
   // ------------------------------------------------------------------ edit

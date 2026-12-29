@@ -5,11 +5,12 @@
 ## [Unreleased]
 
 ### Added
+- **主动记忆 `memory_add`**：新增第四个 MCP 工具与 daemon RPC `memory_add({page, title, fields, reason?, cwd?})`，按目标页校验标题与声明字段并复用 `limits` 与 `create` 修订；新条目固定 `protection=1`、`source=agent`，其他宿主可立即查询，自动沉淀不能同名合并、更新或作废；同页同名（含已作废）返回 `conflict` 与已有 ID，不隐式覆盖或复活。同步更新召回指引、双 Skill 与文档；`npm test` 108/108。
 - **Claude Code 适配器（`src/adapters/claude.ts`）**：安装为 skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`（静默 `SessionStart`）、`.mcp.json`、双 Skill），自动加载、删目录即卸载；另向 `~/.claude/CLAUDE.md` 写入可逆浅召回托管块；`uninstall` 按 manifest 哈希只删未修改文件。
 - **Claude Code transcript 与会话发现**：独立 `parseClaudeTranscript` 解析 Anthropic `message.content`（`text`/`tool_use`/`tool_result`）并跳过 `attachment`/`queue-operation`/`system` 等噪声、`isSidechain` 与 `isMeta`；会话扫描 `<claudeHome>/projects/*/*.jsonl`，按记录内 `cwd` 归项目，跳过 `subagents/`。
 - **`ClaudeRunner`（`claude -p`）**：`--output-format json --json-schema ... --no-session-persistence --strict-mcp-config --disable-slash-commands`，prompt 经 stdin；不使用 `--bare` 以保留 OAuth/keychain 认证；子进程剥离 `CLAUDECODE` 等嵌套标记并设 `SMARTER_MEMORY_INTERNAL=1`。`SMARTER_MEMORY_LLM` 新增 `claude`，`auto` 顺序为 `codex → agy → claude`。
 - **CLI / 环境变量**：`--target codex|antigravity|claude|all|auto`、`--claude-home DIR`、`SMARTER_MEMORY_CLAUDE_HOME` / `_BIN` / `_MODEL` / `_TIMEOUT_MS`；`doctor` 新增 `claude_binary` / `claude_plugin` / `claude_md`。
-- **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 104/104。
+- **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 108/108。
 
 ### Changed
 - **项目配置改为 `.smemory/config.yaml`（breaking）**：`pages` / `fields` 使用 map，支持 `dream.l3.sections`（含唯一 `kind: wiki_index`）与 `dream.l2.guidance`；引入 `yaml` 运行时依赖。`resolveMemoryConfig` 严格校验——warning（未知 key、越界夹取、非法正则）不阻止生成，error（YAML/重复 key/类型/非法页字段/非法 sections）阻止生成并让 `doctor` FAIL；旧 `config.json` 不再读取，仅存在旧文件时拒绝加载与创建。

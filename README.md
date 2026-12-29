@@ -19,7 +19,7 @@
 | **分层记忆架构（L1 账本 + L2/L3 Dreaming 已落地）** | 不同层级角色、形态、粒度各司其职：L1 SQLite 负责高保真、长尾检索、热度统计与防回滚锁；L2 专题 Markdown（`.smemory/wiki/*.md`）与 L3 有界 `MEMORY.md` 由低频后台 Dreaming 单向整合，以 L1 锁与作废黑名单作护栏，兼顾“全局心智”与“长尾不丢” |
 | **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.yaml`，生成用的页定义/字段、JSON Schema、字段校验、0-LLM 信号门控与 L2/L3 章节结构全部单一来源派生（默认提示词为随包分发的源码文本模板）；改配置即时生效，无需重启 daemon |
 | **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `SessionStart` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
-| **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
+| **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`）、`memory_add` 按用户明确要求新增受保护条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
 | **本地存储、复用已有模型配置** | 复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地网关/provider）或 `agy -p`，离线可切 `mock`；原生支持 macOS / Linux（Unix Socket）与 Windows（Named Pipe、PowerShell Hook、stdin 传 prompt、MSIX Codex Desktop 自动发现）；配套 TUI 四步引导与 `smarter-memory-ops` 运维 SOP |
 
 ---
@@ -135,7 +135,7 @@ smarter-memory uninstall [--target all]                # 精确还原宿主配�
 
 ```text
 Codex / Antigravity / Claude Code SessionStart Hook ─► hook.js（只入队，Fail-open）─┐
-Codex / Antigravity / Claude Code MCP (stdio) ─► mcp.js（3 工具 + 浅引导）─┼─► 单项目 Daemon（Unix Socket / Windows Named Pipe，懒启动，空闲 60s 退出）
+Codex / Antigravity / Claude Code MCP (stdio) ─► mcp.js（4 工具 + 浅引导）─┼─► 单项目 Daemon（Unix Socket / Windows Named Pipe，懒启动，空闲 60s 退出）
 CLI / TUI（薄客户端）───────────► cli.js / tui                 ─┘        │
                                                                          ▼
   <project>/.smemory/
@@ -147,7 +147,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
     └── wiki/*.md   [Unreleased] L2 主题知识表征（Dreaming 跨页综合，禁止镜像 L1 页）
 
   L1 生成：SessionStart 异步捞取历史会话 → Stage1 压缩 → 低信号门控 + 合并抽取 → applyOps 防回滚守卫
-  L1 召回：同源浅引导 → memory_pages（页目录）→ memory_search（页内 0-LLM 词法）→ memory_edit（只编辑）
+  L1 召回：同源浅引导 → memory_pages（页目录）→ memory_search（页内 0-LLM 词法）→ memory_add（主动新增）/ memory_edit（只编辑）
   LLM 通道：codex exec（stdin 传参，复用本地 provider） / agy -p / claude -p / mock
 ```
 
@@ -175,7 +175,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 
 | 里程碑 | 状态 | 内容 |
 | --- | --- | --- |
-| **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_edit` 只编辑与确定性防回滚守卫 |
+| **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_add` 主动新增与 `memory_edit` 只编辑、确定性防回滚守卫 |
 | **[统一接入与会话生成](docs/superpowers/specs/2026-12-29-onboarding-design.md)** | 已定稿，待实现 | 裸命令与单一 Skill 共用引导，按 Agent 选择来源，共用一个模型，新增直接 API 和主动记忆。[查看开发任务](docs/superpowers/plans/2026-12-29-onboarding.md) |
 | **TUI 与双 Agent Skill** | ✅ 已落地 | 四步首次引导、左树右内容四入口、行内编辑与跨页汇总检索；`smarter-memory`（使用）+ `smarter-memory-ops`（从零到 Ready 运维 SOP） |
 | **多宿主适配与同源浅引导** | ✅ 已落地（Claude Code 在 `[Unreleased]`） | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin + Claude Code skills-directory plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` / `ClaudeRunner` |
@@ -185,7 +185,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 | **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
-- `npm test` **105/105 通过**（17 个单测文件 89 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
+- `npm test` **108/108 通过**（18 个单测文件 92 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
 - Windows 11 真机实测通过（MSIX `codex.exe` + 自定义本地网关全链路多轮沉淀、召回、编辑与防回滚）；
 - POSIX 离线演示 `bash scripts/demo.sh`、评测烟测 `npm run eval:smoke`（13/13）与评测单测 `npm run eval:test`（35/35）通过。
 
@@ -217,7 +217,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 ```bash
 npm install
 npm run build
-npm test            # 105 项：17 个单测文件（89 项）+ e2e.test.ts（16 步），约 6–15s
+npm test            # 108 项：18 个单测文件（92 项）+ e2e.test.ts（16 步），约 6–15s
 bash scripts/demo.sh # POSIX 离线演示
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

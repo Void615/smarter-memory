@@ -52,6 +52,30 @@ const TOOLS = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
+    name: 'memory_add',
+    description:
+      'Add a new protected memory item when the user explicitly asks to remember a project fact. ' +
+      'Validates page, title and fields against the current project config; if an item with the same title already exists on that page (including invalidated), returns a conflict with its item id instead of overwriting or resurrecting it — use memory_search / memory_edit to handle the existing item. ' +
+      'The new item is fixed to protection=1 and source=agent, immediately searchable from other hosts, and later automatic deposits cannot overwrite or invalidate it.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['page', 'title', 'fields'],
+      properties: {
+        page: { type: 'string', description: 'Page id from memory_pages (e.g. convention, preference, environment).' },
+        title: { type: 'string', description: 'Item title (≤ config limits.title_max).' },
+        fields: {
+          type: 'object',
+          description: 'Business fields for the page; keys must be declared on the target page (see memory_pages), values must be strings.',
+          additionalProperties: { type: 'string' },
+        },
+        reason: { type: 'string', description: 'Why this memory is added (recorded in revision history).' },
+        cwd: CWD_PROP,
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: 'memory_edit',
     description:
       'Edit an existing active memory item after verifying it against the current code or user instructions (feedback tool). ' +
@@ -312,6 +336,23 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
       'memory_search',
       { page, query, limit: args.limit, cwd: cfg.projectRoot },
       { timeoutMs: 60_000, autoStart: true, waitMs: 3_000 },
+    );
+    return toolText(JSON.stringify(res, null, 2));
+  }
+
+  if (name === 'memory_add') {
+    const page = typeof args.page === 'string' ? args.page.trim() : '';
+    const title = typeof args.title === 'string' ? args.title : '';
+    if (!page) return toolText('page is required (call memory_pages to see available pages)', true);
+    if (!title.trim()) return toolText('title is required', true);
+    if (!args.fields || typeof args.fields !== 'object' || Array.isArray(args.fields)) {
+      return toolText('fields is required (object mapping page field names to strings)', true);
+    }
+    const res = await callDaemon<Record<string, unknown>>(
+      cfg,
+      'memory_add',
+      { page, title, fields: args.fields, reason: args.reason, cwd: cfg.projectRoot },
+      { timeoutMs: 30_000, autoStart: true, waitMs: 3_000 },
     );
     return toolText(JSON.stringify(res, null, 2));
   }

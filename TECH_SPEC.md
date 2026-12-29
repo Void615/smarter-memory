@@ -35,7 +35,7 @@ flowchart TB
 
     subgraph Daemon["3. 单项目 Local Daemon（Unix Socket / Windows Named Pipe · 空闲 60s 退出）"]
         IPC["IPC Server & RPC Router"]
-        L1R["L1 召回与反馈引擎 (0-LLM)<br/>页目录 / 页内词法打分 / 只编辑校验"]
+        L1R["L1 召回与反馈引擎 (0-LLM)<br/>页目录 / 页内词法打分 / 新增与编辑校验"]
         L1W["L1 异步沉淀引擎<br/>去抖队列 → Stage1 压缩 → 按页信号门控 → extract/reconcile → applyOps 守卫"]
         DRM["L2/L3 Dreaming 引擎（规划）<br/>低频异步整合 · 消歧/跨页综合/晋升沉降 · L1 护栏校验"]
         LLM["LLMRunner 抽象<br/>CodexRunner (stdin) / AgyRunner / MockRunner"]
@@ -91,9 +91,10 @@ flowchart TB
 
 ### 3.4 L1 召回、反馈与同源浅引导（`src/recall.ts`、`src/shell/mcp.ts`、`src/recall-instructions.ts`）
 - **同源浅召回引导**：`RECALL_INSTRUCTIONS` 一处定义，同步投递至 MCP `initialize.instructions`、Codex `~/.codex/AGENTS.md` 托管块与 Antigravity `rules/AGENTS.md`。
-- **MCP 3 工具（含标准 `annotations`）**：
+- **MCP 4 工具（含标准 `annotations`）**：
   - `memory_pages`（`readOnlyHint: true`）：返回各页用途、声明字段与 active 条数；
   - `memory_search(page, query, limit?)`（`readOnlyHint: true`）：指定页内 0-LLM 词法打分（ASCII 词 + CJK 二元组），命中即累加 `use_count` 与 `last_used_at`；
+  - `memory_add(page, title, fields, reason?)`（`readOnlyHint: false, destructiveHint: false`）：用户明确要求记住时新增受保护条目，校验页/字段/长度上限，同页同名（含已作废）返回 `conflict` 与已有 ID，固定 `protection=1`、`source=agent`；
   - `memory_edit(id, title?, fields?, reason?)`（`readOnlyHint: false, destructiveHint: false`）：只编辑已有 active 条目，字段严格校验，`actor=agent` 升为 `protection=1`（CLI/TUI `actor=human` 为 `2`）。
 
 ### 3.5 LLMRunner 隔离与本地通道复用（`src/llm/`）
@@ -109,7 +110,7 @@ flowchart TB
 
 ## 4. L2 / L3 Dreaming 整合层（Phase 1–2 已在 `[Unreleased]` 实现）
 
-> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 `SCHEMA_VERSION = 2` 与 MCP 3 工具不变。
+> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 `SCHEMA_VERSION = 2` 与 MCP 4 工具不变。
 
 ### 4.1 产物目录布局
 在 `<project>/.smemory/` 内维护 Markdown 表征资产，与 L1 数据库解耦：
@@ -155,7 +156,7 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 105 项全绿（17 个单测文件 89 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 108 项全绿（18 个单测文件 92 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。
 

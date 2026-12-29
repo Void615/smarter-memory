@@ -85,12 +85,13 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 - **同源浅召回引导**（`RECALL_INSTRUCTIONS`）：同步写入 MCP `initialize.instructions`、Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块（可用 `--no-agents-md` 关闭）、Antigravity Plugin `rules/AGENTS.md` 以及 Claude Code `~/.claude/CLAUDE.md` 托管块。
 - **两步 0-LLM 召回**：Agent 先调 `memory_pages` 看页目录（每页用途、业务字段、active 条数，跳过 0 条页），再调 `memory_search(page, query)` 做页内词法检索（毫秒级、零 LLM 消耗，带 `readOnlyHint` 等标准 MCP annotations 降低审批打扰）。
 
-### F4. 只编辑反馈（`memory_edit`）
+### F4. 反馈与主动新增（`memory_edit` / `memory_add`）
 - Agent 核对当前代码或用户指令后，若发现既有记忆不准确/过时，通过 `memory_edit(id, title?, fields?, reason?)` 就地修正。
-- 严格收敛权限：**只允许编辑已有 `active` 条目的标题和声明字段**，不提供新增、删除或直接作废入口；`invalidated` 条目拒绝编辑。
+- 用户明确要求记住某条项目事实时，先用 `memory_search` 查找，已有则纠偏，没有则通过 `memory_add(page, title, fields, reason?)` 新增受保护条目（固定 `protection=1`、`source=agent`）；同页同名（含已作废）返回冲突与已有 ID，不隐式覆盖或复活。
+- 严格收敛权限：**`memory_edit` 只允许编辑已有 `active` 条目的标题和声明字段**；`memory_add` 只允许按有效页与声明字段新增；不提供删除或直接作废入口，`invalidated` 条目拒绝编辑。
 
 ### F5. 确定性防回滚与全链路溯源
-- **保护级别只升不降**：自动生成为 `0`，Agent `memory_edit` 升为 `1`，人工 CLI / TUI `edit` 升为 `2`。
+- **保护级别只升不降**：自动生成为 `0`，Agent `memory_edit` / `memory_add` 为 `1`，人工 CLI / TUI `edit` 升为 `2`。
 - **代码级守卫（`applyOps`）**：自动沉淀不得覆盖或作废 `protection >= 1` 条目（`blocked_protected`），不得复活 `invalidated` 条目（`blocked_resurrect`），无保护同名 `create` 自动降级为 `merge`；所有守卫命中写入 `jobs` trace 可观测。
 - **全量修订账本**：每次创建、合并、更新、作废、Agent 编辑、人工编辑均记录前后快照、动作、来源与 `session_id` 到 `revisions`。
 
@@ -111,7 +112,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 ## 4. L2 / L3 Markdown 表征与 Dreaming（Phase 1–2 已在 `[Unreleased]` 实现）
 
-> 本节描述的 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 自然涌现专题 + 后台低频自动触发 + 同源浅召回指引）** 均已在未发版分支实现，不新增任何 MCP 工具（保持 `memory_pages` / `memory_search` / `memory_edit` 3 工具）。
+> 本节描述的 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 自然涌现专题 + 后台低频自动触发 + 同源浅召回指引）** 均已在未发版分支实现，MCP 工具保持为 `memory_pages` / `memory_search` / `memory_add` / `memory_edit` 4 个。
 
 ### 4.1 产物定位与边界
 1. **L3 顶层工作雷达：`<project>/.smemory/MEMORY.md`（Phase 1 已实现）**
@@ -150,7 +151,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 | **部署与归属** | 单机、个人开发者、项目内 `.smemory/` 隔离存储 | 云端同步、多人团队知识库、跨设备托管、遥测上报 |
 | **宿主与平台** | Codex + Antigravity + Claude Code 共享项目记忆；macOS / Linux / Windows 原生运行 | 强绑单一宿主；依赖 WSL 或 C++ 原生编译模块 |
 | **存储与呈现** | L1 SQLite 结构化事实账本（已落地）+ L2/L3 单向 Dreaming Markdown 表征（开发分支） | L1 条目到 Markdown 的 1:1 投影与 HTML 注释双向回填 |
-| **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
+| **召回与写入** | 同源浅引导 + 0-LLM 页目录/页内检索 + `memory_add` 主动新增 + `memory_edit` 只编辑 + L2/L3 渐进读取（规划） | 无节制全量注入、复杂向量检索/外部 Embedding 服务、开放随意新增/删除条目的写工具 |
 | **侵入性边界** | 用户级可逆安装与精确卸载（manifest 快照） | 修改项目源码、Git 历史、`.gitignore` 或项目内 `AGENTS.md`；强制关闭宿主原生记忆 |
 
 ---
