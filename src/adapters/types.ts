@@ -163,6 +163,19 @@ export interface ClaudeInstallStatus {
   claudeMdInstalled: boolean;
 }
 
+/** Session metadata read from a harness's local index or transcript header (header only, never the full transcript). */
+export interface HarnessSessionRef {
+  /** Native project identifier when the host exposes one; otherwise the canonical workspace path. */
+  projectId: string;
+  /** Canonical local workspace path used to resolve where project memory lands. */
+  workspace: string;
+  sessionId: string;
+  /** Transcript path. */
+  path: string;
+  /** Last activity time in epoch ms from file metadata or the harness index. */
+  lastActiveMs: number;
+}
+
 export interface ParsedHookInput {
   harness: HarnessId;
   event: HookEvent;
@@ -178,6 +191,8 @@ export interface HarnessAdapter {
   parseHookInput(eventArg: string, rawInput: Record<string, unknown>): ParsedHookInput | null;
   formatHookOutput(event: HookEvent): string;
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[];
+  /** Read-only project/session discovery from local index or transcript headers; never creates files or starts daemons. */
+  listSessionRefs(cfg: AppConfig): HarnessSessionRef[];
   canParseTranscript(firstRecord: unknown): boolean;
   parseTranscript(raw: string): TranscriptEvents;
   collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string }): DoctorCheck[];

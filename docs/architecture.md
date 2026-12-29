@@ -25,7 +25,8 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
      memory_search / memory_edit)
 ```
 
-- **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、doctor 自检与 LLM Runner）。
+- **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、只读来源发现 `listSessionRefs`、doctor 自检与 LLM Runner）。
+- **discovery**（`src/discovery.ts`）：只读来源发现。`discover(harness, sinceMs?)` 按宿主读取本地索引或会话头（Codex `session_meta.cwd`、Claude 会话头 `cwd`、Antigravity `conversation_summaries.db` 的 workspace URI），以 `(harness, projectId)` 分组（无原生项目标识时 `projectId` 取宿主内规范工作区路径），生成 `sourceKey = JSON.stringify([harness, projectId])`；不同宿主即使落点相同也分开返回，不按物理目录合并。窗口默认滚动 7×24 小时且严格排除 `lastActiveMs <= sinceMs`（刚满 7 天排除），项目与会话均按最近活动倒序。`discoverWorkspace(harness, workspace)` 用于手动指定工作区，允许 `sessions` 为空。只读：不创建项目文件、不启动 daemon、不解析完整对话。
 - **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
@@ -34,7 +35,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 
 ## 3. 进程与文件模型
 
-- **项目根**：`findProjectRoot(cwd, excludeDir)` 从 cwd 向上找已存在的 `.smemory/`（跳过全局 `SMARTER_MEMORY_HOME`），否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。
+- **项目根**：`findProjectRoot(cwd, excludeDir)` 从 cwd 向上找已存在的 `.smemory/`（跳过全局 `SMARTER_MEMORY_HOME`），否则 cwd 本身。`project_key = p_ + sha1(root).slice(0,10)`。发现层通过 `resolveLandingRoot(workspace, excludeDir)` 仅在确定绝对工作区路径时复用该规则得到 `SourceProject.root`，不改变来源身份 `projectId`。
 - **daemon 实例**：每个项目根一个；POSIX 使用 Unix Socket `os.tmpdir()/sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>.sock`，Windows 使用 Named Pipe `\\.\pipe\sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
 - **跨平台原语**（`src/platform.ts`）：封装 `isWindows`、IPC 端点/清理/权限、`normalizePathKey`（Windows 下小写规范化路径以对齐盘符与大小写差异）、`resolveCodexBin`（Windows 上未在 `PATH` 找到 `codex` 时探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，支持 `Get-AppxPackage` 回退）、`spawnCli`/`execCliSync`（Windows `.cmd`/`.bat` 包装与 `windowsHide: true`）与 `killProcessTree`（Windows 使用 `taskkill /T /F`）。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
