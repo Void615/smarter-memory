@@ -12,7 +12,7 @@
 ## Development & Verification
 
 - Keep changes minimal and run `npm test` before committing.
-- **Registry-agnostic lockfile**: `.npmrc` sets `omit-lockfile-registry-resolved=true` so `package-lock.json` carries no registry `resolved` URLs; npm resolves them from each environment's configured registry. Do not commit `resolved` fields pointing at mirrors (e.g. `bnpm.byted.org` / `registry.npmmirror.com`).
+- **Public registry pin**: project `.npmrc` pins `registry=https://registry.npmjs.org/`; `package-lock.json` `resolved` URLs must point to public npm (never commit internal/mirror hosts such as `bnpm.byted.org` / `registry.npmmirror.com`).
 - Check `docs/maintenance.md` for doc-sync mappings when changing external contracts or CLI/MCP/Hook behavior.
 
 ## Project Memory (`.smemory/`) Commit Policy
