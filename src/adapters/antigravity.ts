@@ -17,22 +17,29 @@ import {
   type ReadTranscriptOptions,
   type TranscriptEvents,
 } from '../session-reader';
-import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
+import type { HarnessModules, HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
 import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
 import { VERSION } from '../version';
 import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
 import {
   BUNDLED_SKILL_NAMES,
   SKILL_MARKER,
+  moduleState,
+  resolveModuleFlags,
   type AntigravityInstallResult,
   type AntigravityInstallStatus,
   type AntigravityManifestFile,
+  type AntigravityManifestRecord,
   type AntigravityUninstallResult,
   type HarnessAdapter,
   type HarnessInstallOptions,
+  type HarnessInstallPlan,
   type HarnessSessionRef,
+  type HostModule,
   type InstallManifest,
+  type ManualStep,
   type ParsedHookInput,
+  type PlannedChange,
 } from './types';
 
 export const AGY_PLUGIN_NAME = 'smarter-memory';
@@ -47,7 +54,19 @@ function resolveGeminiHome(cfg: AppConfig, opts: HarnessInstallOptions): string 
   return path.resolve(opts.geminiHome || manifest?.antigravity?.geminiHome || cfg.geminiHome);
 }
 
-function buildPluginFiles(): Record<string, string> {
+export function antigravityPluginModuleFor(relPath: string): HostModule | 'core' {
+  if (relPath === 'plugin.json') return 'core';
+  if (relPath === 'hooks.json') return 'hook';
+  if (relPath === 'mcp_config.json') return 'mcp';
+  if (relPath === 'rules/AGENTS.md') return 'guidance';
+  if (relPath.startsWith('skills/')) return 'skill';
+  return 'core';
+}
+
+export function antigravityPluginFiles(modules?: Partial<HarnessModules>): Record<string, string> {
+  const mods = resolveModuleFlags(modules);
+  const anyActive = mods.hook || mods.mcp || mods.guidance || mods.skill;
+  if (!anyActive) return {};
   const nodeBin = process.execPath;
   const hookJs = hookBridgePath();
   const mcpJs = mcpBridgePath();
@@ -61,7 +80,9 @@ function buildPluginFiles(): Record<string, string> {
         null,
         2,
       ) + '\n',
-    'hooks.json':
+  };
+  if (mods.hook) {
+    files['hooks.json'] =
       JSON.stringify(
         {
           [AGY_PLUGIN_NAME]: {
@@ -76,8 +97,10 @@ function buildPluginFiles(): Record<string, string> {
         },
         null,
         2,
-      ) + '\n',
-    'mcp_config.json':
+      ) + '\n';
+  }
+  if (mods.mcp) {
+    files['mcp_config.json'] =
       JSON.stringify(
         {
           mcpServers: {
@@ -89,14 +112,29 @@ function buildPluginFiles(): Record<string, string> {
         },
         null,
         2,
-      ) + '\n',
-    'rules/AGENTS.md': renderPluginRuleFile(),
-  };
-  for (const name of BUNDLED_SKILL_NAMES) {
-    const src = readSkillSource(name);
-    if (src) files[`skills/${name}/SKILL.md`] = src;
+      ) + '\n';
+  }
+  if (mods.guidance) {
+    files['rules/AGENTS.md'] = renderPluginRuleFile();
+  }
+  if (mods.skill) {
+    for (const name of BUNDLED_SKILL_NAMES) {
+      const src = readSkillSource(name);
+      if (src) files[`skills/${name}/SKILL.md`] = src;
+    }
   }
   return files;
+}
+
+export function antigravityRequiredFiles(modules?: Partial<HarnessModules>): string[] {
+  const mods = resolveModuleFlags(modules);
+  if (!mods.hook && !mods.mcp && !mods.guidance && !mods.skill) return [];
+  const out = ['plugin.json'];
+  if (mods.hook) out.push('hooks.json');
+  if (mods.mcp) out.push('mcp_config.json');
+  if (mods.guidance) out.push('rules/AGENTS.md');
+  if (mods.skill) out.push(...BUNDLED_SKILL_NAMES.map((n) => `skills/${n}/SKILL.md`));
+  return out;
 }
 
 function removeEmptyDirsUpTo(startDir: string, stopAtDir: string): void {
@@ -115,52 +153,114 @@ function removeEmptyDirsUpTo(startDir: string, stopAtDir: string): void {
   }
 }
 
-export function installAntigravity(cfg: AppConfig, opts: HarnessInstallOptions = {}): AntigravityInstallResult {
+export type AntigravityInstallPlan = HarnessInstallPlan<
+  AntigravityInstallResult,
+  AntigravityManifestRecord
+>;
+
+function addPruneAncestors(pruneDirs: string[], fromDir: string, stop: string): void {
+  const stopKey = normalizePathKey(stop);
+  let cur = path.resolve(fromDir);
+  for (;;) {
+    pruneDirs.push(cur);
+    if (normalizePathKey(cur) === stopKey) break;
+    const parent = path.dirname(cur);
+    if (parent === cur || !isPathWithin(parent, stop)) break;
+    cur = parent;
+  }
+}
+
+export function planAntigravityInstall(
+  cfg: AppConfig,
+  opts: HarnessInstallOptions = {},
+  prevManifest: InstallManifest | null = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null),
+): AntigravityInstallPlan {
+  const modules = resolveModuleFlags(opts.modules);
   const geminiHome = resolveGeminiHome(cfg, opts);
   const pluginDir = antigravityPluginDir(geminiHome);
-  const files = buildPluginFiles();
+  const files = antigravityPluginFiles(modules);
   const relPaths = Object.keys(files);
 
-  if (opts.dryRun) {
-    return {
-      geminiHome,
-      pluginDir,
-      filesWritten: relPaths.map((r) => path.join(pluginDir, r)),
-      dryRun: true,
-      preview: files,
-    };
+  const changes: PlannedChange[] = [];
+  const pruneDirs: string[] = [];
+  const manualSteps: ManualStep[] = [];
+
+  const prevRec = prevManifest?.antigravity;
+  const sameHome = Boolean(prevRec && normalizePathKey(prevRec.geminiHome) === normalizePathKey(geminiHome));
+  const prevFiles = sameHome && prevRec ? prevRec.files ?? [] : [];
+  const desiredRelSet = new Set(relPaths);
+
+  let deletedAny = false;
+  for (const rec of prevFiles) {
+    if (desiredRelSet.has(rec.relPath)) continue;
+    const full = path.join(pluginDir, rec.relPath);
+    if (!fs.existsSync(full)) continue;
+    let current = '';
+    try {
+      current = fs.readFileSync(full, 'utf8');
+    } catch {
+      continue;
+    }
+    const unmodified = rec.hash ? sha256(current) === rec.hash : false;
+    if (unmodified) {
+      changes.push({
+        path: full,
+        action: 'delete',
+        harness: 'antigravity',
+        module: antigravityPluginModuleFor(rec.relPath),
+      });
+      addPruneAncestors(pruneDirs, path.dirname(full), pluginDir);
+      deletedAny = true;
+    }
+    // Modified user files are preserved (and dropped from tracking).
+  }
+  if (deletedAny) {
+    pruneDirs.push(pluginDir);
   }
 
-  ensureDir(pluginDir);
-  ensureDir(cfg.home);
   const tracked: AntigravityManifestFile[] = [];
   const filesWritten: string[] = [];
-  for (const [relPath, content] of Object.entries(files)) {
+  for (const relPath of relPaths) {
+    const content = files[relPath];
     const full = path.join(pluginDir, relPath);
-    ensureDir(path.dirname(full));
-    atomicWriteFileSync(full, content);
+    const existed = fs.existsSync(full);
+    const current = existed ? fs.readFileSync(full, 'utf8') : null;
+    if (current !== content) {
+      changes.push({
+        path: full,
+        action: existed ? 'update' : 'create',
+        harness: 'antigravity',
+        module: antigravityPluginModuleFor(relPath),
+        content,
+      });
+    }
     tracked.push({ relPath, hash: sha256(content) });
     filesWritten.push(full);
   }
 
-  const prevManifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
-  const nextManifest: Record<string, unknown> = prevManifest
-    ? { ...prevManifest }
-    : { version: VERSION, installedAt: nowMs() };
-  nextManifest.antigravity = {
-    geminiHome,
-    pluginDir,
-    files: tracked,
-    installedAt: nowMs(),
-  };
-  atomicWriteFileSync(cfg.manifestPath, JSON.stringify(nextManifest, null, 2) + '\n');
+  const active = modules.hook || modules.mcp || modules.guidance || modules.skill;
+  let manifest: AntigravityManifestRecord | null = null;
+  if (active) {
+    const installedAt =
+      sameHome && prevRec && changes.length === 0 && prevRec.installedAt ? prevRec.installedAt : nowMs();
+    manifest = { geminiHome, pluginDir, files: tracked, installedAt };
+    manualSteps.push({
+      harness: 'antigravity',
+      action: 'reload',
+      instruction: 'Reload/restart Antigravity session to pick up the plugin and MCP tools.',
+    });
+  }
 
-  return {
+  const result: AntigravityInstallResult = {
     geminiHome,
     pluginDir,
     filesWritten,
-    dryRun: false,
+    dryRun: !!opts.dryRun,
   };
+  if (opts.dryRun) {
+    result.preview = files;
+  }
+  return { result, changes, manifest, pruneDirs, manualSteps };
 }
 
 export function uninstallAntigravity(cfg: AppConfig, opts: HarnessInstallOptions = {}): AntigravityUninstallResult {
@@ -218,17 +318,15 @@ export function uninstallAntigravity(cfg: AppConfig, opts: HarnessInstallOptions
   };
 }
 
-export function antigravityInstallStatus(cfg: AppConfig, geminiHome?: string): AntigravityInstallStatus {
+export function antigravityInstallStatus(
+  cfg: AppConfig,
+  geminiHome?: string,
+  modules?: Partial<HarnessModules>,
+): AntigravityInstallStatus {
   const manifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
   const home = path.resolve(geminiHome || manifest?.antigravity?.geminiHome || cfg.geminiHome);
   const pluginDir = antigravityPluginDir(home);
-  const required = [
-    'plugin.json',
-    'hooks.json',
-    'mcp_config.json',
-    'rules/AGENTS.md',
-    ...BUNDLED_SKILL_NAMES.map((n) => `skills/${n}/SKILL.md`),
-  ];
+  const required = antigravityRequiredFiles(modules);
   const presentFiles: string[] = [];
   const missingFiles: string[] = [];
   for (const rel of required) {
@@ -239,7 +337,7 @@ export function antigravityInstallStatus(cfg: AppConfig, geminiHome?: string): A
   return {
     geminiHome: home,
     pluginDir,
-    installed: missingFiles.length === 0,
+    installed: required.length > 0 && missingFiles.length === 0,
     presentFiles,
     missingFiles,
   };
@@ -636,15 +734,48 @@ export const antigravityAdapter: HarnessAdapter = {
           : `agy not runnable (${cfg.agyBin}) — install Antigravity CLI or set SMARTER_MEMORY_LLM=codex|mock`,
     });
 
-    const st = antigravityInstallStatus(cfg, opts?.geminiHome);
-    checks.push({
-      name: 'antigravity_plugin',
-      group: 'install',
-      status: st.installed ? 'PASS' : 'WARN',
-      detail: st.installed
-        ? `plugin installed at ${st.pluginDir} (${st.presentFiles.length} files)`
-        : `missing in ${st.pluginDir}: ${st.missingFiles.join(', ')} (run \`smarter-memory install --target antigravity\`)`,
-    });
+    const settings = opts?.settings;
+    const hookState = moduleState(settings, 'antigravity', 'hook');
+    const mcpState = moduleState(settings, 'antigravity', 'mcp');
+    const guidanceState = moduleState(settings, 'antigravity', 'guidance');
+    const skillState = moduleState(settings, 'antigravity', 'skill');
+    const anyActive =
+      hookState === 'enabled' ||
+      mcpState === 'enabled' ||
+      guidanceState === 'enabled' ||
+      skillState === 'enabled';
+    if (!anyActive && settings) {
+      const selected = settings.sources.includes('antigravity');
+      checks.push({
+        name: 'antigravity_plugin',
+        group: 'install',
+        status: 'SKIP',
+        detail: selected
+          ? 'plugin modules disabled in user settings (intentional)'
+          : 'Antigravity is not selected in user settings (plugin intentionally not installed)',
+      });
+    } else {
+      const activeFlags = {
+        guidance: guidanceState === 'enabled',
+        mcp: mcpState === 'enabled',
+        hook: hookState === 'enabled',
+        dreaming: true,
+        skill: skillState === 'enabled',
+      };
+      const st = antigravityInstallStatus(cfg, opts?.geminiHome, activeFlags);
+      const closed = (['hook', 'mcp', 'guidance', 'skill'] as const).filter(
+        (m) => moduleState(settings, 'antigravity', m) !== 'enabled',
+      );
+      const suffix = closed.length ? ` (closed: ${closed.join(', ')})` : '';
+      checks.push({
+        name: 'antigravity_plugin',
+        group: 'install',
+        status: st.installed ? 'PASS' : 'WARN',
+        detail: st.installed
+          ? `plugin installed at ${st.pluginDir} (${st.presentFiles.length} files)${suffix}`
+          : `missing in ${st.pluginDir}: ${st.missingFiles.join(', ')} (run \`smarter-memory install --target antigravity\`)`,
+      });
+    }
     return checks;
   },
 

@@ -38,6 +38,13 @@ export function renderPluginRuleFile(): string {
   ].join('\n');
 }
 
+/** Upsert the managed guidance block, preserving surrounding user content verbatim. */
+export function withAgentsManagedBlock(text: string): string {
+  const stripped = removeAgentsManagedBlock(text).text.trimEnd();
+  const block = renderAgentsManagedBlock();
+  return stripped.length > 0 ? `${stripped}\n\n${block}\n` : `${block}\n`;
+}
+
 export function removeAgentsManagedBlock(text: string): { text: string; removed: boolean } {
   const start = text.indexOf(AGENTS_BLOCK_START);
   const end = text.indexOf(AGENTS_BLOCK_END);
