@@ -11,7 +11,7 @@ import {
   buildReconcilePrompt,
   SYSTEM_EXTRACT,
 } from '../llm/prompts';
-import { LLMRunner } from '../llm/runner';
+import { isUsageUnknown, LLMRunner } from '../llm/runner';
 
 export interface DepositOp {
   op: 'create' | 'update' | 'invalidate';
@@ -60,23 +60,26 @@ export async function callLLM(
   req: Parameters<LLMRunner['run']>[0],
 ): Promise<{ json: unknown; tokens_in: number; tokens_out: number; latency_ms: number; channel: string }> {
   const res = await runner.run(req);
+  const tokensIn = res.usage.input_tokens ?? 0;
+  const tokensOut = res.usage.output_tokens ?? 0;
   store.addMetric('llm_call', {
     project_key: projectKey,
-    tokens_in: res.usage.input_tokens,
-    tokens_out: res.usage.output_tokens,
+    tokens_in: tokensIn,
+    tokens_out: tokensOut,
     latency_ms: res.duration_ms,
     detail: {
       purpose: req.purpose,
       channel: res.channel,
       model: res.model ?? null,
+      ...(isUsageUnknown(res.usage) ? { usage_unknown: true } : {}),
       ...(res.usage.cache_read_tokens !== undefined ? { cache_read_tokens: res.usage.cache_read_tokens } : {}),
       ...(res.usage.thinking_tokens !== undefined ? { thinking_tokens: res.usage.thinking_tokens } : {}),
     },
   });
   return {
     json: res.json,
-    tokens_in: res.usage.input_tokens,
-    tokens_out: res.usage.output_tokens,
+    tokens_in: tokensIn,
+    tokens_out: tokensOut,
     latency_ms: res.duration_ms,
     channel: res.channel,
   };

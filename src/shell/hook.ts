@@ -90,14 +90,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM
-    ? harness === 'antigravity'
-      ? 'agy'
-      : harness === 'claude'
-        ? 'claude'
-        : undefined
-    : undefined;
-  const cfg = getConfig({ cwd: parsed.payload.cwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
+  const cfg = getConfig({ cwd: parsed.payload.cwd });
   const inPluginOrHome =
     isPathWithin(cfg.projectRoot, antigravityPluginDir(cfg.geminiHome)) ||
     isPathWithin(cfg.projectRoot, claudePluginDir(cfg.claudeHome)) ||

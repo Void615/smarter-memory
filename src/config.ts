@@ -45,6 +45,7 @@ export interface AppConfig {
   agyTimeoutMs: number;
   claudeBin: string;
   claudeTimeoutMs: number;
+  apiTimeoutMs: number;
   defaultK: number;
   searchDefaultLimit: number;
   dreamAuto: boolean;
@@ -140,6 +141,7 @@ export function getConfig(overrides: Partial<AppConfig> & { cwd?: string } = {})
     agyTimeoutMs: envInt('SMARTER_MEMORY_AGY_TIMEOUT_MS', 180_000),
     claudeBin: process.env.SMARTER_MEMORY_CLAUDE_BIN || 'claude',
     claudeTimeoutMs: envInt('SMARTER_MEMORY_CLAUDE_TIMEOUT_MS', 180_000),
+    apiTimeoutMs: envInt('SMARTER_MEMORY_API_TIMEOUT_MS', 180_000),
     defaultK: envInt('SMARTER_MEMORY_K', 5),
     searchDefaultLimit: envInt('SMARTER_MEMORY_SEARCH_LIMIT', 5),
     dreamAuto: envBool('SMARTER_MEMORY_DREAM_AUTO', true),

@@ -53,7 +53,7 @@ smarter-memory pages && smarter-memory list
 ```
 
 - **信任钩子**：运行一次 `codex`，在 `/hooks` 里信任 smarter-memory 的 `SessionStart` 钩子（Codex 硬性要求）；Windows 下安装器会自动使用 PowerShell 语法（`& '...'`），并自动探测 MSIX Codex Desktop 内置的 `codex.exe`。
-- **模型通道**：生成默认走 `codex exec`，复用 `~/.codex/config.toml`（含自定义 `[model_providers.*]` / `openai_base_url`）与 `auth.json`；`doctor` / `status` 显示解析结果；`SMARTER_MEMORY_LLM=mock` 可离线。
+- **模型通道**：生成默认走 `codex exec`，复用 `~/.codex/config.toml`（含自定义 `[model_providers.*]` / `openai_base_url`）与 `auth.json`；也可在用户级 `$SMARTER_MEMORY_HOME/config.yaml` 的 `provider` 选择本机 Codex/Antigravity/Claude 通道或 OpenAI Compatible API（生成与 Dreaming 共用，修改后下一任务生效）；`doctor` / `status` 显示解析结果；`SMARTER_MEMORY_LLM=mock` 可离线。
 - **验收**：
   1. 新会话里让 Codex「用 `memory_pages` 看看项目记忆」→ 返回 9 页目录（用途 / 字段 / 条数）。
   2. 「用 `memory_search` 在 convention 页查 xxx」→ 返回命中条目。
@@ -71,7 +71,7 @@ smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 
 ```
 
 - Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `SessionStart`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
-- 生成通道可选：`SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
+- 触发宿主不决定模型通道：统一使用用户级 `provider`（未配置时回退 `SMARTER_MEMORY_LLM`）；旧模式仍可选 `SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
 
 ## 路径 B3：接入 Claude Code（skills-directory plugin）
 
@@ -82,7 +82,7 @@ smarter-memory doctor --target claude              # 自检 claude 与 plugin �
 ```
 
 - 安装后新开 Claude Code 会话（或执行 `/reload-plugins`）即可加载 hooks、MCP 工具与两个 skill。
-- 生成默认走本机 `claude -p`（未显式设置 `SMARTER_MEMORY_LLM` 时由插件默认采用 `claude` 通道）。
+- Claude Code 会话触发的生成不再按宿主自动切换模型通道；统一使用用户级 `provider`（未配置时回退 `SMARTER_MEMORY_LLM`，默认 `codex`）。
 - 卸载：`smarter-memory uninstall --target claude` 删除未修改的 plugin 文件并剥离 `~/.claude/CLAUDE.md` 托管块；用户改过的文件会保留。
 - 安装后重载/新开 Antigravity 会话即可看到 MCP 工具与 plugin。
 

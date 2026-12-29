@@ -684,7 +684,7 @@ test('deposit: total failure keeps session retryable and marks daemon job failed
   cleanupSandbox(sb);
 });
 
-test('antigravity: SessionStart hook without SMARTER_MEMORY_LLM lazily spawns daemon with llmMode=agy', async () => {
+test('antigravity: SessionStart hook does not switch the daemon model channel based on host', async () => {
   const sb = makeSandbox('agy-default-llm');
   const stubAgy = makeFakeCli(
     sb.root,
@@ -722,7 +722,8 @@ test('antigravity: SessionStart hook without SMARTER_MEMORY_LLM lazily spawns da
   }
   try {
     assert.ok(status, 'daemon should have been lazily started by Antigravity SessionStart hook');
-    assert.equal(status.llm.mode, 'agy');
+    assert.equal(status.llm.mode, 'codex');
+    assert.equal(status.llm.configured_provider.source, 'legacy');
   } finally {
     try {
       await rawRequest(cfg.socketPath, 'shutdown', {}, 800);
