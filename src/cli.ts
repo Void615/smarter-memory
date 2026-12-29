@@ -9,6 +9,7 @@ import type { InstallTarget } from './adapters/types';
 import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { BootstrapResult, StatusResult } from './protocol';
 import { runSetupCli, setupHelp } from './setup-cli';
+import { runSetupTerminal } from './setup-terminal';
 import { DreamResult, ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
 import { runTui } from './tui/app';
@@ -63,6 +64,8 @@ const HELP = `smarter-memory ${VERSION} — structured, project-local memory for
 Usage: smarter-memory <command> [options]
 
 Setup
+  smarter-memory [--cwd DIR]                  First-run step-by-step guide on a TTY; afterwards one-screen project status (non-TTY prints status or guide without blocking)
+  setup [--cwd DIR]                           Re-enter the interactive guide on a TTY to modify configuration (keeps enabled sources incremental)
   setup options|inspect|check|plan|trial|apply [--json] [--cwd DIR]
                                               Noninteractive shared onboarding: choices, read-only state, availability, preview, trial, confirmed apply
   install [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]
@@ -555,6 +558,7 @@ async function cmdDaemon(cfg: AppConfig, p: Parsed): Promise<void> {
 
 async function main(): Promise<void> {
   const parsed = parseArgv(process.argv.slice(2));
+  const bareInvocation = parsed.pos.length === 0 && !flagBool(parsed, 'version');
   const cmd = parsed.pos[0] || (flagBool(parsed, 'version') ? 'version' : 'help');
   const p: Parsed = parsed;
   const cwd = path.resolve(flagStr(p, 'cwd') || process.cwd());
@@ -567,10 +571,35 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (bareInvocation) {
+    process.exitCode = await runSetupTerminal({
+      cfg,
+      entry: 'bare',
+      isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      json: flagBool(p, 'json'),
+      write: (s) => process.stdout.write(s),
+      writeErr: (s) => process.stderr.write(s),
+    });
+    return;
+  }
+
   switch (cmd) {
-    case 'setup':
+    case 'setup': {
+      const hasSub = p.pos.length > 1;
+      const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+      if (!hasSub && interactive && !flagBool(p, 'json')) {
+        process.exitCode = await runSetupTerminal({
+          cfg,
+          entry: 'setup',
+          isTTY: true,
+          write: (s) => process.stdout.write(s),
+          writeErr: (s) => process.stderr.write(s),
+        });
+        return;
+      }
       process.exitCode = await runSetupCli(cfg, p.pos.slice(1), { json: flagBool(p, 'json') });
       return;
+    }
     case 'init':
       cmdInit(cfg, p);
       return;

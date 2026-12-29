@@ -133,6 +133,8 @@ dream:                                      # 可选，所有字段均有默认�
 | `uninstall [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]` | 移除受管配置/Plugin 与 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
 | `doctor [--target codex\|antigravity\|claude\|all\|auto] [--gemini-home DIR] [--claude-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_provider` 等；`llm_provider` 按用户级 `provider` 调用 `checkProvider` 仅做本机配置检查，不发模型请求；自定义 provider 就绪时 `codex_login` 报 PASS；用户设置中主动关闭或未选中的模块报 `SKIP`，应启用但缺失报 `WARN`） | `{checks:[{name,status:PASS\|WARN\|FAIL\|SKIP,detail,group}]}` |
 | `setup options\|inspect\|check\|plan\|trial\|apply` | 非交互统一接入机器接口（T11）：选项/本地状态/可用性/预览/显式试用/确认执行；`--help` 与 `setup <sub> --help` 在任何写操作前返回 | 见 §4.1 |
+| `setup`（无子命令，T12） | TTY 内明确进入交互式重新配置（`src/setup-terminal.ts`）；已启用来源沿增量，不重复冷启；非 TTY 打印 setup 帮助且不读输入 | 无（人类界面；机器接口用上面子命令） |
+| （无子命令，T12 裸命令） | TTY：首次（无设置且无旧安装）进入七阶段行式问答，完成后退出；之后一屏项目状态且不提问。非 TTY：不读取 stdin、不写入、不阻塞，未接入输出引导说明，已接入输出状态；`--json` 输出机器可读状态/引导 | 无（`--json` 输出 `SetupInspect` 或引导说明对象） |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
 | `tui [--cwd DIR] [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1）：四步引导 + 左树右内容（记忆 / 生成记录 / 状态 / 运维） | — |
 | `version` / `help` | 版本 / 帮助 | — |
@@ -158,6 +160,8 @@ dream:                                      # 可选，所有字段均有默认�
 - 缺 Provider 时：`plan.ready=false`（blocker `provider_missing`）、`check.trial_ready=false`、`trial`/`apply` 拒绝执行；取消、仅预览、`options`/`inspect`/`check` 均零文件写入、零模型调用。
 - `--json` 下成功输出 JSON；参数/确认/草稿错误输出 `{ok:false, error:{code, message, stage?}}` 到 stdout，退出码：`INVALID_JSON` / `INVALID_INPUT` / `INVALID_DRAFT` / `CONFIRMATION_REQUIRED` / `PLAN_REQUIRED` / `UNKNOWN_SUBCOMMAND` 为 2；`apply` 未就绪/过期/步骤失败或 `trial.status==='failed'` 为 1；`options`/`inspect`/`check`/`plan` 即使含 blocker 也返回 0；`apply` 成功（含待信任/无历史/无有效内容）为 0。非 `--json` 错误写 stderr。
 - 子命令帮助（`setup --help`、`setup <sub> --help`、`install --help` 等）在任何写操作、daemon 启动或 stdin 读取之前返回。所有输出与诊断只显示 `keyEnv` 变量名及是否配置，不包含密钥值。
+
+**T12 终端问答（`src/setup-terminal.ts`）**：`runSetupTerminal(io)` 只消费 T11 的 `buildSetupOptions` / `inspectSetup` / `checkSetup` / `planSetup` / `trialSetup` / `applySetup` 与用户草稿，不维护第二套选项或影响说明。七阶段为 了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证；确认页展示逐来源数量、模型去向与将发送的数据、用量参考（无同模型样本时显示未知）、文件新增/修改/跳过与忽略项（未选宿主、关闭模块的 `disabled_behavior`、明确关闭的项目来源、被跳过会话原因、Git 忽略/非 Git 跳过）；确认前零写入零模型调用，`返回修改` 可回到来源/模型/授权/策略，取消或 EOF 立即退出且不执行。模型本机检查失败留在模型步骤（可重试/更换/退出），API Key 只显示环境变量名与 `export` 指引，不接收或回显密钥值；「先试试」需显式确认一次提取（无 Dreaming/写入，无有效会话返回选择来源页）。完成后展示真实记忆样例与核验建议；日常状态区分空闲、失败/需修复、待宿主信任与未验证（尚未有真实整理/模型调用，hooks 计数不作为已验证依据）并给出修复入口。裸命令仅在首次（`setup_state=new` 且无旧安装）进入问答；已配置后再次运行只渲染一屏状态，零提问零写入；显式 `setup` 可重新配置而沿 `source_activation` 增量处理；无 TTY 时不读取输入、不阻塞。
 
 ## 5. SessionStart Hook（`dist/shell/hook.js SessionStart`）
 
