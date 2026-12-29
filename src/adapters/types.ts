@@ -4,7 +4,7 @@ import type { LLMRunner } from '../llm/runner';
 import type { TranscriptEvents } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
 
-export type HarnessId = 'codex' | 'antigravity';
+export type HarnessId = 'codex' | 'antigravity' | 'claude';
 export type InstallTarget = HarnessId | 'all' | 'auto';
 
 export const BUNDLED_SKILL_NAMES = ['smarter-memory', 'smarter-memory-ops'] as const;
@@ -54,6 +54,20 @@ export interface AntigravityManifestRecord {
   installedAt: number;
 }
 
+export interface ClaudeManifestFile {
+  relPath: string;
+  hash: string;
+}
+
+export interface ClaudeManifestRecord {
+  claudeHome: string;
+  pluginDir: string;
+  files: ClaudeManifestFile[];
+  claudeMdPath: string | null;
+  claudeMdExisted: boolean | null;
+  installedAt: number;
+}
+
 export interface InstallManifest {
   version: string;
   codexHome: string;
@@ -77,11 +91,14 @@ export interface InstallManifest {
   agentsMdExisted?: boolean;
   /** Antigravity native plugin installation record. */
   antigravity?: AntigravityManifestRecord;
+  /** Claude Code skills-directory plugin installation record. */
+  claude?: ClaudeManifestRecord;
 }
 
 export interface HarnessInstallOptions {
   codexHome?: string;
   geminiHome?: string;
+  claudeHome?: string;
   dryRun?: boolean;
   noAgentsMd?: boolean;
   target?: InstallTarget;
@@ -111,6 +128,41 @@ export interface AntigravityInstallStatus {
   missingFiles: string[];
 }
 
+export interface ClaudeInstallResult {
+  claudeHome: string;
+  pluginDir: string;
+  filesWritten: string[];
+  claudeMdPath: string | null;
+  claudeMdUpdated: boolean;
+  dryRun: boolean;
+  preview?: {
+    files: Record<string, string>;
+    claudeMd: string | null;
+  };
+}
+
+export interface ClaudeUninstallResult {
+  claudeHome: string;
+  pluginDir: string;
+  filesRemoved: string[];
+  filesPreserved: string[];
+  pluginDirRemoved: boolean;
+  claudeMdPath: string | null;
+  claudeMdRemoved: boolean;
+  claudeMdFileDeleted: boolean;
+  manifestRemoved: boolean;
+}
+
+export interface ClaudeInstallStatus {
+  claudeHome: string;
+  pluginDir: string;
+  installed: boolean;
+  presentFiles: string[];
+  missingFiles: string[];
+  claudeMdPath: string;
+  claudeMdInstalled: boolean;
+}
+
 export interface ParsedHookInput {
   harness: HarnessId;
   event: HookEvent;
@@ -122,12 +174,12 @@ export interface ParsedHookInput {
 export interface HarnessAdapter {
   readonly id: HarnessId;
   readonly displayName: string;
-  isDetected(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string }): boolean;
+  isDetected(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string }): boolean;
   parseHookInput(eventArg: string, rawInput: Record<string, unknown>): ParsedHookInput | null;
   formatHookOutput(event: HookEvent): string;
   listRecentSessions(project: ResolvedProject, limit: number, cfg: AppConfig): ResolvedSession[];
   canParseTranscript(firstRecord: unknown): boolean;
   parseTranscript(raw: string): TranscriptEvents;
-  collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string }): DoctorCheck[];
+  collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string }): DoctorCheck[];
   createRunner(cfg: AppConfig): LLMRunner;
 }

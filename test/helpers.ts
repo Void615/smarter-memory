@@ -15,6 +15,7 @@ export interface Sandbox {
   home: string;
   codexHome: string;
   geminiHome: string;
+  claudeHome: string;
   projectDir: string;
   env: NodeJS.ProcessEnv;
   socketPath: string;
@@ -32,15 +33,18 @@ export function makeSandbox(name: string): Sandbox {
   const home = path.join(root, 'home');
   const codexHome = path.join(root, 'codex');
   const geminiHome = path.join(root, 'gemini');
+  const claudeHome = path.join(root, 'claude');
   const projectDir = path.join(root, 'repo');
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(codexHome, { recursive: true });
   fs.mkdirSync(geminiHome, { recursive: true });
+  fs.mkdirSync(claudeHome, { recursive: true });
   fs.mkdirSync(projectDir, { recursive: true });
   const env: NodeJS.ProcessEnv = {
     SMARTER_MEMORY_HOME: home,
     SMARTER_MEMORY_CODEX_HOME: codexHome,
     SMARTER_MEMORY_GEMINI_HOME: geminiHome,
+    SMARTER_MEMORY_CLAUDE_HOME: claudeHome,
     SMARTER_MEMORY_AGENTS_HOME: path.join(root, 'agents'),
     SMARTER_MEMORY_LLM: 'mock',
     SMARTER_MEMORY_DEBOUNCE_MS: '60',
@@ -49,7 +53,7 @@ export function makeSandbox(name: string): Sandbox {
   };
   // IPC endpoint is derived from <projectRoot>/.smemory (one daemon per project directory).
   const socketPath = defaultIpcPath(path.join(projectDir, '.smemory'));
-  return { root, home, codexHome, geminiHome, projectDir, env, socketPath };
+  return { root, home, codexHome, geminiHome, claudeHome, projectDir, env, socketPath };
 }
 
 /**

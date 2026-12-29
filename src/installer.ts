@@ -6,6 +6,11 @@ import {
   uninstallAntigravity,
 } from './adapters/antigravity';
 import {
+  claudeInstallStatus,
+  installClaude,
+  uninstallClaude,
+} from './adapters/claude';
+import {
   CODEX_HOOK_EVENTS as HOOK_EVENTS,
   codexInstallStatus,
   entryIsOurs,
@@ -31,6 +36,9 @@ import {
   type AntigravityInstallResult,
   type AntigravityInstallStatus,
   type AntigravityUninstallResult,
+  type ClaudeInstallResult,
+  type ClaudeInstallStatus,
+  type ClaudeUninstallResult,
   type HarnessId,
   type HarnessInstallOptions,
   type InstallManifest,
@@ -65,6 +73,9 @@ export type {
   AntigravityInstallResult,
   AntigravityUninstallResult,
   AntigravityInstallStatus,
+  ClaudeInstallResult,
+  ClaudeUninstallResult,
+  ClaudeInstallStatus,
 };
 
 export type InstallOptions = HarnessInstallOptions;
@@ -72,21 +83,25 @@ export type InstallOptions = HarnessInstallOptions;
 export interface InstallResult extends CodexInstallResult {
   targets: HarnessId[];
   antigravity?: AntigravityInstallResult;
+  claude?: ClaudeInstallResult;
 }
 
 export interface UninstallResult extends CodexUninstallResult {
   targets: HarnessId[];
   antigravity?: AntigravityUninstallResult;
+  claude?: ClaudeUninstallResult;
 }
 
 export interface CombinedInstallStatus extends CodexInstallStatus {
   antigravity: AntigravityInstallStatus;
+  claude: ClaudeInstallStatus;
 }
 
 export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResult {
   const targets = resolveTargets(opts.target, cfg, opts);
   const wantCodex = targets.includes('codex');
   const wantAgy = targets.includes('antigravity');
+  const wantClaude = targets.includes('claude');
 
   const codexRes: CodexInstallResult = wantCodex
     ? installCodex(cfg, opts)
@@ -109,10 +124,12 @@ export function install(cfg: AppConfig, opts: InstallOptions = {}): InstallResul
       };
 
   const agyRes = wantAgy ? installAntigravity(cfg, opts) : undefined;
+  const claudeRes = wantClaude ? installClaude(cfg, opts) : undefined;
   return {
     ...codexRes,
     targets,
     ...(agyRes ? { antigravity: agyRes } : {}),
+    ...(claudeRes ? { claude: claudeRes } : {}),
   };
 }
 
@@ -120,6 +137,7 @@ export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallR
   const targets = resolveTargets(opts.target, cfg, opts);
   const wantCodex = targets.includes('codex');
   const wantAgy = targets.includes('antigravity');
+  const wantClaude = targets.includes('claude');
 
   const codexRes: CodexUninstallResult = wantCodex
     ? uninstallCodex(cfg, opts)
@@ -140,18 +158,27 @@ export function uninstall(cfg: AppConfig, opts: InstallOptions = {}): UninstallR
       };
 
   const agyRes = wantAgy ? uninstallAntigravity(cfg, opts) : undefined;
+  const claudeRes = wantClaude ? uninstallClaude(cfg, opts) : undefined;
   return {
     ...codexRes,
     targets,
     ...(agyRes ? { antigravity: agyRes } : {}),
+    ...(claudeRes ? { claude: claudeRes } : {}),
   };
 }
 
-export function installStatus(cfg: AppConfig, codexHome?: string, geminiHome?: string): CombinedInstallStatus {
+export function installStatus(
+  cfg: AppConfig,
+  codexHome?: string,
+  geminiHome?: string,
+  claudeHome?: string,
+): CombinedInstallStatus {
   const codex = codexInstallStatus(cfg, codexHome);
   const antigravity = antigravityInstallStatus(cfg, geminiHome);
+  const claude = claudeInstallStatus(cfg, claudeHome);
   return {
     ...codex,
     antigravity,
+    claude,
   };
 }

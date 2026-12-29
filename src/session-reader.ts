@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import { antigravityAdapter } from './adapters/antigravity';
+import { claudeAdapter } from './adapters/claude';
 import { safeJsonParse, uniq } from './util';
 
 export interface CommandEvent {
@@ -68,7 +69,7 @@ function extractText(content: unknown): string {
   return '';
 }
 
-function objectToText(v: unknown): string {
+export function objectToText(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -88,7 +89,7 @@ function normalizeCommand(raw: unknown): string | null {
   return null;
 }
 
-function parseCallCommand(name: string | undefined, argsRaw: unknown): string | null {
+export function parseCallCommand(name: string | undefined, argsRaw: unknown): string | null {
   if (argsRaw && typeof argsRaw === 'object') {
     const o = argsRaw as Record<string, unknown>;
     const cmd = normalizeCommand(o.command ?? o.cmd ?? o.cmdline ?? o.script);
@@ -252,13 +253,14 @@ export function parseCodexTranscript(raw: string): TranscriptEvents {
 
 export function readTranscript(file: string): TranscriptEvents {
   const raw = fs.readFileSync(file, 'utf8');
+  let checked = 0;
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    const first = safeJsonParse<unknown>(line);
-    if (first && antigravityAdapter.canParseTranscript(first)) {
-      return antigravityAdapter.parseTranscript(raw);
-    }
-    break;
+    const rec = safeJsonParse<unknown>(line);
+    if (antigravityAdapter.canParseTranscript(rec)) return antigravityAdapter.parseTranscript(raw);
+    if (claudeAdapter.canParseTranscript(rec)) return claudeAdapter.parseTranscript(raw);
+    // Codex transcripts are the fallback; only scan a bounded header before falling back.
+    if (++checked >= 40) break;
   }
   return parseCodexTranscript(raw);
 }

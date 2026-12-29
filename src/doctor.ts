@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { antigravityAdapter, antigravityInstallStatus } from './adapters/antigravity';
+import { claudeAdapter, claudeInstallStatus } from './adapters/claude';
 import { codexAdapter } from './adapters/codex';
 import { resolveTargets, type InstallTarget } from './adapters/index';
 import { resolveCodexProvider } from './codex-config';
@@ -16,12 +17,13 @@ export interface DoctorCheck {
   name: string;
   status: CheckStatus;
   detail: string;
-  group?: 'runtime' | 'codex' | 'install' | 'daemon' | 'llm';
+  group?: 'runtime' | 'codex' | 'claude' | 'install' | 'daemon' | 'llm';
 }
 
 export interface DoctorOptions {
   codexHome?: string;
   geminiHome?: string;
+  claudeHome?: string;
   target?: InstallTarget;
   /** Include the live daemon probe (needs async socket ping). Default true. */
   probeDaemon?: boolean;
@@ -92,18 +94,29 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     checks.push({ name: 'memory_dir', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
 
-  const targets = resolveTargets(opts.target, cfg, { codexHome: opts.codexHome, geminiHome: opts.geminiHome });
+  const targets = resolveTargets(opts.target, cfg, {
+    codexHome: opts.codexHome,
+    geminiHome: opts.geminiHome,
+    claudeHome: opts.claudeHome,
+  });
   const includeCodex = targets.includes('codex');
   const includeAgy =
     targets.includes('antigravity') ||
     Boolean(opts.geminiHome) ||
     antigravityInstallStatus(cfg, opts.geminiHome).installed;
+  const includeClaude =
+    targets.includes('claude') ||
+    Boolean(opts.claudeHome) ||
+    claudeInstallStatus(cfg, opts.claudeHome).installed;
 
   if (includeCodex) {
     checks.push(...codexAdapter.collectDoctorChecks(cfg, opts));
   }
   if (includeAgy) {
     checks.push(...antigravityAdapter.collectDoctorChecks(cfg, opts));
+  }
+  if (includeClaude) {
+    checks.push(...claudeAdapter.collectDoctorChecks(cfg, opts));
   }
 
   if (opts.probeDaemon !== false) {
@@ -125,11 +138,13 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     detail:
       cfg.llmMode === 'mock'
         ? 'mock runner (deterministic offline)'
-        : cfg.llmMode === 'agy'
-          ? `agy -p (${cfg.agyBin})`
-          : cfg.llmMode === 'auto'
-            ? `auto (codex → agy; codex=${cfg.codexBin}, agy=${cfg.agyBin})`
-            : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`,
+        : cfg.llmMode === 'claude'
+          ? `claude -p (${cfg.claudeBin})`
+          : cfg.llmMode === 'agy'
+            ? `agy -p (${cfg.agyBin})`
+            : cfg.llmMode === 'auto'
+              ? `auto (codex → agy → claude; codex=${cfg.codexBin}, agy=${cfg.agyBin}, claude=${cfg.claudeBin})`
+              : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`,
   });
   return checks;
 }
