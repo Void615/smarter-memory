@@ -10,9 +10,11 @@ import { AppConfig } from './config';
 import { isDaemonAlive } from './daemon/client';
 import { formatIssues, legacyMemoryConfigPath, loadMemoryConfig, memoryConfigPath } from './memory-config';
 import { checkProvider, selectProvider } from './llm';
+import { loadSettings, type Settings } from './settings';
 import { ensureDir } from './util';
 
-export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
+/** `SKIP` marks an intentionally disabled or unselected module (distinct from a missing enabled one). */
+export type CheckStatus = 'PASS' | 'WARN' | 'FAIL' | 'SKIP';
 
 export interface DoctorCheck {
   name: string;
@@ -28,6 +30,8 @@ export interface DoctorOptions {
   target?: InstallTarget;
   /** Include the live daemon probe (needs async socket ping). Default true. */
   probeDaemon?: boolean;
+  /** Override user settings; by default loaded from `<home>/config.yaml`. */
+  settings?: Settings | null;
 }
 
 /** Collect environment & harness checks shared by `smarter-memory doctor` and the TUI onboarding. */
@@ -107,29 +111,49 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
     checks.push({ name: 'memory_dir', group: 'runtime', status: 'FAIL', detail: String(e?.message ?? e) });
   }
 
+  let settings: Settings | null = null;
+  if (opts.settings !== undefined) {
+    settings = opts.settings;
+  } else {
+    try {
+      settings = loadSettings(cfg.home);
+    } catch (e: any) {
+      checks.push({
+        name: 'settings',
+        group: 'install',
+        status: 'FAIL',
+        detail: `invalid user settings at ${path.join(cfg.home, 'config.yaml')}: ${String(e?.message ?? e)}`,
+      });
+    }
+  }
+
   const targets = resolveTargets(opts.target, cfg, {
     codexHome: opts.codexHome,
     geminiHome: opts.geminiHome,
     claudeHome: opts.claudeHome,
   });
-  const includeCodex = targets.includes('codex');
+  const selectedSources = settings?.sources ?? [];
+  const adapterOpts = { ...opts, settings };
+  const includeCodex = targets.includes('codex') || selectedSources.includes('codex');
   const includeAgy =
     targets.includes('antigravity') ||
     Boolean(opts.geminiHome) ||
+    selectedSources.includes('antigravity') ||
     antigravityInstallStatus(cfg, opts.geminiHome).installed;
   const includeClaude =
     targets.includes('claude') ||
     Boolean(opts.claudeHome) ||
+    selectedSources.includes('claude') ||
     claudeInstallStatus(cfg, opts.claudeHome).installed;
 
   if (includeCodex) {
-    checks.push(...codexAdapter.collectDoctorChecks(cfg, opts));
+    checks.push(...codexAdapter.collectDoctorChecks(cfg, adapterOpts));
   }
   if (includeAgy) {
-    checks.push(...antigravityAdapter.collectDoctorChecks(cfg, opts));
+    checks.push(...antigravityAdapter.collectDoctorChecks(cfg, adapterOpts));
   }
   if (includeClaude) {
-    checks.push(...claudeAdapter.collectDoctorChecks(cfg, opts));
+    checks.push(...claudeAdapter.collectDoctorChecks(cfg, adapterOpts));
   }
 
   if (opts.probeDaemon !== false) {

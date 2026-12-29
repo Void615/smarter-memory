@@ -88,6 +88,10 @@ smarter-memory doctor --target claude              # 自检 claude 与 plugin �
 
 ---
 
+**模块授权与 Git 忽略（统一引导 / 结构化安装计划）**：`planInstall(cfg, settings, roots)` 按 `settings.modules` 逐宿主生成文件与托管块计划（不写盘），`applyInstall(plan)` 只应用计划中的写入/删除，预览与实际变更文件一致。关闭 `guidance` / `mcp` / `hook` / `skill` 时对应宿主文件或托管块不生成；仅把宿主选作会话来源（对应模块全关）时该宿主配置零写入；`dreaming` 无宿主文件。是否把 `.smemory/` 加入项目 `.gitignore` 只由 `settings.ignoreGit` 控制：默认开启，仅对 Git 项目追加一次 `.smemory/`（保留原内容、不重复追加、不覆盖已有规则），非 Git 项目或关闭时不写。现有 `smarter-memory install` 命令仍按全部模块安装且不改项目 `.gitignore`。
+
+---
+
 ## 路径 C：TUI 首次引导
 
 在项目目录运行 `smarter-memory tui`：首次进入四步引导（欢迎与产品概述 → 环境检查，按 `i` 安装 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开直接进主界面。详见 [tui.md](./tui.md)。
@@ -119,6 +123,7 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
 | `doctor` 的 `memory_config` FAIL | `config.yaml` 语法/字段错误，或仅存旧 `config.json` | 按 FAIL 详情修正 YAML；旧 JSON 需按 contracts §2 迁移为 YAML map 结构 |
+| `doctor` 中某模块显示 `SKIP` | 该宿主未在用户设置中选中，或该模块在 `settings.modules` 中主动关闭 | 属预期状态；需要时在设置中开启后重新应用安装计划 |
 | `status.config_source = default` | 项目还没 `init`/还没生成过 | `smarter-memory init` |
 | SessionStart 后 `deposits` 不涨 | daemon 不可达（spool 已写）或该 session 已沉淀 | `smarter-memory doctor`、`daemon status`、`status`；看 `runtime/daemon.log`；检查 `list --all` |
 | `memory_search` 报未知页 | 页 id 不在配置里 | 先调 `memory_pages`；错误信息列出可用页 |
@@ -129,6 +134,6 @@ smarter-memory uninstall                                   # 还原 Codex 配置
 
 ## 卸载清单
 
-1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity|claude`）：移除受管 SessionStart hook、MCP 块、用户级 `~/.codex/AGENTS.md` 与 `~/.claude/CLAUDE.md` 托管块、双 skill、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin，按 manifest 精确还原。
-2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）。
+1. `smarter-memory uninstall --target all`（或指定 `--target codex|antigravity|claude`）：移除受管 SessionStart hook、MCP 块、用户级 `~/.codex/AGENTS.md` 与 `~/.claude/CLAUDE.md` 托管块、双 skill、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin，按 manifest 精确还原；预先存在或被用户修改的文件与独立安装的 Skill 会保留/还原。
+2. 删除各项目里的 `<project>/.smemory/`（记忆 + 配置 + 运行时）；项目 `.gitignore` 中忽略 `.smemory/` 的规则保留，如需恢复可手动移除。
 3. 删除全局 `~/.smarter-memory/`（manifest / disabled / skill 备份）；如全局安装则 `npm uninstall -g smarter-memory`（或 `npm unlink -g smarter-memory`）。

@@ -10,7 +10,7 @@ import { readSessionMeta } from '../project-resolver';
 import {
   AGENTS_BLOCK_START,
   removeAgentsManagedBlock,
-  renderAgentsManagedBlock,
+  withAgentsManagedBlock,
 } from '../recall-instructions';
 import { parseCodexTranscript, type TranscriptEvents } from '../session-reader';
 import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
@@ -24,13 +24,20 @@ import {
   SKILL_MARKER,
   type HarnessAdapter,
   type HarnessInstallOptions,
+  type HarnessInstallPlan,
   type HarnessSessionRef,
+  type HostModule,
   type InstallManifest,
+  type ManualStep,
+  type PlannedChange,
   type InstallSkillResult,
   type ParsedHookInput,
   type SkillManifestRecord,
   type SkillStatus,
   type UninstallSkillResult,
+  resolveModuleFlags,
+  moduleState,
+  moduleSkipDetail,
 } from './types';
 
 export const CODEX_HOOK_EVENTS = ['SessionStart'] as const;
@@ -130,7 +137,7 @@ export function hasCodexManifest(manifest: InstallManifest | null): boolean {
 /** Manifest skill records, falling back to the legacy single-skill fields written by v0.2.0. */
 function manifestSkillRecords(manifest: InstallManifest | null): SkillManifestRecord[] {
   if (!manifest) return [];
-  if (Array.isArray(manifest.skills) && manifest.skills.length) return manifest.skills;
+  if (Array.isArray(manifest.skills)) return manifest.skills;
   if (manifest.skillPath) {
     return [
       {
@@ -253,7 +260,49 @@ function listJsonlFiles(dir: string, depth = 0, out: string[] = []): string[] {
   return out;
 }
 
-export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): CodexInstallResult {
+export interface CodexManifestRecord {
+  codexHome: string;
+  hooksPath: string;
+  configPath: string;
+  hookJs: string;
+  mcpJs: string;
+  hooksExisted: boolean;
+  hookEventsBefore: string[];
+  configExisted: boolean;
+  configBeforeHash: string | null;
+  skills: SkillManifestRecord[];
+  skillPath: string | null;
+  skillExisted: boolean;
+  skillBeforeContent: string | null;
+  skillInstalledHash: string | null;
+  agentsMdPath: string | null;
+  agentsMdExisted?: boolean;
+}
+
+export type CodexInstallPlan = HarnessInstallPlan<CodexInstallResult, CodexManifestRecord>;
+
+function wasCodexModuleActive(
+  sameHome: boolean,
+  prevManifest: InstallManifest | null,
+  module: HostModule,
+): boolean {
+  if (!sameHome || !prevManifest) return false;
+  const mods = prevManifest.modules?.codex;
+  if (!mods) return true; // legacy manifest installed all file modules
+  return mods[module] !== false;
+}
+
+export function planCodexInstall(
+  cfg: AppConfig,
+  opts: HarnessInstallOptions = {},
+  prevManifest: InstallManifest | null = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null),
+): CodexInstallPlan {
+  const modules = resolveModuleFlags(opts.modules);
+  const wantHook = modules.hook;
+  const wantMcp = modules.mcp;
+  const wantGuidance = modules.guidance && !opts.noAgentsMd;
+  const wantSkill = modules.skill;
+
   const codexHome = resolveCodexHome(cfg, opts);
   const hooksPath = path.join(codexHome, 'hooks.json');
   const configPath = path.join(codexHome, 'config.toml');
@@ -262,115 +311,288 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
   const hookJs = hookBridgePath();
   const mcpJs = mcpBridgePath();
 
-  const hooksExisted = fs.existsSync(hooksPath);
-  let hooksData: any = { description: 'Smarter Memory managed hooks', hooks: {} };
-  if (hooksExisted) {
-    const raw = fs.readFileSync(hooksPath, 'utf8');
+  const changes: PlannedChange[] = [];
+  const pruneDirs: string[] = [];
+  const manualSteps: ManualStep[] = [];
+
+  const hooksExistedNow = fs.existsSync(hooksPath);
+  const configExistedNow = fs.existsSync(configPath);
+  const agentsMdExistedNow = fs.existsSync(agentsMdPath);
+
+  const sameHome =
+    hasCodexManifest(prevManifest) &&
+    normalizePathKey(prevManifest!.codexHome) === normalizePathKey(codexHome);
+  const prev = sameHome ? prevManifest! : null;
+  const hookWasActive = wasCodexModuleActive(sameHome, prevManifest, 'hook');
+  const mcpWasActive = wasCodexModuleActive(sameHome, prevManifest, 'mcp');
+  const guidanceWasActive = wasCodexModuleActive(sameHome, prevManifest, 'guidance');
+  const skillWasActive = wasCodexModuleActive(sameHome, prevManifest, 'skill');
+
+  // --- hooks.json (hook module) -------------------------------------------
+  const hooksCurrentRaw = hooksExistedNow ? fs.readFileSync(hooksPath, 'utf8') : null;
+  let hooksParsed: any = null;
+  let hooksParseError: string | null = null;
+  if (hooksExistedNow) {
     try {
-      hooksData = JSON.parse(raw);
+      const parsed = JSON.parse(hooksCurrentRaw!);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        hooksParseError = `hooks.json must be a JSON object: ${hooksPath}`;
+      } else {
+        hooksParsed = parsed;
+      }
     } catch {
-      throw new Error(`hooks.json is not valid JSON: ${hooksPath}`);
-    }
-    if (!hooksData || typeof hooksData !== 'object' || Array.isArray(hooksData)) {
-      throw new Error(`hooks.json must be a JSON object: ${hooksPath}`);
+      hooksParseError = `hooks.json is not valid JSON: ${hooksPath}`;
     }
   }
-  if (!hooksData.hooks || typeof hooksData.hooks !== 'object' || Array.isArray(hooksData.hooks)) {
-    hooksData.hooks = {};
-  }
-  const hookEventsBefore = Object.keys(hooksData.hooks);
+  if (wantHook && hooksParseError) throw new Error(hooksParseError);
+
+  const currentHookEventsBefore = (): string[] =>
+    hooksParsed && hooksParsed.hooks && typeof hooksParsed.hooks === 'object' && !Array.isArray(hooksParsed.hooks)
+      ? Object.keys(hooksParsed.hooks)
+      : [];
+  const provHookEventsBefore =
+    hookWasActive && prev ? [...prev.hookEventsBefore] : currentHookEventsBefore();
+  const provHooksExisted = hookWasActive && prev ? prev.hooksExisted : hooksExistedNow;
 
   const hooksAdded: string[] = [];
-  // Remove any legacy Smarter Memory hook entries (e.g. old Stop hooks) before writing current events.
-  for (const existingEv of Object.keys(hooksData.hooks)) {
-    if ((CODEX_HOOK_EVENTS as readonly string[]).includes(existingEv)) continue;
-    const arr = hooksData.hooks[existingEv];
-    if (!Array.isArray(arr)) continue;
-    const kept = arr.filter((e: unknown) => !entryIsOurs(e, hookJs));
-    if (kept.length !== arr.length) {
-      if (kept.length > 0) hooksData.hooks[existingEv] = kept;
-      else delete hooksData.hooks[existingEv];
+  let hooksDataOut: any =
+    hooksParsed && typeof hooksParsed === 'object' && !Array.isArray(hooksParsed)
+      ? JSON.parse(JSON.stringify(hooksParsed))
+      : { description: 'Smarter Memory managed hooks', hooks: {} };
+  if (wantHook) {
+    if (!hooksDataOut.hooks || typeof hooksDataOut.hooks !== 'object' || Array.isArray(hooksDataOut.hooks)) {
+      hooksDataOut.hooks = {};
+    }
+    // Remove legacy Smarter Memory entries (e.g. old Stop hooks) before writing current events.
+    for (const existingEv of Object.keys(hooksDataOut.hooks)) {
+      if ((CODEX_HOOK_EVENTS as readonly string[]).includes(existingEv)) continue;
+      const arr = hooksDataOut.hooks[existingEv];
+      if (!Array.isArray(arr)) continue;
+      const kept = arr.filter((e: unknown) => !entryIsOurs(e, hookJs));
+      if (kept.length !== arr.length) {
+        if (kept.length > 0) hooksDataOut.hooks[existingEv] = kept;
+        else delete hooksDataOut.hooks[existingEv];
+      }
+    }
+    for (const ev of CODEX_HOOK_EVENTS) {
+      const existing: unknown[] = Array.isArray(hooksDataOut.hooks[ev]) ? hooksDataOut.hooks[ev] : [];
+      const others = existing.filter((e) => !entryIsOurs(e, hookJs));
+      others.push(buildHookEntry(nodeBin, hookJs, ev));
+      hooksDataOut.hooks[ev] = others;
+      hooksAdded.push(ev);
+    }
+    const nextRaw = JSON.stringify(hooksDataOut, null, 2) + '\n';
+    if (hooksCurrentRaw !== nextRaw) {
+      changes.push({
+        path: hooksPath,
+        action: hooksExistedNow ? 'update' : 'create',
+        harness: 'codex',
+        module: 'hook',
+        content: nextRaw,
+      });
+    }
+  } else if (hooksParsed && hooksParsed.hooks && typeof hooksParsed.hooks === 'object' && !Array.isArray(hooksParsed.hooks)) {
+    const data = JSON.parse(JSON.stringify(hooksParsed));
+    let removed = 0;
+    for (const ev of Object.keys(data.hooks)) {
+      const arr = data.hooks[ev];
+      if (!Array.isArray(arr)) continue;
+      const kept = arr.filter((e: unknown) => !entryIsOurs(e, hookJs));
+      removed += arr.length - kept.length;
+      data.hooks[ev] = kept;
+    }
+    if (removed > 0) {
+      for (const ev of Object.keys(data.hooks)) {
+        if (
+          !provHookEventsBefore.includes(ev) &&
+          Array.isArray(data.hooks[ev]) &&
+          data.hooks[ev].length === 0
+        ) {
+          delete data.hooks[ev];
+        }
+      }
+      if (provHooksExisted === false && !hooksHasAnyEntries(data)) {
+        changes.push({ path: hooksPath, action: 'delete', harness: 'codex', module: 'hook' });
+      } else {
+        const nextRaw = JSON.stringify(data, null, 2) + '\n';
+        if (hooksCurrentRaw !== nextRaw) {
+          changes.push({ path: hooksPath, action: 'update', harness: 'codex', module: 'hook', content: nextRaw });
+        }
+      }
     }
   }
-  for (const ev of CODEX_HOOK_EVENTS) {
-    const existing: unknown[] = Array.isArray(hooksData.hooks[ev]) ? hooksData.hooks[ev] : [];
-    const others = existing.filter((e) => !entryIsOurs(e, hookJs));
-    others.push(buildHookEntry(nodeBin, hookJs, ev));
-    hooksData.hooks[ev] = others;
-    hooksAdded.push(ev);
+
+  // --- config.toml (mcp module) -------------------------------------------
+  const configCurrentRaw = configExistedNow ? fs.readFileSync(configPath, 'utf8') : null;
+  const provConfigExisted = mcpWasActive && prev ? prev.configExisted : configExistedNow;
+  const provConfigBeforeHash =
+    mcpWasActive && prev ? prev.configBeforeHash : configExistedNow ? sha256(configCurrentRaw!) : null;
+  let nextConfigToml: string | null = null;
+  if (wantMcp) {
+    const stripped = removeManagedBlock(configCurrentRaw ?? '').text.trimEnd();
+    const block = buildConfigBlock(nodeBin, mcpJs);
+    nextConfigToml = stripped.length > 0 ? `${stripped}\n\n${block}\n` : `${block}\n`;
+    if (configCurrentRaw !== nextConfigToml) {
+      changes.push({
+        path: configPath,
+        action: configExistedNow ? 'update' : 'create',
+        harness: 'codex',
+        module: 'mcp',
+        content: nextConfigToml,
+      });
+    }
+  } else if (configCurrentRaw !== null) {
+    const { text: stripped, removed } = removeManagedBlock(configCurrentRaw);
+    if (removed) {
+      if (provConfigExisted === false && stripped.trim().length === 0) {
+        changes.push({ path: configPath, action: 'delete', harness: 'codex', module: 'mcp' });
+      } else {
+        const next = stripped.length > 0 ? `${stripped}\n` : '';
+        if (next !== configCurrentRaw) {
+          changes.push({ path: configPath, action: 'update', harness: 'codex', module: 'mcp', content: next });
+        }
+      }
+    }
   }
 
-  const configExisted = fs.existsSync(configPath);
-  const configText = configExisted ? fs.readFileSync(configPath, 'utf8') : '';
-
-  const prevManifest = readJsonSafe<InstallManifest | null>(cfg.manifestPath, null);
-  const sameHome = hasCodexManifest(prevManifest) && normalizePathKey(prevManifest!.codexHome) === normalizePathKey(codexHome);
-  const provHooksExisted = sameHome ? prevManifest!.hooksExisted : hooksExisted;
-  const provHookEventsBefore = sameHome ? prevManifest!.hookEventsBefore : hookEventsBefore;
-  const provConfigExisted = sameHome ? prevManifest!.configExisted : configExisted;
-  const provConfigBeforeHash = sameHome
-    ? prevManifest!.configBeforeHash
-    : configExisted
-      ? sha256(configText)
-      : null;
-
-  const { text: strippedConfig } = removeManagedBlock(configText);
-  const block = buildConfigBlock(nodeBin, mcpJs);
-  const nextConfig = strippedConfig.length > 0 ? `${strippedConfig}\n\n${block}\n` : `${block}\n`;
-
-  // Shallow global ~/.codex/AGENTS.md managed block (opt-out with --no-agents-md).
-  const writeAgentsMd = !opts.noAgentsMd;
-  const agentsMdExistedNow = fs.existsSync(agentsMdPath);
-  const agentsMdText = agentsMdExistedNow ? fs.readFileSync(agentsMdPath, 'utf8') : '';
-  const provAgentsMdExisted = sameHome && prevManifest!.agentsMdExisted !== undefined
-    ? prevManifest!.agentsMdExisted
-    : agentsMdExistedNow;
+  // --- AGENTS.md (guidance module) ---------------------------------------
+  const agentsCurrentRaw = agentsMdExistedNow ? fs.readFileSync(agentsMdPath, 'utf8') : null;
+  const provAgentsMdExisted =
+    guidanceWasActive && prev && prev.agentsMdExisted !== undefined ? prev.agentsMdExisted : agentsMdExistedNow;
   let nextAgentsMd: string | null = null;
-  if (writeAgentsMd) {
-    const { text: strippedAgents } = removeAgentsManagedBlock(agentsMdText);
-    const agentsBlock = renderAgentsManagedBlock();
-    nextAgentsMd = strippedAgents.length > 0 ? `${strippedAgents}\n\n${agentsBlock}\n` : `${agentsBlock}\n`;
+  if (wantGuidance) {
+    nextAgentsMd = withAgentsManagedBlock(agentsCurrentRaw ?? '');
+    if (agentsCurrentRaw !== nextAgentsMd) {
+      changes.push({
+        path: agentsMdPath,
+        action: agentsMdExistedNow ? 'update' : 'create',
+        harness: 'codex',
+        module: 'guidance',
+        content: nextAgentsMd,
+      });
+    }
+  } else if (agentsCurrentRaw !== null) {
+    const { text: stripped, removed } = removeAgentsManagedBlock(agentsCurrentRaw);
+    if (removed) {
+      if (provAgentsMdExisted === false && stripped.trim().length === 0) {
+        changes.push({ path: agentsMdPath, action: 'delete', harness: 'codex', module: 'guidance' });
+      } else {
+        const next = stripped.length > 0 ? `${stripped}\n` : '';
+        if (next !== agentsCurrentRaw) {
+          changes.push({ path: agentsMdPath, action: 'update', harness: 'codex', module: 'guidance', content: next });
+        }
+      }
+    }
   }
 
-  const prevSkillRecords = sameHome ? manifestSkillRecords(prevManifest) : [];
+  // --- bundled skills (skill module) -------------------------------------
+  const prevSkillRecords = skillWasActive && sameHome ? manifestSkillRecords(prevManifest) : [];
   const skillRecords: SkillManifestRecord[] = [];
   const skillResults: InstallSkillResult[] = [];
   const skillWrites: Array<{ name: string; path: string; content: string }> = [];
-  for (const name of BUNDLED_SKILL_NAMES) {
-    const skillContent = readSkillSource(name);
-    if (!skillContent) continue;
-    const skillPath = skillTargetPath(cfg, opts, name);
-    const existing = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
-    const prev = prevSkillRecords.find((r) => r.name === name && normalizePathKey(r.path) === normalizePathKey(skillPath));
-    let skillExisted = false;
-    let skillBeforeContent: string | null = null;
-    if (prev) {
-      skillExisted = !!prev.existed;
-      skillBeforeContent = prev.beforeContent ?? null;
-      if (existing !== null && !existing.includes(SKILL_MARKER) && !prev.existed) {
+
+  if (wantSkill) {
+    for (const name of BUNDLED_SKILL_NAMES) {
+      const skillContent = readSkillSource(name);
+      if (!skillContent) continue;
+      const skillPath = skillTargetPath(cfg, opts, name);
+      const existing = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
+      const prevRec = prevSkillRecords.find(
+        (r) => r.name === name && normalizePathKey(r.path) === normalizePathKey(skillPath),
+      );
+      let skillExisted = false;
+      let skillBeforeContent: string | null = null;
+      if (prevRec) {
+        skillExisted = !!prevRec.existed;
+        skillBeforeContent = prevRec.beforeContent ?? null;
+        if (existing !== null && !prevRec.existed) {
+          const modified =
+            prevRec.installedHash && sha256(existing) !== prevRec.installedHash;
+          if (!existing.includes(SKILL_MARKER) || modified) {
+            skillExisted = true;
+            skillBeforeContent = existing;
+          }
+        }
+      } else if (existing !== null) {
+        // Pre-existing/independent skill file is backed up and restored later.
         skillExisted = true;
         skillBeforeContent = existing;
       }
-    } else if (existing !== null) {
-      if (existing.includes(SKILL_MARKER)) {
-        skillExisted = false;
-        skillBeforeContent = null;
+      if (existing !== skillContent) {
+        changes.push({
+          path: skillPath,
+          action: existing === null ? 'create' : 'update',
+          harness: 'codex',
+          module: 'skill',
+          content: skillContent,
+        });
+      }
+      skillRecords.push({
+        name,
+        path: skillPath,
+        existed: skillExisted,
+        beforeContent: skillBeforeContent,
+        installedHash: sha256(skillContent),
+      });
+      skillResults.push({ name, path: skillPath, installed: true, existed: skillExisted });
+      skillWrites.push({ name, path: skillPath, content: skillContent });
+    }
+  } else {
+    for (const rec of prevSkillRecords) {
+      if (!rec.path || !fs.existsSync(rec.path)) continue;
+      const current = fs.readFileSync(rec.path, 'utf8');
+      const managed = current.includes(SKILL_MARKER);
+      const installedHash = rec.installedHash || null;
+      const unmodified = installedHash ? sha256(current) === installedHash : !installedHash;
+      if (!managed || !unmodified) continue; // preserve user-modified or independently installed files
+      if (rec.existed && typeof rec.beforeContent === 'string') {
+        if (rec.beforeContent !== current) {
+          changes.push({
+            path: rec.path,
+            action: 'update',
+            harness: 'codex',
+            module: 'skill',
+            content: rec.beforeContent,
+          });
+        }
       } else {
-        skillExisted = true;
-        skillBeforeContent = existing;
+        changes.push({ path: rec.path, action: 'delete', harness: 'codex', module: 'skill' });
+        pruneDirs.push(path.dirname(rec.path), cfg.skillsDir);
       }
     }
-    skillRecords.push({
-      name,
-      path: skillPath,
-      existed: skillExisted,
-      beforeContent: skillBeforeContent,
-      installedHash: sha256(skillContent),
-    });
-    skillResults.push({ name, path: skillPath, installed: true, existed: skillExisted });
-    skillWrites.push({ name, path: skillPath, content: skillContent });
   }
   const primarySkill = skillRecords.find((r) => r.name === PRIMARY_SKILL_NAME) ?? skillRecords[0] ?? null;
+
+  const codexActive = wantHook || wantMcp || wantGuidance || wantSkill;
+  let manifest: CodexManifestRecord | null = null;
+  if (codexActive) {
+    manifest = {
+      codexHome,
+      hooksPath,
+      configPath,
+      hookJs,
+      mcpJs,
+      hooksExisted: provHooksExisted,
+      hookEventsBefore: provHookEventsBefore,
+      configExisted: provConfigExisted,
+      configBeforeHash: provConfigBeforeHash,
+      skills: skillRecords,
+      skillPath: primarySkill?.path ?? null,
+      skillExisted: primarySkill?.existed ?? false,
+      skillBeforeContent: primarySkill?.beforeContent ?? null,
+      skillInstalledHash: primarySkill?.installedHash ?? null,
+      agentsMdPath: wantGuidance ? agentsMdPath : null,
+      ...(wantGuidance ? { agentsMdExisted: provAgentsMdExisted } : {}),
+    };
+  }
+
+  if (wantHook) {
+    manualSteps.push({
+      harness: 'codex',
+      action: 'trust-hooks',
+      instruction: 'Codex requires trusting new hooks once (run `codex`, then `/hooks`).',
+    });
+  }
 
   const result: CodexInstallResult = {
     codexHome,
@@ -378,65 +600,29 @@ export function installCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): 
     configPath,
     manifestPath: cfg.manifestPath,
     hooksAdded,
-    hooksExisted,
-    configBlockAdded: true,
-    configExisted,
+    hooksExisted: hooksExistedNow,
+    configBlockAdded: wantMcp,
+    configExisted: configExistedNow,
     dryRun: !!opts.dryRun,
     skillPath: primarySkill?.path ?? null,
-    skillInstalled: skillResults.length > 0,
+    skillInstalled: wantSkill && skillResults.length > 0,
     skillExisted: primarySkill?.existed ?? false,
     skills: skillResults,
-    agentsMdPath: writeAgentsMd ? agentsMdPath : null,
-    agentsMdUpdated: writeAgentsMd,
+    agentsMdPath: wantGuidance ? agentsMdPath : null,
+    agentsMdUpdated: wantGuidance,
   };
   if (opts.dryRun) {
     result.preview = {
-      hooksJson: hooksData,
-      configToml: nextConfig,
+      hooksJson: hooksDataOut,
+      configToml: wantMcp ? (nextConfigToml ?? '') : (configCurrentRaw ?? ''),
       skillPath: primarySkill?.path ?? null,
-      skillContent: skillWrites.find((s) => s.name === PRIMARY_SKILL_NAME)?.content ?? skillWrites[0]?.content ?? null,
+      skillContent:
+        skillWrites.find((s) => s.name === PRIMARY_SKILL_NAME)?.content ?? skillWrites[0]?.content ?? null,
       skills: skillWrites,
-      agentsMd: nextAgentsMd,
+      agentsMd: wantGuidance ? nextAgentsMd : null,
     };
-    return result;
   }
-
-  ensureDir(codexHome);
-  ensureDir(cfg.home);
-  atomicWriteFileSync(hooksPath, JSON.stringify(hooksData, null, 2) + '\n');
-  atomicWriteFileSync(configPath, nextConfig);
-  if (writeAgentsMd && nextAgentsMd !== null) {
-    atomicWriteFileSync(agentsMdPath, nextAgentsMd);
-  }
-  for (const s of skillWrites) {
-    ensureDir(path.dirname(s.path));
-    atomicWriteFileSync(s.path, s.content);
-  }
-
-  const manifest: InstallManifest = {
-    version: VERSION,
-    codexHome,
-    hooksPath,
-    configPath,
-    hookJs,
-    mcpJs,
-    hooksExisted: provHooksExisted,
-    hookEventsBefore: provHookEventsBefore,
-    configExisted: provConfigExisted,
-    configBeforeHash: provConfigBeforeHash,
-    installedAt: nowMs(),
-    skills: skillRecords,
-    skillPath: primarySkill?.path ?? null,
-    skillExisted: primarySkill?.existed ?? false,
-    skillBeforeContent: primarySkill?.beforeContent ?? null,
-    skillInstalledHash: primarySkill?.installedHash ?? null,
-    agentsMdPath: writeAgentsMd ? agentsMdPath : (sameHome ? prevManifest!.agentsMdPath ?? null : null),
-    agentsMdExisted: writeAgentsMd ? provAgentsMdExisted : (sameHome ? prevManifest!.agentsMdExisted : undefined),
-    ...(prevManifest?.antigravity ? { antigravity: prevManifest.antigravity } : {}),
-    ...(prevManifest?.claude ? { claude: prevManifest.claude } : {}),
-  };
-  atomicWriteFileSync(cfg.manifestPath, JSON.stringify(manifest, null, 2) + '\n');
-  return result;
+  return { result, changes, manifest, pruneDirs, manualSteps };
 }
 
 export function uninstallCodex(cfg: AppConfig, opts: HarnessInstallOptions = {}): CodexUninstallResult {
@@ -446,16 +632,9 @@ export function uninstallCodex(cfg: AppConfig, opts: HarnessInstallOptions = {})
   const configPath = path.join(codexHome, 'config.toml');
   const agentsMdPath = manifest?.agentsMdPath || path.join(codexHome, 'AGENTS.md');
   const hookJs = manifest?.hookJs || hookBridgePath();
+  // Only recorded managed skills are touched; unmanaged/independent skills are preserved.
   const skillRecords: Array<Pick<SkillManifestRecord, 'name' | 'path' | 'existed' | 'beforeContent' | 'installedHash'>> =
-    manifestSkillRecords(manifest).length
-      ? manifestSkillRecords(manifest)
-      : BUNDLED_SKILL_NAMES.map((name) => ({
-          name,
-          path: skillTargetPath(cfg, opts, name),
-          existed: false,
-          beforeContent: null,
-          installedHash: '',
-        }));
+    manifestSkillRecords(manifest);
 
   const result: CodexUninstallResult = {
     codexHome,
@@ -780,39 +959,60 @@ export const codexAdapter: HarnessAdapter = {
     });
 
     const st = codexInstallStatus(cfg, opts?.codexHome);
-    checks.push({
-      name: 'hooks',
-      group: 'install',
-      status: st.hooksInstalled ? 'PASS' : 'WARN',
-      detail: st.hooksInstalled
-        ? `${st.hookEvents.length} events (${st.hookEvents.join(', ')}) in ${st.codexHome}/hooks.json`
-        : `not installed in ${st.codexHome}/hooks.json (run \`smarter-memory install\`)`,
-    });
-    checks.push({
-      name: 'mcp',
-      group: 'install',
-      status: st.mcpConfigured ? 'PASS' : 'WARN',
-      detail: st.mcpConfigured
-        ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml`
-        : 'MCP block not configured',
-    });
-    checks.push({
-      name: 'agents_md',
-      group: 'install',
-      status: st.agentsMdInstalled ? 'PASS' : 'WARN',
-      detail: st.agentsMdInstalled
-        ? `shallow recall block installed in ${st.agentsMdPath}`
-        : `not installed in ${st.agentsMdPath} (run \`smarter-memory install\`)`,
-    });
-    const missingSkills = st.skills.filter((s) => !s.installed);
-    checks.push({
-      name: 'skill',
-      group: 'install',
-      status: missingSkills.length ? 'WARN' : 'PASS',
-      detail: missingSkills.length
-        ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
-        : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
-    });
+    const settings = opts?.settings;
+    const hookState = moduleState(settings, 'codex', 'hook');
+    checks.push(
+      hookState !== 'enabled'
+        ? { name: 'hooks', group: 'install', status: 'SKIP', detail: moduleSkipDetail('Codex', 'hook', hookState) }
+        : {
+            name: 'hooks',
+            group: 'install',
+            status: st.hooksInstalled ? 'PASS' : 'WARN',
+            detail: st.hooksInstalled
+              ? `${st.hookEvents.length} events (${st.hookEvents.join(', ')}) in ${st.codexHome}/hooks.json`
+              : `not installed in ${st.codexHome}/hooks.json (run \`smarter-memory install\`)`,
+          },
+    );
+    const mcpState = moduleState(settings, 'codex', 'mcp');
+    checks.push(
+      mcpState !== 'enabled'
+        ? { name: 'mcp', group: 'install', status: 'SKIP', detail: moduleSkipDetail('Codex', 'mcp', mcpState) }
+        : {
+            name: 'mcp',
+            group: 'install',
+            status: st.mcpConfigured ? 'PASS' : 'WARN',
+            detail: st.mcpConfigured
+              ? `mcp_servers.smarter-memory configured in ${st.codexHome}/config.toml`
+              : 'MCP block not configured',
+          },
+    );
+    const guidanceState = moduleState(settings, 'codex', 'guidance');
+    checks.push(
+      guidanceState !== 'enabled'
+        ? { name: 'agents_md', group: 'install', status: 'SKIP', detail: moduleSkipDetail('Codex', 'guidance', guidanceState) }
+        : {
+            name: 'agents_md',
+            group: 'install',
+            status: st.agentsMdInstalled ? 'PASS' : 'WARN',
+            detail: st.agentsMdInstalled
+              ? `shallow recall block installed in ${st.agentsMdPath}`
+              : `not installed in ${st.agentsMdPath} (run \`smarter-memory install\`)`,
+          },
+    );
+    const skillState = moduleState(settings, 'codex', 'skill');
+    if (skillState !== 'enabled') {
+      checks.push({ name: 'skill', group: 'install', status: 'SKIP', detail: moduleSkipDetail('Codex', 'skill', skillState) });
+    } else {
+      const missingSkills = st.skills.filter((s) => !s.installed);
+      checks.push({
+        name: 'skill',
+        group: 'install',
+        status: missingSkills.length ? 'WARN' : 'PASS',
+        detail: missingSkills.length
+          ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
+          : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
+      });
+    }
     return checks;
   },
 

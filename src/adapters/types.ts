@@ -2,7 +2,14 @@ import type { AppConfig } from '../config';
 import type { DoctorCheck } from '../doctor';
 import type { LLMRunner } from '../llm/runner';
 import type { ReadTranscriptOptions, TranscriptEvents } from '../session-reader';
-import type { HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
+import type {
+  HarnessModules,
+  HookEvent,
+  HookPayload,
+  ResolvedProject,
+  ResolvedSession,
+  Settings,
+} from '../types';
 
 export type HarnessId = 'codex' | 'antigravity' | 'claude';
 export type InstallTarget = HarnessId | 'all' | 'auto';
@@ -93,7 +100,13 @@ export interface InstallManifest {
   antigravity?: AntigravityManifestRecord;
   /** Claude Code skills-directory plugin installation record. */
   claude?: ClaudeManifestRecord;
+  /** Applied module choices per installed harness (used for snapshot provenance on reconfigure). */
+  modules?: Partial<Record<HarnessId, HarnessModules>>;
 }
+
+/** Host-facing module keys (see Settings.modules); `dreaming` has no host files. */
+export type HostModule = keyof HarnessModules;
+export const HOST_MODULE_KEYS: readonly HostModule[] = ['guidance', 'mcp', 'hook', 'dreaming', 'skill'];
 
 export interface HarnessInstallOptions {
   codexHome?: string;
@@ -102,6 +115,75 @@ export interface HarnessInstallOptions {
   dryRun?: boolean;
   noAgentsMd?: boolean;
   target?: InstallTarget;
+  /** Module authorization for this harness; omitted means all modules enabled (legacy install). */
+  modules?: Partial<HarnessModules>;
+}
+
+/** A single planned file mutation; `applyInstall` writes exactly these changes. */
+export type PlannedChange =
+  | {
+      path: string;
+      action: 'create' | 'update';
+      content: string;
+      harness?: HarnessId;
+      module?: HostModule | 'core' | 'git-ignore' | 'manifest';
+    }
+  | {
+      path: string;
+      action: 'delete';
+      harness?: HarnessId;
+      module?: HostModule | 'core' | 'git-ignore' | 'manifest';
+      /** Remove empty parent directories up to but excluding this directory. */
+      pruneTo?: string;
+    };
+
+export interface ManualStep {
+  harness: HarnessId;
+  action: 'trust-hooks' | 'reload';
+  instruction: string;
+}
+
+export interface HarnessInstallPlan<TResult, TManifestRecord> {
+  result: TResult;
+  changes: PlannedChange[];
+  /** Updated manifest record for this harness; null removes the record (nothing managed). */
+  manifest: TManifestRecord | null;
+  /** Empty directories to remove after deletes when they are empty. */
+  pruneDirs: string[];
+  manualSteps: ManualStep[];
+}
+
+/** Resolve partial module flags with all modules enabled by default. */
+export function resolveModuleFlags(modules?: Partial<HarnessModules>): HarnessModules {
+  return {
+    guidance: modules?.guidance !== false,
+    mcp: modules?.mcp !== false,
+    hook: modules?.hook !== false,
+    dreaming: modules?.dreaming !== false,
+    skill: modules?.skill !== false,
+  };
+}
+
+export type ModuleState = 'enabled' | 'disabled' | 'unselected';
+
+/** Whether a host module is authorized under user settings; no settings keeps legacy all-enabled behavior. */
+export function moduleState(
+  settings: Settings | null | undefined,
+  harness: HarnessId,
+  module: keyof HarnessModules,
+): ModuleState {
+  if (!settings) return 'enabled';
+  if (!settings.sources.includes(harness)) return 'unselected';
+  const mods = settings.modules ? settings.modules[harness] : undefined;
+  if (mods && mods[module] === false) return 'disabled';
+  return 'enabled';
+}
+
+export function moduleSkipDetail(harnessLabel: string, module: keyof HarnessModules, state: ModuleState): string {
+  if (state === 'unselected') {
+    return `${harnessLabel} is not selected in user settings (${module} intentionally not installed)`;
+  }
+  return `${module} disabled in user settings (intentional)`;
 }
 
 export interface AntigravityInstallResult {
@@ -195,6 +277,6 @@ export interface HarnessAdapter {
   listSessionRefs(cfg: AppConfig): HarnessSessionRef[];
   canParseTranscript(firstRecord: unknown): boolean;
   parseTranscript(raw: string, opts?: ReadTranscriptOptions): TranscriptEvents;
-  collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string }): DoctorCheck[];
+  collectDoctorChecks(cfg: AppConfig, opts?: { codexHome?: string; geminiHome?: string; claudeHome?: string; settings?: Settings | null }): DoctorCheck[];
   createRunner(cfg: AppConfig): LLMRunner;
 }
