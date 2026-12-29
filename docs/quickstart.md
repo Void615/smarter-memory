@@ -1,12 +1,13 @@
 # 快速上手
 
-下文对应当前仓库代码。下一版[统一引导](superpowers/specs/2026-12-29-onboarding-design.md)尚未实现。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
+下文对应当前仓库代码。行式裸命令首次引导与 `setup` 机器接口已实现；[统一引导](superpowers/specs/2026-12-29-onboarding-design.md) 的 Skill 入口与旧 TUI 下线见后续任务。使用 npm 预发版时，先核对 [README 的版本说明](../README.md)。
 
 | 路径 | 你要有 | 耗时 | 你会得到 |
 | --- | --- | --- | --- |
 | A 离线 demo（POSIX） | Node ≥ 22.5 + bash | 2 分钟 | 在 `/tmp` 隔离目录里跑完 8 步全链路（MockRunner，不碰真实环境） |
-| B 接入真实 Codex / Antigravity / Claude Code | Codex CLI（含自定义网关/MSIX）、Antigravity 或 Claude Code | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
-| C TUI 首次引导 | 同 B | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
+| B 裸命令接入（推荐） | 交互终端 TTY + 本机 Codex / Antigravity / Claude Code 或 API Key | 3–5 分钟 | 七阶段行式问答（含一次性冷启与验证），之后再次运行看一屏状态 |
+| C 手动分步接入真实 Codex / Antigravity / Claude Code | 同 B | 3–5 分钟 | 真实项目里的 SessionStart 生成 + MCP 召回 + 同源浅引导 + 双 Skill |
+| D TUI 首次引导 | 同 C | 5 分钟 | 图形化引导（冷启一次）+ 左树右内容浏览 / 检索 / 行内编辑 |
 
 ---
 
@@ -33,7 +34,26 @@ bash scripts/demo.sh
 
 ---
 
-## 路径 B：接入真实 Codex
+## 路径 B：裸命令接入与日常概览（推荐）
+
+安装 npm 包（或源码 `npm link`）后，在项目目录运行（需要交互终端 TTY）：
+
+```bash
+cd /path/to/your/project
+smarter-memory            # 首次：七阶段行式问答，完成后退出
+smarter-memory            # 已接入：一屏项目状态
+smarter-memory setup      # 明确重新配置（已启用来源走增量，不重复冷启）
+```
+
+- **七阶段**：了解 → 选择来源（Codex / Claude Code / Antigravity 的项目与会话，可逐项目启停）→ 选择模型（复用本机 Agent 配置，或 OpenAI Compatible 的 Base URL / Model / API Key 环境变量名）→ 授权（使用指引 / MCP / SessionStart Hook / 自动 Dreaming / Skill / Git 忽略，逐项展示影响与关闭后果）→ 历史策略与新项目策略 → 确认（逐来源数量、模型去向、用量参考、文件差异与忽略项）→ 执行与验证。确认前不写入文件、不调用模型，中途可取消；模型本机检查未通过会留在模型步骤并给出修复指引（API Key 只显示变量名与 `export` 指引，不保存或回显密钥值）。
+- **先试试**：在了解阶段选 `t`，选一个有效会话并显式确认后只做一次提取，展示耗时、调用次数、输入/输出 Token 与样例；不运行冲突消解或 Dreaming、不写宿主配置与正式进度，之后可继续正式接入或退出。
+- **完成结果**：分开报告配置写入、宿主信任/重载步骤、工具可用、实际生成与检索验证，列出真实记忆样例与可验证的问题；待信任、无历史、无有效内容、部分失败和已就绪分别显示。
+- **日常状态**：再次运行 `smarter-memory` 显示宿主、来源是否启用、共用模型、最近一次整理结果、记忆概览、计量及修复入口，区分空闲、失败与未验证；hooks 计数不作为模型或整理已验证的依据。
+- **非交互不阻塞**：无 TTY 时裸命令不读取 stdin、不写入文件——未接入只输出引导说明，已接入输出一屏状态。脚本/Agent 请用 `smarter-memory setup options|inspect|check|plan|trial|apply --json`（见 [contracts.md §4.1](./contracts.md#41-setup-统一引导与非交互机器接口t11)）。
+
+---
+
+## 路径 C：手动分步接入真实 Codex
 
 ```bash
 # 1. 安装命令（二选一）
@@ -61,7 +81,7 @@ smarter-memory pages && smarter-memory list
 
 ---
 
-## 路径 B2：接入 Antigravity（原生 Plugin）
+## 路径 C2：接入 Antigravity（原生 Plugin）
 
 ```bash
 smarter-memory install --target antigravity --dry-run   # 预览写入的 plugin 文件
@@ -73,7 +93,7 @@ smarter-memory doctor --target antigravity              # 自检 agy 与 plugin 
 - Plugin 目录自包含 `plugin.json`、`hooks.json`（扁平 `SessionStart`）、`mcp_config.json`、`rules/AGENTS.md` 和双 skill，不改用户既有配置、不脏 Git 仓库。
 - 触发宿主不决定模型通道：统一使用用户级 `provider`（未配置时回退 `SMARTER_MEMORY_LLM`）；旧模式仍可选 `SMARTER_MEMORY_LLM=agy`（使用 `agy -p --json-schema`）、`claude` 或 `auto`（探测 `codex` → `agy` → `claude`）；同一项目下各宿主共享 `.smemory/memory.db`。
 
-## 路径 B3：接入 Claude Code（skills-directory plugin）
+## 路径 C3：接入 Claude Code（skills-directory plugin）
 
 ```bash
 smarter-memory install --target claude --dry-run   # 预览 plugin 文件与 CLAUDE.md 托管块
@@ -92,7 +112,7 @@ smarter-memory doctor --target claude              # 自检 claude 与 plugin �
 
 ---
 
-## 路径 C：TUI 首次引导
+## 路径 D：TUI 首次引导
 
 在项目目录运行 `smarter-memory tui`：首次进入四步引导（欢迎与产品概述 → 环境检查，按 `i` 安装 hooks/MCP/skill → 选择项目与最近 k 个会话 → 执行冷启并查看结果）。完成后写入引导标记，之后打开直接进主界面。详见 [tui.md](./tui.md)。
 

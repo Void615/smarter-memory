@@ -58,17 +58,20 @@ npm install -g smarter-memory@alpha
 # git clone https://github.com/Void615/smarter-memory.git && cd smarter-memory
 # npm install && npm run build && npm link
 
-# 1. 预览并安装宿主集成（默认 codex；可选 --target codex|antigravity|all|auto）
+# 1. 进入你的项目目录，运行裸命令完成统一接入（需交互终端 TTY）
+cd /path/to/your/project
+smarter-memory                               # 首次：七阶段行式问答（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证）
+                                             # 已接入：再次运行显示一屏项目状态（宿主/来源/模型/最近整理/计量/修复入口）
+smarter-memory setup                         # 明确重新配置（已启用来源走增量，不重复冷启）
+
+# 脚本/Agent 等非交互环境：裸命令只输出状态或引导说明，不读取输入、不阻塞
+# 机器接口（确认前零写入零模型调用）：smarter-memory setup <subcommand> --json（options / inspect / check / plan / trial / apply）
+
+# 2. 传统分步命令仍然可用（手动配置宿主/冷启/查看）
 smarter-memory install --target all --dry-run
 smarter-memory install --target all          # 也可只装 codex / antigravity / claude
 smarter-memory doctor --target all           # 环境与安装自检
-
-# 2. 进入你的项目目录
-cd /path/to/your/project
 smarter-memory init                          # 写出 .smemory/config.yaml（9 页预设，可按需修改）
-smarter-memory tui                           # 推荐：四步首次引导（含一次性冷启）+ 浏览/检索/行内编辑
-
-# 或纯 CLI 完成冷启与查看：
 smarter-memory bootstrap --k 5               # 取最近 5 个历史会话逐页生成 L1 条目
 smarter-memory pages                         # 先看有哪些页、每页做什么、各多少条
 smarter-memory list                          # 查看已沉淀的条目
@@ -94,9 +97,9 @@ bash scripts/demo.sh
 
 脚本在 `/tmp/sm-demo.XXXXXX` 隔离目录中用 `MockRunner` 跑完 8 步全链路（`install → init + doctor → bootstrap → pages + list → search → edit 锁定 → SessionStart 异步捞取 → uninstall 还原`），不触碰真实 `~/.codex` 与 `~/.smarter-memory`。详见 [docs/quickstart.md](docs/quickstart.md)。
 
-### 3）TUI 与日常掌控
+### 3）日常掌控与状态概览
 
-在项目目录运行 `smarter-memory tui`：首次启动进入四步引导，完成后进入主界面（左导航树：记忆与 9 页目录 / 生成记录 trace / 状态自检 / 运维；右内容随焦点切换），统一键位 `↑↓` / `Enter` / `Esc` / `Tab` / `/` 检索 / `e` 行内编辑（`Ctrl+S` 保存锁定）/ `?` 帮助 / `q` 退出。详见 [docs/tui.md](docs/tui.md)。
+在项目目录直接运行 `smarter-memory`：首次进入行式七阶段引导（确认前不写入文件、不调用模型，中途可取消；可选「先试试」单次提取）；接入后再次运行只显示一屏概览（宿主、来源启停、共用模型、最近整理、计量与修复入口，区分空闲、失败与未验证）。修改配置用 `smarter-memory setup`。旧 TUI 仍可用 `smarter-memory tui`（详见 [docs/tui.md](docs/tui.md)）。
 
 ```bash
 smarter-memory pages                                   # 页目录（用途 / 字段 / active 条数）

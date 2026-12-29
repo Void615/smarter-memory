@@ -71,3 +71,18 @@ test('onboarding: one-time guide marker, plan, complete, reset without clearing 
     cleanupSandbox(sb);
   }
 });
+
+test('bare command: noninteractive first run prints the onboarding guide without old TUI onboarding state, writes or daemon', () => {
+  const sb = makeSandbox('bare-onboarding');
+  try {
+    const res = runCli(sb, []);
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, /Smarter Memory 尚未接入当前项目/);
+    assert.match(res.stdout, /setup plan --json/);
+    assert.match(res.stdout, /未读取输入、未写入文件、未调用模型/);
+    assert.equal(fs.existsSync(path.join(sb.projectDir, '.smemory')), false);
+    assert.equal(fs.existsSync(sb.socketPath), false);
+  } finally {
+    cleanupSandbox(sb);
+  }
+});
