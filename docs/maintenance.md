@@ -11,14 +11,16 @@
 | [PRD.md](../PRD.md) | **产品需求文档（动态迭代）** | 问题洞察、L0–L3 分层记忆模型、当前已落地能力与 L2/L3 Dreaming 规划、范围与验收 | 产品/研发/对外沟通 |
 | [TECH_SPEC.md](../TECH_SPEC.md) | 高层技术架构方案（动态迭代） | 多宿主与跨平台架构、L1 底座总结、L2/L3 Dreaming 蓝图与验证现状 | 架构师、维护者 |
 | [接入设计](superpowers/specs/2026-12-29-onboarding-design.md) | 统一接入产品决策 | 引导顺序、默认值、授权边界与取舍（T01–T14 已交付） | 产品、开发、测试 |
+| [终端视觉设计](superpowers/specs/2026-12-29-onboarding-terminal-visual-design.md) | 终端引导视觉与文案规范 | 行式输出内的颜色/符号/对齐规范、按键、关键屏幕示意与文案规则 | 开发、评审 |
 | [接入计划](superpowers/plans/2026-12-29-onboarding.md) | 交付索引 | `plans/onboarding/` 任务分工、依赖、接口、用例与集成验收 | 开发、评审 |
+| [终端视觉计划](superpowers/plans/2026-12-29-onboarding-terminal-style.md) | 终端视觉改造交付索引 | 样式模块、渲染重写、文档同步与验证步骤 | 开发、评审 |
 | [docs/product.md](./product.md) | 产品口径速查 | 精炼定位、L0–L3 概念表、9 页结构、F1–F7、边界/非目标、术语、表述红线 | 产品/文档/评测/对外沟通 |
 | [docs/architecture.md](./architecture.md) | 实现级技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、统一接入与诊断、配置派生、成本杠杆、可观测 | 维护者、二次开发者 |
 | [docs/contracts.md](./contracts.md) | 接口契约 | CLI、SessionStart Hook、MCP、Daemon RPC、config.yaml、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
 | [docs/quickstart.md](./quickstart.md) | 上手与排障 | 离线 demo / 裸命令引导 / Codex / Antigravity / Claude Code 路径、可复制命令、排障表、卸载清单 | 首次使用者、遇到问题的人 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
 | [eval/README.md](../eval/README.md) | 评测运行手册（权威） | `eval/` CLI、配置字段、SWE-Bench-CL pin、三种条件、判分、指标、已验证/未验证 | 跑评测、接 provider、验收 M4 的人 |
-| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D27，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
+| [docs/decisions.md](./decisions.md) | 决策记录 | ADR（D1–D29，含 Supersedes）、已知限制、未决问题 | 维护者、reviewer |
 | [docs/maintenance.md](./maintenance.md) | 维护约定 | 本文件：改代码同步映射、口径词表、发版与体检清单 | 维护者 |
 | [CHANGELOG.md](../CHANGELOG.md) | 变更日志 | 按版本记录 Added/Changed/Removed | 使用者、维护者 |
 | [scripts/demo.sh](../scripts/demo.sh) | 可执行快速上手 | 路径 A 的自动化实现（改 CLI/输出格式时需同步验证） | 首次使用者、CI |
@@ -37,7 +39,8 @@
 | 改 Hook 事件 / 预算 / payload / 行为 | `contracts.md §5`、`architecture.md §2` | `product.md`（F2/边界）、`decisions.md`（若口径变化新增 ADR） |
 | 改 MCP 工具 / schema / 错误文本 | `contracts.md §6` | `product.md §5/§7`、`skills/smarter-memory/SKILL.md`（使用） |
 | 新增/改 Daemon RPC 或 `StatusResult` | `contracts.md §7` | `architecture.md §2/§6/§7`、`eval/lib/memory.mjs` |
-| 改统一接入 / 终端引导 / 日常状态 | `contracts.md §4.1`、`README.md`、`docs/quickstart.md` | `test/unit-setup*.test.ts`、`unit-onboarding.test.ts`、`scripts/demo.sh` |
+| 改统一接入 / 终端引导 / 日常状态 | `contracts.md §4.1`、`README.md`、`docs/quickstart.md` | `test/unit-setup*.test.ts`、`unit-onboarding.test.ts`、`unit-terminal-style.test.ts`、`scripts/demo.sh` |
+| 改终端引导视觉规范 / 文案 | [终端视觉设计](superpowers/specs/2026-12-29-onboarding-terminal-visual-design.md) | `test/unit-terminal-style.test.ts`、`test/unit-setup-terminal.test.ts`、`decisions.md`（若口径变化新增 ADR） |
 | 改召回打分 / tokenize / limit | `architecture.md §6`、`contracts.md §6/§7` | `test/unit-recall.test.ts`、`product.md`（F3） |
 | 改编辑校验 / protection / revision action | `architecture.md §7`、`product.md §5/§6` | `test/unit-recall.test.ts`、e2e 06/10 |
 | 改守卫规则 / 状态机 | `product.md §5`、`architecture.md §5` | `decisions.md`（若改决策新增 ADR）、e2e 07/08 |
@@ -71,7 +74,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-产品名使用 Smarter Memory，命令和包名使用 `smarter-memory`。`0.1.0-alpha.3` 包含三宿主接入、单一 Skill、直接 API、`memory_add` 和 L2/L3 Dreaming。本地验收覆盖 `npm test` 192 项（176 个单测和 16 个 E2E 步骤）、`eval:test` 35 项（34 通过，1 项因缺少本地数据集跳过）、`eval:smoke` 13 项。
+产品名使用 Smarter Memory，命令和包名使用 `smarter-memory`。`0.1.0-alpha.3` 包含三宿主接入、单一 Skill、直接 API、`memory_add` 和 L2/L3 Dreaming。本地验收覆盖 `npm test` 198 项（30 个单测文件 182 项和 16 个 E2E 步骤）、`eval:test` 35 项（34 通过，1 项因缺少本地数据集跳过）、`eval:smoke` 13 项。
 
 ## 4. 写作规范
 
@@ -101,7 +104,7 @@
 
 ### 5.3 发版检查单
 
-- [ ] `npm test` 全绿（192 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
+- [ ] `npm test` 全绿（198 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
 - [ ] `package.json`、`package-lock.json` 版本号与 `CHANGELOG.md` 发版条目一致
 - [ ] `npm pack --dry-run` 包含 `dist/`、`docs/`、`scripts/`、`skills/`、`README.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] README 状态行、quickstart 的安装方式与事实一致
@@ -121,6 +124,7 @@
 
 | 日期 | 结论 / 主要改动 |
 | --- | --- |
+| 2026-12-29 | **终端引导视觉与文案刷新**：新增零依赖 `src/terminal-style.ts`（16 色 SGR、CJK 显示宽度、`padDisplay`、`middleTruncate`、`shortenPath`、`renderColumns`）；来源与授权合并为一屏表格（来源默认全选检测宿主、编号切换、`p` 按项目调整、`v` 查看会话；授权 Enter 接受、编号切换、`e` 按宿主设置、`?` 查看写入位置与关闭影响）；确认页精简摘要并按 `v` 展开完整文件清单，用量参考去重；执行结果按配置/整理/工具/宿主操作/检索分组，信任与重载步骤中文且不重复；日常概览状态中文化与路径 `~` 缩短，移除内部枚举与英文指令；颜色仅真实 TTY 且未设 `NO_COLOR`/`TERM=dumb` 时启用。同步 `docs/contracts.md §4.1`、`README.md`、`docs/quickstart.md`、`docs/decisions.md`（D29）、`docs/architecture.md`、`docs/README.md` 与 `CHANGELOG.md`。测试：`npm test` 198 项（30 个单测文件 182 项 + E2E 16 步）。 |
 | 2026-12-29 | **接入验收修复（多落点 / 当前选择 / 按宿主模块）**：`setup plan/apply` 来源改按宿主发现的项目驱动，新增 `targets` 与逐落点 `verification.targets`，同目录多宿主共享配置与 Git 忽略，不同落点分别读取进度、生成、记录启用边界、验证与重试，未授权或预览后新发现项目不扩张纳入，仅无来源项目时以启动目录作为无会话新项目落点；手动新项目策略下当前已选项目以 `overrides[sourceKey]="on"` 显式保留（终端自动固定，Skill 同方案并写明传参），尊重已有 `off`/旧设置；终端授权支持多宿主保留差异或按宿主分别设置，确认页按落点列项目/会话/写入位置/变更且文件清单只列一次，开头文案与帮助标题覆盖三宿主，Skill 安装指向 `smarter-memory@alpha`；清理 `setup.ts` 多余空白行。同步 `docs/contracts.md`、`README.md`、`docs/quickstart.md`、`docs/product.md`、`docs/architecture.md`、`docs/decisions.md`（D28）、`PRD.md`、`TECH_SPEC.md`、`skills/smarter-memory/` 与 `CHANGELOG.md`。测试：`npm test` 192 项（29 个单测文件 176 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-29 | **T14 下线旧 TUI 与端到端验收**：移除 `src/tui/`、`test/unit-tui.test.ts`、`docs/tui.md` 与旧 `onboarding_status/plan/complete/reset` RPC、`StatusResult.onboarding` 及 `meta.onboarding_*` 标记；`recent_jobs` 与通用生成能力保留；新增联合验收覆盖双宿主同落点、5+3 预览、试用、跨宿主主动记忆纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；同步 `README.md`、`PRD.md`、`TECH_SPEC.md`、`docs/{product,architecture,contracts,quickstart,README,evaluation,maintenance}.md`、`scripts/demo.sh`、`eval/` 与包说明。测试：`npm test` 187 项（29 个单测文件 171 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-29 | **T13 单一 Skill 与仓库安装入口**：合并 `skills/smarter-memory/SKILL.md` 单入口与 `references/{onboarding,configuration,memory,troubleshooting}.md`，移除旧 `smarter-memory-ops` 源目录；三宿主安装完整嵌套资料，manifest 逐文件记录并保留独立安装/用户修改文件；同步 `README.md`、`docs/contracts.md`、`docs/quickstart.md`、`docs/architecture.md`、`docs/product.md`、`docs/tui.md`、`PRD.md`、`TECH_SPEC.md`、`CHANGELOG.md` 与宿主描述/错误提示。测试：`npm test` 183 项（29 个单测文件 167 项 + E2E 16 步）。 |

@@ -68,7 +68,7 @@ npm install -g smarter-memory@alpha
 
 # 1. 进入你的项目目录，运行裸命令完成统一接入（需交互终端 TTY）
 cd /path/to/your/project
-smarter-memory                               # 首次：七阶段行式问答（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证）
+smarter-memory                               # 首次：七阶段行式引导（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证）
                                              # 已接入：再次运行显示一屏项目状态（宿主/来源/模型/最近整理/计量/修复入口）
 smarter-memory setup                         # 明确重新配置（已启用来源走增量，不重复冷启）
 
@@ -107,7 +107,7 @@ bash scripts/demo.sh
 
 ### 3）日常掌控与状态概览
 
-在项目目录直接运行 `smarter-memory`：首次进入行式七阶段引导（确认前不写入文件、不调用模型，中途可取消；可选「先试试」单次提取）；接入后再次运行只显示一屏概览（宿主、来源启停、共用模型、最近整理、计量与修复入口，区分空闲、失败与未验证）。多项目接入按各自落点分别写入、生成与验证，不把不同目录的内容混在一起。修改配置用 `smarter-memory setup`。脚本或 Agent 使用同一套 `smarter-memory setup options|inspect|check|plan|trial|apply --json`。
+在项目目录直接运行 `smarter-memory`：首次进入行式七阶段引导（确认前不写入文件、不调用模型，中途可取消；可选「先试试」单次提取）；来源与授权各用一屏表格完成，确认页摘要展示落点、模型、授权与用量，完整文件清单按 `v` 展开；路径按 `~` 缩短、状态中文化，颜色仅在真实 TTY 且未设置 `NO_COLOR` 时启用。接入后再次运行只显示一屏概览（宿主、来源启停、共用模型、最近整理、计量与修复入口，区分空闲正常、需要修复、待宿主信任/重载与未验证）。多项目接入按各自落点分别写入、生成与验证，不把不同目录的内容混在一起。修改配置用 `smarter-memory setup`。脚本或 Agent 使用同一套 `smarter-memory setup options|inspect|check|plan|trial|apply --json`。
 
 ```bash
 smarter-memory pages                                   # 页目录（用途 / 字段 / active 条数）
@@ -175,7 +175,7 @@ CLI（薄客户端）───────────────► cli.js    
 | 快速上手与排障：离线 demo / 裸命令引导 / Codex / Antigravity / Claude Code / 排障表 / 卸载清单 | [docs/quickstart.md](docs/quickstart.md) |
 | 评测口径与运行手册（SWE-Bench-CL） | [docs/evaluation.md](docs/evaluation.md)、[eval/README.md](eval/README.md) |
 | Agent Skill：单入口与按需参考资料（接入 / 配置 / 记忆 / 排障） | [skills/smarter-memory/](skills/smarter-memory/) |
-| 设计决策记录（ADR D1–D27）、已知限制、未决问题 | [docs/decisions.md](docs/decisions.md) |
+| 设计决策记录（ADR D1–D29）、已知限制、未决问题 | [docs/decisions.md](docs/decisions.md) |
 | 文档维护约定与发版规则 | [docs/maintenance.md](docs/maintenance.md) |
 | 变更日志 | [CHANGELOG.md](CHANGELOG.md) |
 
@@ -185,7 +185,7 @@ CLI（薄客户端）───────────────► cli.js    
 | --- | --- | --- |
 | **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_add` 主动新增与 `memory_edit` 只编辑、确定性防回滚守卫 |
 | **[统一接入与会话生成](docs/superpowers/specs/2026-12-29-onboarding-design.md)** | ✅ 已交付（T01–T14） | 裸命令行式引导与单一 Skill 共用同一套选项与执行语义：按 Agent 选择来源、共用一个模型（本机 Agent 或直接 API）、逐模块授权与可选 Git 忽略、预览/试用/确认、跨宿主共享知识；旧全屏入口已移除。[查看任务与验收](docs/superpowers/plans/2026-12-29-onboarding.md) |
-| **单一 Agent Skill 与终端引导** | ✅ 已落地 | `smarter-memory` 单入口 Skill（`references/` 按需读取 `onboarding` / `configuration` / `memory` / `troubleshooting`）；裸命令七阶段行式问答与日常一屏状态；`setup` 机器接口 |
+| **单一 Agent Skill 与终端引导** | ✅ 已落地 | `smarter-memory` 单入口 Skill（`references/` 按需读取 `onboarding` / `configuration` / `memory` / `troubleshooting`）；裸命令七阶段行式引导（一屏来源/授权表格、确认折叠详情、中文状态、TTY 颜色降级）与日常一屏状态；`setup` 机器接口。[终端视觉与文案设计](docs/superpowers/specs/2026-12-29-onboarding-terminal-visual-design.md) |
 | **多宿主适配与同源浅引导** | ✅ 已落地 | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin + Claude Code skills-directory plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` / `ClaudeRunner` |
 | **Windows 原生支持** | ✅ 已落地 | Named Pipe IPC、`src/platform.ts`、PowerShell Hook 语法、`codex exec` stdin 传参、MSIX Codex Desktop 自动探测、MCP annotations 与 `windows-latest` CI |
 | **评测基础设施（`eval/`）** | ✅ 已落地 | SWE-Bench-CL 序列 + 本地 Codex provider 复用 + `none / native / smarter-memory` 三条件 + 离线 smoke 与单测 |
@@ -193,7 +193,7 @@ CLI（薄客户端）───────────────► cli.js    
 | **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现 | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
-- `npm test` **192/192 通过**（29 个单测文件 176 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
+- `npm test` **198/198 通过**（30 个单测文件 182 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
 - Windows 11 真机实测通过（MSIX `codex.exe` + 自定义本地网关全链路多轮沉淀、召回、编辑与防回滚）；
 - POSIX 离线演示 `bash scripts/demo.sh`、评测烟测 `npm run eval:smoke`（13/13）与评测单测 `npm run eval:test`（35/35）通过。
 
@@ -225,7 +225,7 @@ CLI（薄客户端）───────────────► cli.js    
 ```bash
 npm install
 npm run build
-npm test            # 192 项：29 个单测文件（176 项）+ e2e.test.ts（16 步），约 6–15s
+npm test            # 198 项：30 个单测文件（182 项）+ e2e.test.ts（16 步），约 6–15s
 bash scripts/demo.sh # POSIX 离线演示
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

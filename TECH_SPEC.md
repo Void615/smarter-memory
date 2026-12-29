@@ -156,7 +156,7 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 192 项全绿（29 个单测文件 176 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 198 项全绿（30 个单测文件 182 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。
 

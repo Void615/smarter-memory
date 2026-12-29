@@ -102,7 +102,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
   - **Claude Code**：以 skills-directory plugin（`~/.claude/skills/smarter-memory/`）形态安装，含 hooks / `.mcp.json` / 单一 Skill 含 `references/`，另写 `~/.claude/CLAUDE.md` 托管块；生成走 `claude -p`。
   - 三者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|claude|all|auto`。
 - **单一 Agent Skill**：`skills/smarter-memory/SKILL.md` 负责按任务分流，按需读取同目录 `references/{onboarding,configuration,memory,troubleshooting}.md`，覆盖未安装 CLI 的委托接入、模型与配置、主动记忆、检索与排障；安装/检查/卸载按 manifest 逐文件记录，保留独立安装与用户修改的文件。
-- **终端引导与日常概览**：裸命令 `smarter-memory` 在 TTY 首次进入七阶段行式问答（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证，含「先试试」单次提取），接入后再次运行显示一屏项目状态；无 TTY 不读输入不阻塞。`setup options|inspect|check|plan|trial|apply --json` 供脚本与 Skill 共用同一套选项、预览与确认语义；`setup` 明确重配且已启用来源走增量。
+- **终端引导与日常概览**：裸命令 `smarter-memory` 在 TTY 首次进入七阶段行式引导（了解 → 来源 → 模型 → 授权 → 策略 → 确认 → 执行验证，含「先试试」单次提取；来源与授权为单屏表格、确认页折叠详情、状态中文化），接入后再次运行显示一屏项目状态；无 TTY 不读输入不阻塞。`setup options|inspect|check|plan|trial|apply --json` 供脚本与 Skill 共用同一套选项、预览与确认语义；`setup` 明确重配且已启用来源走增量。
 
 ### F7. 全本地、零密钥、跨平台运行
 - **模型通道复用本机 CLI 或直接 API**：`SMARTER_MEMORY_LLM=codex|agy|claude|auto|mock`，复用本地 `codex exec`（兼容 OpenAI 登录与自定义网关/provider 如 `bearer-token`）、`agy -p --json-schema` 或 `claude -p`；统一接入也可选择 OpenAI Compatible 直接 API（`baseUrl/model/keyEnv`，密钥只经环境变量提供），离线测试可切 `mock`。

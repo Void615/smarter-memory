@@ -1038,9 +1038,9 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     {
       id: 'guidance',
       label: '使用指引',
-      description: '给所选宿主添加托管规则，影响主动召回、纠偏和上下文占用。',
+      description: '让 Agent 主动召回、纠偏并遵循约定',
       impact: '写入宿主托管规则块（AGENTS.md / CLAUDE.md / rules），影响主动召回、纠偏与上下文占用。',
-      disabled_behavior: '不写对应规则文件或块；若保留 MCP，仍会提供工具说明和初始化指引。',
+      disabled_behavior: '不写规则文件或块；若保留 MCP，仍会提供工具说明和初始化指引。',
       default: true,
       host_files: {
         codex: files.codex.guidance,
@@ -1051,9 +1051,9 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     {
       id: 'mcp',
       label: 'MCP',
-      description: '挂载查询、新增和编辑工具。',
+      description: '提供记忆查询、新增与编辑工具',
       impact: '注册宿主 MCP server，向宿主提供 memory_pages / memory_search / memory_edit / memory_add 工具。',
-      disabled_behavior: '可通过 CLI 与已有 Markdown 操作，宿主不提供这些 MCP 工具。',
+      disabled_behavior: '将通过 CLI 管理记忆，宿主不提供这些 MCP 工具。',
       default: true,
       host_files: {
         codex: files.codex.mcp,
@@ -1064,7 +1064,7 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     {
       id: 'hook',
       label: 'SessionStart Hook',
-      description: '新会话启动时异步安排符合条件的历史整理，不阻塞对话。',
+      description: '新会话启动时异步整理历史',
       impact: '注册 SessionStart Hook；新会话启动时异步触发启用来源的增量整理，不阻塞对话。',
       disabled_behavior: '只按要求生成；关闭 Hook 不影响用户确认的首次冷启。',
       default: true,
@@ -1077,7 +1077,7 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     {
       id: 'dreaming',
       label: '自动 Dreaming',
-      description: '满足条件时额外调用同一模型生成或更新概览与专题。',
+      description: '按需生成项目概览与专题',
       impact: '生成完成后满足阈值时复用同一模型更新 L2 wiki 与 L3 MEMORY.md。',
       disabled_behavior: '保留已有文档，可手动触发；项目 YAML 关闭自动整理时也不自动运行。',
       default: true,
@@ -1090,7 +1090,7 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     {
       id: 'skill',
       label: 'Skill',
-      description: '在所选宿主安装一份带参考资料的 Skill。',
+      description: '教 Agent 使用同一套记忆流程',
       impact: '在宿主 skill 目录写入一份带 references/ 资料的受管 Skill，便于 Agent 使用同一套决策。',
       disabled_behavior: 'CLI 可独立使用；预先独立安装的 Skill 与本次受管文件区分处理。',
       default: true,
@@ -1112,16 +1112,16 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
     modules,
     cold_start: {
       modes: [
-        { mode: 'recent', label: '最近 N 个', description: '每个选中的 Agent Project 取窗口内最近 N 个合格会话，不足不补旧记录。', default_limit: COLD_LIMIT_DEFAULT },
-        { mode: 'window', label: '近 7 天全部', description: '取窗口内全部合格会话。' },
-        { mode: 'skip', label: '跳过历史', description: '不整理已有历史，仅积累启用后的新内容。' },
+        { mode: 'recent', label: '最近 N 个', description: '每个项目取窗口内最近 N 个合格会话，不足不补旧记录', default_limit: COLD_LIMIT_DEFAULT },
+        { mode: 'window', label: '近 7 天全部', description: '取窗口内全部合格会话' },
+        { mode: 'skip', label: '跳过历史', description: '只整理以后的新内容，不处理已有历史' },
       ],
       default_window_days: WINDOW_DAYS_DEFAULT,
       default_limit: COLD_LIMIT_DEFAULT,
     },
     new_project_policy: [
-      { value: true, label: '自动启用', description: '以后新发现的项目在首次使用即启用，并按首次历史策略处理一次；当前已选项目保持启用。' },
-      { value: false, label: '手动启用', description: '以后新发现的项目在显式开启前保持静默；当前已选项目通过 overrides[sourceKey]="on" 明确保留。' },
+      { value: true, label: '自动启用', description: '以后新发现的项目首次使用时自动启用，并按首次历史策略整理一次' },
+      { value: false, label: '手动启用', description: '以后新发现的项目保持静默，直到你明确开启；当前已选项目仍保持启用' },
     ],
     git_ignore: {
       default: true,
@@ -1131,13 +1131,13 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       rule: '.smemory/',
     },
     providers: [
-      { kind: 'codex', label: 'Codex 本机配置', description: '复用 Codex 的模型配置，不新建另一套账户。', fields: [] },
-      { kind: 'claude', label: 'Claude Code 本机配置', description: '复用 Claude Code 的模型配置。', fields: [] },
-      { kind: 'antigravity', label: 'Antigravity 本机配置', description: '复用 Antigravity 的模型配置。', fields: [] },
+      { kind: 'codex', label: 'Codex 本机配置', description: '复用本机 Codex 的模型与配置', fields: [] },
+      { kind: 'claude', label: 'Claude Code 本机配置', description: '复用本机 Claude Code 的模型与配置', fields: [] },
+      { kind: 'antigravity', label: 'Antigravity 本机配置', description: '复用本机 Antigravity 的模型与配置', fields: [] },
       {
         kind: 'api',
         label: 'OpenAI Compatible 自定义服务',
-        description: '直连 OpenAI Compatible 接口；密钥通过本机环境变量提供，不写入配置。',
+        description: '自定义 Base URL、模型名和环境变量，直连兼容接口',
         fields: ['baseUrl', 'model', 'keyEnv'],
       },
     ],
