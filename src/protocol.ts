@@ -514,6 +514,35 @@ export interface SetupProjectChange {
   action: 'create' | 'update' | 'unchanged' | 'skip';
   kind: 'settings' | 'project-config' | 'git-ignore' | 'host' | 'manifest';
   detail?: string;
+  /** Landing root for project-config and git-ignore changes. */
+  root?: string;
+}
+
+export interface SetupPlanTargetProject {
+  harness: HarnessId;
+  projectId: string;
+  sourceKey: string;
+  name: string;
+  root: string;
+  selected: number;
+  skipped: number;
+  mode?: 'cold' | 'incremental';
+}
+
+/** One landing root selected for onboarding: all hosts written to the same directory share it once. */
+export interface SetupPlanTarget {
+  root: string;
+  project_key: string;
+  name: string;
+  memory_dir: string;
+  /** True only for the launch-directory new project configured when no source project is discovered. */
+  new_project: boolean;
+  sources: HarnessId[];
+  projects: SetupPlanTargetProject[];
+  selected: number;
+  skipped: number;
+  changes: SetupProjectChange[];
+  writes: string[];
 }
 
 export interface SetupPlanSummary {
@@ -551,6 +580,7 @@ export interface SetupPlan {
   install: InstallPlan;
   manualSteps: ManualStep[];
   project_changes: SetupProjectChange[];
+  targets: SetupPlanTarget[];
   usage: SetupUsagePlan;
   summary: SetupPlanSummary;
   confirmation: { required: true; writes: string[]; model_calls: 0 };
@@ -573,34 +603,52 @@ export interface SetupStepResult {
   data?: Record<string, unknown>;
 }
 
+export type SetupGenerationVerification = {
+  status: 'done' | 'partial' | 'failed' | 'empty' | 'skipped' | 'not_run';
+  reason?: string;
+  job_id: number | null;
+  selected: number;
+  processed: number;
+  failed: number;
+  skipped: number;
+  created: number;
+  updated: number;
+  invalidated: number;
+  tokens_in: number;
+  tokens_out: number;
+  llm_calls: number;
+  duration_ms: number;
+};
+
+export type SetupRetrievalVerification = {
+  status: 'available' | 'empty' | 'not_run';
+  active_items: number;
+  samples: Array<{ id: string; page: string; title: string }>;
+  suggested_question?: string;
+};
+
+/** Per-landing-root verification so multi-root apply never blends progress across projects. */
+export interface SetupVerificationTarget {
+  root: string;
+  project_key: string;
+  name: string;
+  new_project: boolean;
+  selected: number;
+  config_writes: string[];
+  generation: SetupGenerationVerification;
+  retrieval: SetupRetrievalVerification;
+  error?: string;
+}
+
 export interface SetupVerification {
   state: 'ready' | 'pending_trust' | 'no_history' | 'no_content' | 'partial_failure' | 'failed';
   states: Array<'pending_trust' | 'no_history' | 'no_content' | 'partial_failure' | 'failed'>;
   config_writes: { status: 'applied' | 'unchanged' | 'failed'; paths: string[] };
   host_trust: { status: 'pending' | 'not_required'; steps: ManualStep[] };
   tools: { status: 'available' | 'partial' | 'unavailable'; hosts: HostReadiness[] };
-  generation: {
-    status: 'done' | 'partial' | 'failed' | 'empty' | 'skipped' | 'not_run';
-    reason?: string;
-    job_id: number | null;
-    selected: number;
-    processed: number;
-    failed: number;
-    skipped: number;
-    created: number;
-    updated: number;
-    invalidated: number;
-    tokens_in: number;
-    tokens_out: number;
-    llm_calls: number;
-    duration_ms: number;
-  };
-  retrieval: {
-    status: 'available' | 'empty' | 'not_run';
-    active_items: number;
-    samples: Array<{ id: string; page: string; title: string }>;
-    suggested_question?: string;
-  };
+  generation: SetupGenerationVerification;
+  retrieval: SetupRetrievalVerification;
+  targets: SetupVerificationTarget[];
   next_steps: string[];
 }
 

@@ -44,7 +44,7 @@ smarter-memory            # 已接入：一屏项目状态
 smarter-memory setup      # 明确重新配置（已启用来源走增量，不重复冷启）
 ```
 
-- **七阶段**：了解 → 选择来源（Codex / Claude Code / Antigravity 的项目与会话，可逐项目启停）→ 选择模型（复用本机 Agent 配置，或 OpenAI Compatible 的 Base URL / Model / API Key 环境变量名）→ 授权（使用指引 / MCP / SessionStart Hook / 自动 Dreaming / Skill / Git 忽略，逐项展示影响与关闭后果）→ 历史策略与新项目策略 → 确认（逐来源数量、模型去向、用量参考、文件差异与忽略项）→ 执行与验证。确认前不写入文件、不调用模型，中途可取消；模型本机检查未通过会留在模型步骤并给出修复指引（API Key 只显示变量名与 `export` 指引，不保存或回显密钥值）。
+- **七阶段**：了解 → 选择来源（按 Codex / Claude Code / Antigravity 列出各自项目与会话及 `.smemory/` 落点，项目启停是一个可选汇总提示，不逐项目强制问答；无会话的新项目也可配置）→ 选择模型（复用本机 Agent 配置，或 OpenAI Compatible 的 Base URL / Model / API Key 环境变量名）→ 授权（使用指引 / MCP / SessionStart Hook / 自动 Dreaming / Skill / Git 忽略，按宿主独立设置：单宿主保持简单开关，多宿主可保留宿主差异或按宿主分别调整）→ 历史策略与新项目策略（当前已选项目显式保留，`autoEnable` 只决定以后新发现项目）→ 确认（按落点展示每个已选项目、会话数、写入位置与变更，多落点分开列出且文件清单只出现一次，并给出模型去向、用量参考与忽略项）→ 执行与验证（按落点隔离生成、进度与验证，失败只重试未完成落点）。确认前不写入文件、不调用模型，中途可取消；模型本机检查未通过会留在模型步骤并给出修复指引（API Key 只显示变量名与 `export` 指引，不保存或回显密钥值）。
 - **先试试**：在了解阶段选 `t`，选一个有效会话并显式确认后只做一次提取，展示耗时、调用次数、输入/输出 Token 与样例；不运行冲突消解或 Dreaming、不写宿主配置与正式进度，之后可继续正式接入或退出。
 - **完成结果**：分开报告配置写入、宿主信任/重载步骤、工具可用、实际生成与检索验证，列出真实记忆样例与可验证的问题；待信任、无历史、无有效内容、部分失败和已就绪分别显示。
 - **日常状态**：再次运行 `smarter-memory` 显示宿主、来源是否启用、共用模型、最近一次整理结果、记忆概览、计量及修复入口，区分空闲、失败与未验证；hooks 计数不作为模型或整理已验证的依据。
@@ -107,7 +107,7 @@ smarter-memory doctor --target claude              # 自检 claude 与 plugin �
 
 ---
 
-**模块授权与 Git 忽略（统一引导 / 结构化安装计划）**：`planInstall(cfg, settings, roots)` 按 `settings.modules` 逐宿主生成文件与托管块计划（不写盘），`applyInstall(plan)` 只应用计划中的写入/删除，预览与实际变更文件一致。关闭 `guidance` / `mcp` / `hook` / `skill` 时对应宿主文件或托管块不生成；仅把宿主选作会话来源（对应模块全关）时该宿主配置零写入；`dreaming` 无宿主文件。是否把 `.smemory/` 加入项目 `.gitignore` 只由 `settings.ignoreGit` 控制：默认开启，仅对 Git 项目追加一次 `.smemory/`（保留原内容、不重复追加、不覆盖已有规则），非 Git 项目或关闭时不写。现有 `smarter-memory install` 命令仍按全部模块安装且不改项目 `.gitignore`。
+**模块授权与 Git 忽略（统一引导 / 结构化安装计划）**：`planInstall(cfg, settings, roots)` 按 `settings.modules` 逐宿主生成文件与托管块计划（不写盘），`applyInstall(plan)` 只应用计划中的写入/删除，预览与实际变更文件一致。关闭 `guidance` / `mcp` / `hook` / `skill` 时对应宿主文件或托管块不生成；仅把宿主选作会话来源（对应模块全关）时该宿主配置零写入；`dreaming` 无宿主文件。各宿主模块可独立开关（例如只给 Codex 启用 MCP/Hook），重配不会用其他宿主的授权覆盖差异。是否把 `.smemory/` 加入项目 `.gitignore` 只由 `settings.ignoreGit` 控制：默认开启，按每个落点分别检查，仅对 Git 项目追加一次 `.smemory/`（保留原内容、不重复追加、不覆盖已有规则），非 Git 项目或关闭时不写。现有 `smarter-memory install` 命令仍按全部模块安装且不改项目 `.gitignore`。
 
 ---
 

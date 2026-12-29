@@ -54,7 +54,7 @@ Smarter Memory 的核心观点是：**不同层级的记忆不是谁替代谁，
 
 > 请安装这个仓库里的 Smarter Memory Skill，检查我的环境，先说明影响，再带我完成接入。
 
-Agent 读取 `smarter-memory setup options/inspect/check/plan --json` 的结构化选项与只读状态，和终端共用同一套模型、来源、计划、确认与取消语义；只有你明确确认计划后才应用宿主与项目变更。
+Agent 读取 `smarter-memory setup options/inspect/check/plan --json` 的结构化选项与只读状态，和终端共用同一套模型、来源、计划、确认与取消语义；只有你明确确认计划后才应用宿主与项目变更。来源按宿主项目驱动并落到各自的项目目录，同目录多宿主共享一次项目配置；各宿主模块可独立授权；当前已选项目与以后新项目的启用策略分开。
 
 ### 1）接入真实 Codex / Antigravity（推荐，约 3 分钟）
 
@@ -107,7 +107,7 @@ bash scripts/demo.sh
 
 ### 3）日常掌控与状态概览
 
-在项目目录直接运行 `smarter-memory`：首次进入行式七阶段引导（确认前不写入文件、不调用模型，中途可取消；可选「先试试」单次提取）；接入后再次运行只显示一屏概览（宿主、来源启停、共用模型、最近整理、计量与修复入口，区分空闲、失败与未验证）。修改配置用 `smarter-memory setup`。脚本或 Agent 使用同一套 `smarter-memory setup options|inspect|check|plan|trial|apply --json`。
+在项目目录直接运行 `smarter-memory`：首次进入行式七阶段引导（确认前不写入文件、不调用模型，中途可取消；可选「先试试」单次提取）；接入后再次运行只显示一屏概览（宿主、来源启停、共用模型、最近整理、计量与修复入口，区分空闲、失败与未验证）。多项目接入按各自落点分别写入、生成与验证，不把不同目录的内容混在一起。修改配置用 `smarter-memory setup`。脚本或 Agent 使用同一套 `smarter-memory setup options|inspect|check|plan|trial|apply --json`。
 
 ```bash
 smarter-memory pages                                   # 页目录（用途 / 字段 / active 条数）
@@ -193,7 +193,7 @@ CLI（薄客户端）───────────────► cli.js    
 | **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
-- `npm test` **187/187 通过**（29 个单测文件 171 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
+- `npm test` **192/192 通过**（29 个单测文件 176 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
 - Windows 11 真机实测通过（MSIX `codex.exe` + 自定义本地网关全链路多轮沉淀、召回、编辑与防回滚）；
 - POSIX 离线演示 `bash scripts/demo.sh`、评测烟测 `npm run eval:smoke`（13/13）与评测单测 `npm run eval:test`（35/35）通过。
 
@@ -225,7 +225,7 @@ CLI（薄客户端）───────────────► cli.js    
 ```bash
 npm install
 npm run build
-npm test            # 187 项：29 个单测文件（171 项）+ e2e.test.ts（16 步），约 6–15s
+npm test            # 192 项：29 个单测文件（176 项）+ e2e.test.ts（16 步），约 6–15s
 bash scripts/demo.sh # POSIX 离线演示
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）

@@ -4,7 +4,7 @@
 
 ## 统一接入与会话生成（T01–T14 已交付）
 
-用户可以自己运行 `smarter-memory`，也可以请 Agent 按同一份引导协助接入。用户选定会话来源、共用的生成模型和授权范围。各 Agent 分开记录处理进度，同一目录共享项目记忆。
+用户可以自己运行 `smarter-memory`，也可以请 Agent 按同一份引导协助接入。用户选定会话来源、共用的生成模型和授权范围。各 Agent 分开记录处理进度，同一目录共享项目记忆；来源按宿主发现的项目驱动并落到各自项目目录，多落点分别写入、生成和验证；宿主模块可按宿主独立授权。当前已选项目与以后新项目的启用策略相互独立，当前选择通过 `overrides` 显式保留。
 
 [引导与产品规则](superpowers/specs/2026-12-29-onboarding-design.md) · [独立任务与验收](superpowers/plans/2026-12-29-onboarding.md)
 
@@ -62,7 +62,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 - **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与单一 Skill（含按需参考资料）引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
 - **F4 反馈与主动新增**：`memory_edit` 只能改已有 `active` 条目的 title/fields；`memory_add` 只在用户明确要求时新增 `protection=1` 条目；不提供删除、作废或复活，同页同名冲突返回已有条目 ID。
 - **F5 防回滚**：Agent 编辑或主动新增 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
-- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套单一 Skill（接入/配置/记忆/排障分册）、裸命令行式引导与 `setup` 机器接口；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据与独立安装的 Skill。
+- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套单一 Skill（接入/配置/记忆/排障分册）、裸命令行式引导与 `setup` 机器接口；模块可按宿主独立授权，多项目按各自落点隔离生成与进度；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据与独立安装的 Skill。
 - **F7 本地存储与跨平台**。记忆保存在项目内，模型请求由本机 `codex exec`、`agy -p`、`claude -p` 或 OpenAI Compatible 直接 API 交给用户选定的服务处理（生成与 Dreaming 共用同一配置）。离线演练可用 `mock`。支持 macOS、Linux 和 Windows。
 
 ## 6. 边界与非目标

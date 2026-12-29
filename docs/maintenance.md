@@ -71,7 +71,7 @@
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |
 | 项目（project） | 「工作区」「仓库」 | 根 = 含 `.smemory/` 的目录（向上查找并跳过全局 home），否则 cwd；`project_key = p_<sha1[:10]>` |
 
-**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity/Claude Code 三宿主适配 + Windows 原生支持 + 同源浅引导与单一 Skill（含按需 `references/` 分册）；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming、直接 API 与统一接入（行式裸命令、`setup` 机器接口、`memory_add`））」。测试数字统一写「`npm test` 187 项（29 个单测文件 171 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
+**称呼**：产品名统一写 `Smarter Memory`（代码/命令为 `smarter-memory`）。版本状态统一写「`0.1.0-alpha.2`（L1 结构化事实底座 + Codex/Antigravity/Claude Code 三宿主适配 + Windows 原生支持 + 同源浅引导与单一 Skill（含按需 `references/` 分册）；Unreleased 已落地 Phase 1–2 L2/L3 Dreaming、直接 API 与统一接入（行式裸命令、`setup` 机器接口、`memory_add`））」。测试数字统一写「`npm test` 192 项（29 个单测文件 176 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip 数据集未缓存）、`eval:smoke` 13 项检查」。
 
 ## 4. 写作规范
 
@@ -101,7 +101,7 @@
 
 ### 5.3 发版检查单
 
-- [ ] `npm test` 全绿（187 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
+- [ ] `npm test` 全绿（192 项）；`bash scripts/demo.sh` 跑通；`npm run eval:smoke`（13 项）与 `npm run eval:test`（35 项）通过
 - [ ] `package.json`、`package-lock.json` 版本号与 `CHANGELOG.md` 发版条目一致
 - [ ] `npm pack --dry-run` 包含 `dist/`、`docs/`、`scripts/`、`skills/`、`README.md`、`CHANGELOG.md`、`LICENSE`
 - [ ] README 状态行、quickstart 的安装方式与事实一致
@@ -121,6 +121,7 @@
 
 | 日期 | 结论 / 主要改动 |
 | --- | --- |
+| 2026-12-29 | **接入验收修复（多落点 / 当前选择 / 按宿主模块）**：`setup plan/apply` 来源改按宿主发现的项目驱动，新增 `targets` 与逐落点 `verification.targets`，同目录多宿主共享配置与 Git 忽略，不同落点分别读取进度、生成、记录启用边界、验证与重试，未授权或预览后新发现项目不扩张纳入，仅无来源项目时以启动目录作为无会话新项目落点；手动新项目策略下当前已选项目以 `overrides[sourceKey]="on"` 显式保留（终端自动固定，Skill 同方案并写明传参），尊重已有 `off`/旧设置；终端授权支持多宿主保留差异或按宿主分别设置，确认页按落点列项目/会话/写入位置/变更且文件清单只列一次，开头文案与帮助标题覆盖三宿主，Skill 安装指向 `smarter-memory@alpha`；清理 `setup.ts` 多余空白行。同步 `docs/contracts.md`、`README.md`、`docs/quickstart.md`、`docs/product.md`、`docs/architecture.md`、`docs/decisions.md`（D28）、`PRD.md`、`TECH_SPEC.md`、`skills/smarter-memory/` 与 `CHANGELOG.md`。测试：`npm test` 192 项（29 个单测文件 176 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-29 | **T14 下线旧 TUI 与端到端验收**：移除 `src/tui/`、`test/unit-tui.test.ts`、`docs/tui.md` 与旧 `onboarding_status/plan/complete/reset` RPC、`StatusResult.onboarding` 及 `meta.onboarding_*` 标记；`recent_jobs` 与通用生成能力保留；新增联合验收覆盖双宿主同落点、5+3 预览、试用、跨宿主主动记忆纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；同步 `README.md`、`PRD.md`、`TECH_SPEC.md`、`docs/{product,architecture,contracts,quickstart,README,evaluation,maintenance}.md`、`scripts/demo.sh`、`eval/` 与包说明。测试：`npm test` 187 项（29 个单测文件 171 项 + E2E 16 步）、`eval:test` 35 项（34 pass + 1 skip）、`eval:smoke` 13 项。 |
 | 2026-12-29 | **T13 单一 Skill 与仓库安装入口**：合并 `skills/smarter-memory/SKILL.md` 单入口与 `references/{onboarding,configuration,memory,troubleshooting}.md`，移除旧 `smarter-memory-ops` 源目录；三宿主安装完整嵌套资料，manifest 逐文件记录并保留独立安装/用户修改文件；同步 `README.md`、`docs/contracts.md`、`docs/quickstart.md`、`docs/architecture.md`、`docs/product.md`、`docs/tui.md`、`PRD.md`、`TECH_SPEC.md`、`CHANGELOG.md` 与宿主描述/错误提示。测试：`npm test` 183 项（29 个单测文件 167 项 + E2E 16 步）。 |
 | 2026-12-27 | **Phase 2 L2/L3 Dreaming 文档同步**：更新 `README.md`、`PRD.md`、`TECH_SPEC.md`、`docs/contracts.md`、`docs/architecture.md`、`docs/product.md`、`docs/maintenance.md`、`CHANGELOG.md` 与双 Skill，记录 L2 `.smemory/wiki/*.md`、后台低频自动触发、`Store.enqueueJob` NULL 去重与浅召回指引。测试：`npm test` 72 项（12 个单测文件 56 项 + E2E 16 步）。 |

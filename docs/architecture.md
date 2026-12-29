@@ -148,8 +148,8 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 10. 统一接入、终端状态与诊断
 
-- **共享流程**（`src/setup.ts`）：`buildSetupOptions` / `inspectSetup` / `checkSetup` / `planSetup` / `trialSetup` / `applySetup` 构成唯一产品契约；`src/setup-cli.ts` 提供 `setup options|inspect|check|plan|trial|apply --json`（stdin 草稿或确认计划，帮助与只读命令零写入），`src/setup-terminal.ts` 实现裸命令七阶段行式问答与再次运行的一屏状态，`src/trial.ts` 复用单页提取做单次试用。`src/cli.ts` 只做路由。
-- **授权与安全**：预览只读本地元信息，不写文件、不调用模型；`trial` 需显式确认且仅一次提取、不跑 reconcile/Dreaming、不写正式进度；`apply` 需确认计划并重新校验 Provider/配置/安装路径，取消或计划过期不写入。旧 `onboarding_*` RPC、状态字段与全屏入口已移除，旧完成标记在打开数据库时清理。
+- **共享流程**（`src/setup.ts`）：`buildSetupOptions` / `inspectSetup` / `checkSetup` / `planSetup` / `trialSetup` / `applySetup` 构成唯一产品契约；`src/setup-cli.ts` 提供 `setup options|inspect|check|plan|trial|apply --json`（stdin 草稿或确认计划，帮助与只读命令零写入），`src/setup-terminal.ts` 实现裸命令七阶段行式问答与再次运行的一屏状态，`src/trial.ts` 复用单页提取做单次试用。`src/cli.ts` 只做路由。计划以宿主发现的项目驱动，按落点（物理目录）分组：同目录多宿主共享一次项目配置与 Git 忽略，不同落点分别读取进度、生成（发往各自 daemon `generate`）、记录启用边界、校验与重试；仅在未发现任何来源项目时以启动目录作为无会话新项目落点。确认计划外的项目不会在 `apply` 时被扩张纳入。终端授权按宿主独立设置模块，策略阶段在手动新项目策略下用 `overrides[sourceKey]="on"` 显式保留当前已选项目；Skill 使用同一方案。
+- **授权与安全**：预览只读本地元信息，不写文件、不调用模型；`trial` 需显式确认且仅一次提取、不跑 reconcile/Dreaming、不写正式进度；`apply` 需确认计划并重新校验 Provider、各落点配置、目标项目授权与按确认计划重算的安装路径，取消或计划过期/越权不写入；`verification.targets` 按落点给出写入、生成与检索结果。旧 `onboarding_*` RPC、状态字段与全屏入口已移除，旧完成标记在打开数据库时清理。
 - **日常诊断**：裸命令非 TTY 时只输出引导说明或一屏状态（不读 stdin、不写文件）；状态展示宿主/来源、共用模型、最近一次生成（`recent_jobs`）、计量与修复入口，区分空闲、失败与未验证。`doctor` 复用同一组适配器检查且不写项目目录；`status --json` 提供结构化状态。
 
 ## 11. 评测与可观测

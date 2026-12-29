@@ -233,7 +233,8 @@ function normalizeApply(value: unknown, root: string): any {
   let text = JSON.stringify(value)
     .split(escapedRoot)
     .join('<ROOT>')
-    .replace(/itm_[0-9a-f]+/g, 'itm_*');
+    .replace(/itm_[0-9a-f]+/g, 'itm_*')
+    .replace(/p_[0-9a-f]{10}/g, 'p_*');
   const parsed = JSON.parse(text);
   const scrub = (node: any) => {
     if (!node || typeof node !== 'object') return;
@@ -245,14 +246,17 @@ function normalizeApply(value: unknown, root: string): any {
     for (const v of Object.values(node)) scrub(v);
   };
   scrub(parsed);
-  const retrieval = parsed?.verification?.retrieval;
-  if (retrieval && Array.isArray(retrieval.samples)) {
-    retrieval.samples.sort(
-      (a: any, b: any) =>
-        String(a.page).localeCompare(String(b.page)) || String(a.title).localeCompare(String(b.title)),
-    );
-    if (retrieval.suggested_question) retrieval.suggested_question = '<SUGGESTED>';
-  }
+  const sortRetrieval = (retrieval: any) => {
+    if (retrieval && Array.isArray(retrieval.samples)) {
+      retrieval.samples.sort(
+        (a: any, b: any) =>
+          String(a.page).localeCompare(String(b.page)) || String(a.title).localeCompare(String(b.title)),
+      );
+      if (retrieval.suggested_question) retrieval.suggested_question = '<SUGGESTED>';
+    }
+  };
+  sortRetrieval(parsed?.verification?.retrieval);
+  for (const target of parsed?.verification?.targets ?? []) sortRetrieval(target.retrieval);
   const nextSteps = parsed?.verification?.next_steps;
   if (Array.isArray(nextSteps)) {
     parsed.verification.next_steps = nextSteps.map((step: string) =>
@@ -284,7 +288,10 @@ test('skill bundle: single routed entry with complete references installed on al
   assert.match(skillDoc, /memory_add|memory_edit/);
 
   const onboarding = fs.readFileSync(path.join(SKILL_SOURCE_DIR, 'references/onboarding.md'), 'utf8');
-  assert.match(onboarding, /npm install -g smarter-memory/);
+  assert.match(onboarding, /npm install -g smarter-memory@alpha/);
+  assert.match(onboarding, /latest.*旧版|旧版.*latest/);
+  assert.match(onboarding, /overrides\[sourceKey\]/);
+  assert.match(onboarding, /plan\.targets/);
   assert.match(onboarding, /git clone/);
   assert.match(onboarding, /setup options/);
   assert.match(onboarding, /setup inspect/);

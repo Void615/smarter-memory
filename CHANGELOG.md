@@ -5,7 +5,7 @@
 ## [Unreleased]
 
 ### Added
-- **统一接入与会话生成的完整交付（T01–T14）**：裸命令 `smarter-memory` 首次七阶段行式引导与再次运行一屏状态、`setup options|inspect|check|plan|trial|apply --json` 共享机器接口、单次试用、直接 OpenAI Compatible API、来源限定进度与修订、模块级授权与可选 Git 忽略、`memory_add` 主动记忆；新增联合验收覆盖双宿主同落点与同 ID、5+3 预览、试用、跨宿主纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；`npm test` 187/187（29 个单测文件 171 项 + E2E 16 步）。
+- **统一接入与会话生成的完整交付（T01–T14）**：裸命令 `smarter-memory` 首次七阶段行式引导与再次运行一屏状态、`setup options|inspect|check|plan|trial|apply --json` 共享机器接口、单次试用、直接 OpenAI Compatible API、来源限定进度与修订、模块级授权与可选 Git 忽略、`memory_add` 主动记忆；新增联合验收覆盖双宿主同落点与同 ID、5+3 预览、试用、跨宿主纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；`npm test` 192/192（29 个单测文件 176 项 + E2E 16 步）。
 - **单一 Agent Skill 与仓库安装入口**：合并为单入口 `skills/smarter-memory/SKILL.md`（分流至 `references/onboarding.md`、`configuration.md`、`memory.md`、`troubleshooting.md`）并移除旧 `smarter-memory-ops` 源目录；Skill 通过 `smarter-memory setup options/inspect/check/plan/trial/apply --json` 与终端共用模型、来源、计划、确认与取消语义，委托授权后才应用变更；三宿主安装完整嵌套资料，manifest 逐文件记录且保留独立安装与用户修改的文件；README 提供 Skill 目录链接与可复制安装委托语。
 - **主动记忆 `memory_add`**：新增第四个 MCP 工具与 daemon RPC `memory_add({page, title, fields, reason?, cwd?})`，按目标页校验标题与声明字段并复用 `limits` 与 `create` 修订；新条目固定 `protection=1`、`source=agent`，其他宿主可立即查询，自动沉淀不能同名合并、更新或作废；同页同名（含已作废）返回 `conflict` 与已有 ID，不隐式覆盖或复活。同步更新召回指引、双 Skill 与文档；`npm test` 108/108。
 - **Claude Code 适配器（`src/adapters/claude.ts`）**：安装为 skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`（静默 `SessionStart`）、`.mcp.json`、带 `references/` 的单一 Skill），自动加载、删目录即卸载；另向 `~/.claude/CLAUDE.md` 写入可逆浅召回托管块；`uninstall` 按 manifest 哈希只删未修改文件。
@@ -15,6 +15,7 @@
 - **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 108/108。
 
 ### Changed
+- **统一接入验收修复（多项目落点、当前选择与按宿主模块）**：`setup plan/apply` 不再按启动目录筛选来源，按宿主发现的项目与物理落点分组；同目录多宿主共享一次项目配置与 Git 忽略，不同落点隔离进度、生成、启用边界、验证与重试，`SetupPlan.targets` / `SetupVerification.targets` 暴露逐落点结果，`apply` 只执行确认计划且不扩张纳入未授权/新发现项目（无来源项目时仍以启动目录配置无会话新项目）。手动新项目策略下当前已选项目通过 `overrides[sourceKey]="on"` 显式保留，`autoEnable` 只作用于以后新发现项目；终端自动固定并尊重关闭/旧设置，Skill 文档写明同一传参。终端授权支持多宿主保留差异或按宿主分别设置；确认页按落点展示项目、会话数、写入位置与变更且文件清单不重复；开头文案改为直接功能与影响说明，CLI 帮助标题覆盖三宿主，Skill 安装说明指向 `npm install -g smarter-memory@alpha`。
 - **项目配置改为 `.smemory/config.yaml`（breaking）**：`pages` / `fields` 使用 map，支持 `dream.l3.sections`（含唯一 `kind: wiki_index`）与 `dream.l2.guidance`；引入 `yaml` 运行时依赖。`resolveMemoryConfig` 严格校验——warning（未知 key、越界夹取、非法正则）不阻止生成，error（YAML/重复 key/类型/非法页字段/非法 sections）阻止生成并让 `doctor` FAIL；旧 `config.json` 不再读取，仅存在旧文件时拒绝加载与创建。
 - **提示词收敛为源码文本模板**：默认模板移至 `src/llm/prompts/{system,extract,batch,reconcile}.md` 与 `src/dream/prompts/{system,user}.md`，构建时复制到 `dist`；移除 `config.prompts` 与 `pages[].prompt` 覆盖；所有信号命中页统一按 1 页 solo / ≥2 页 batch 路由。
 - **Dream 结构单一来源**：L3 章节标题与 L2 规则由 resolved 配置同时驱动 prompt、guard 与 mock；guard 的 wiki 索引标题跟随 `kind: wiki_index` 章节，不再硬编码。

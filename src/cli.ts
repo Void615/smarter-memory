@@ -58,7 +58,7 @@ function printJson(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, 2) + '\n');
 }
 
-const HELP = `smarter-memory ${VERSION} — structured, project-local memory for Codex
+const HELP = `smarter-memory ${VERSION} — structured, project-local memory for Codex, Claude Code and Antigravity
 
 Usage: smarter-memory <command> [options]
 
