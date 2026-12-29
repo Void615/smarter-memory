@@ -2,9 +2,17 @@
 
 > 适用版本：**`0.1.0-alpha.2`**。本文件是日常开发与对外表述的精炼产品口径；完整需求与演进设计见 [PRD.md](../PRD.md)，高层技术蓝图见 [TECH_SPEC.md](../TECH_SPEC.md)，接口契约见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
 
+## 下一版定稿 · 待实现
+
+用户可以自己运行 `smarter-memory`，也可以请 Agent 按同一份引导协助接入。用户选定会话来源、共用的生成模型和授权范围。各 Agent 分开记录处理进度，同一目录共享项目记忆。
+
+[引导与产品规则](superpowers/specs/2026-12-29-onboarding-design.md) · [独立任务与验收](superpowers/plans/2026-12-29-onboarding.md)
+
+下文记录当前实现。新设计将替代 TUI 和双 Skill，新增 Direct API、可选的 Git 忽略规则和 `memory_add`。在对应任务交付前，安装与使用仍按[当前快速上手](quickstart.md)执行。
+
 ## 1. 一句话定位
 
-**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统**：会话结束时把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex、Antigravity 与 Claude Code 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；未来通过离线 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
+**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统**：新会话启动时异步整理历史，把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex、Antigravity 与 Claude Code 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；开发分支通过后台 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
 
 ## 2. 目标用户与场景
 
@@ -23,7 +31,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`：由 Dreaming 跨页综合产出的模块/主题级连贯文档（**禁止镜像 9 个 L1 页**），面向人类审阅与 Agent 复杂任务深度参考。 | 🧪 Phase 2 已实现（[Unreleased]） |
 | **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
 | **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
-| **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`Stop` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
+| **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`SessionStart` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
 | **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals`。定义在 `<project>/.smemory/config.yaml`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
 | **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
@@ -54,7 +62,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 - **F4 反馈只编辑**：`memory_edit` 只能改已有 `active` 条目的 title/fields；不新增、不删除、不直接作废。
 - **F5 防回滚**：Agent 编辑 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
 - **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套双 Skill（使用 + 运维闭环 SOP）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
-- **F7 全本地与跨平台**：无云端、无遥测；复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地 provider）或 `agy -p`（离线可用 `mock`）；原生支持 macOS / Linux / Windows。
+- **F7 本地存储与跨平台**。记忆保存在项目内，模型请求由本机 `codex exec`、`agy -p` 或 `claude -p` 交给配置的服务处理。离线演练可用 `mock`。支持 macOS、Linux 和 Windows。
 
 ## 6. 边界与非目标
 

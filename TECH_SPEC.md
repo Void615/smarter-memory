@@ -1,12 +1,14 @@
 # Smarter Memory 技术架构方案（Tech Spec）
 
-> **状态**：动态迭代版（对应代码基线 `0.1.0-alpha.2`，不再维护历史 v0.1 兼容设计）  
-> **更新日期**：2026-12-27  
+> **文档状态**　现有实现与下一版定稿分列。当前发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **更新日期**　2026-12-29
 > **关联文档**：[PRD.md](PRD.md) · [docs/architecture.md](docs/architecture.md) · [docs/contracts.md](docs/contracts.md) · [docs/decisions.md](docs/decisions.md)
+
+> **下一版 · 待实现**　[统一接入与会话生成设计](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [14 张独立任务卡](docs/superpowers/plans/2026-12-29-onboarding.md)。下文第 1 节起记录现有基线，新行为见文末及设计稿。
 
 ---
 
-## 1. 架构目标与硬约束
+## 1. 当前架构目标与硬约束
 
 1. **项目内自洽、代码仓零侵入**：所有数据、配置、运行态和未来 Markdown 表征产物统一放在 `<project>/.smemory/`，不修改项目源码、`.gitignore` 或项目级 `AGENTS.md`。
 2. **极薄接入壳 + 单项目懒启动 Daemon**：Hook、MCP、CLI、TUI 全部是无状态薄壳，通过本地 IPC（POSIX Unix Socket / Windows Named Pipe）与项目级单实例 Daemon 通信；Daemon 串行化写操作与异步任务队列，空闲 60s 自动退出。
@@ -16,7 +18,7 @@
 
 ---
 
-## 2. 总体架构（已落地 L1 底座 + 规划中 L2/L3 Dreaming）
+## 2. 当前架构（含开发分支 L2/L3 Dreaming）
 
 ```mermaid
 flowchart TB
@@ -153,6 +155,39 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
 
 ## 5. 质量保障与验证现状
 
-- **单元测试 + E2E**：`npm test` 104 项全绿（17 个单测文件 88 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
+- **单元测试 + E2E**：`npm test` 105 项全绿（17 个单测文件 89 项 + 16 步端到端测试），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台矩阵。
 - **真机实测**：已在 Windows 11 上完成 Codex Desktop（MSIX `codex.exe` + 自定义 `magpie` 网关）全链路实测（`install → init → doctor → Stop PowerShell Hook → Named Pipe Daemon 异步沉淀 → MCP memory_pages / memory_search / memory_edit → 防回滚保护 → uninstall`）。
 - **评测体系**：`eval/` 具备 SWE-Bench-CL 数据集接入、`none / native / smarter-memory` 三条件隔离环境、本地 Codex provider 复用与离线 smoke/单测。
+
+## 6. 下一版设计 · 分离来源身份、知识落点和模型选择（待实现）
+
+```mermaid
+flowchart LR
+  C["终端问答"] --> S["统一 CLI 计划与执行"]
+  A["独立 Skill 问答"] --> S
+  D["各宿主项目与会话索引"] --> P["按来源选择会话"]
+  S --> U["本机设置与宿主授权"]
+  S --> P
+  H["SessionStart"] --> P
+  U --> P
+  P --> Q["按落点分批进入项目 daemon"]
+  U --> R["共用模型 Runner"]
+  Q --> G["生成"]
+  R --> G
+  G --> L["共享 L1 与修订记录"]
+  L --> W["Dreaming"]
+  R --> W
+  W --> M["概览和专题"]
+  T["MCP 新增与纠偏"] --> L
+```
+
+| 接口边界 | 从当前实现迁移的重点 |
+| --- | --- |
+| 用户与项目配置 | 用户目录保存模型、宿主模块、启用例外和时间策略。项目 `.smemory/config.yaml` 继续定义页与整理限制。安装清单只负责受管文件的恢复。用户决策与项目数据库里的旧引导完成标记分开 |
+| 发现与生成 | 三个适配器先列元信息，用户确认后才处理选中的正文。相同落点不合并来源身份。去重、锁、排除当前会话、spool 重放及修订使用一致的来源键 |
+| 调度与授权 | Hook 只提交触发信息。daemon 按启用状态和历史范围筛选，沿用异步队列、低信号判断、哈希去重和防回滚。批次来源记录候选集合，避免用第一条会话冒充精确来源 |
+| 模型与计量 | 一份已选配置驱动提取、冲突消解和整合。复用 `LLMRunner`，新增直接 HTTP 实现。试用只提取，计划只估算，执行结果区分各阶段的实耗与未知数据 |
+| 查询与写入 | 保留三个 MCP 工具，增加 `memory_add` 复用页校验、Store 与修订。默认保护等级 1。概览的篇幅预算与条目防覆盖仍是独立契约 |
+| 升级 | 能沿用的配置与知识继续使用。无法可靠迁移时允许重建，明确提示历史修订和人工内容的损失，不让旧会话键归错来源。新入口验证通过后再移除 TUI 运行路径 |
+
+[设计与权衡](docs/superpowers/specs/2026-12-29-onboarding-design.md) · [实现接口、测试和依赖](docs/superpowers/plans/2026-12-29-onboarding.md)。现有命令、RPC 和表结构仍以 [contracts.md](docs/contracts.md) 为准。

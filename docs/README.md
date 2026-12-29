@@ -8,14 +8,16 @@
 | 你想…… | 看这篇 | 读完能得到 |
 | --- | --- | --- |
 | 3 分钟看懂这个产品是什么、主打什么、分层思想是什么 | [README](../README.md) → [PRD.md](../PRD.md) | 一句话定位、核心主打、L0–L3 分层记忆模型、已落地与规划边界 |
+| 查看下一版已定稿的接入流程 | [统一接入设计](superpowers/specs/2026-12-29-onboarding-design.md) | CLI 与 Skill 的共同流程、授权、试用、生成范围、主动记忆 |
+| 领取独立开发任务 | [任务索引](superpowers/plans/2026-12-29-onboarding.md) | 14 张任务卡，含前置依赖、代码范围、交接接口和定向验收 |
 | 快速核对产品口径与表述红线 | [product.md](./product.md) | 9 页预设、F1–F7 特征、术语表、边界与表述红线 |
-| 马上把它跑起来（Codex / Antigravity / 离线 demo） | [quickstart.md](./quickstart.md) | 离线 demo、接入真实 Codex / Antigravity 与排障/卸载清单 |
+| 马上把它跑起来（Codex / Antigravity / Claude Code / 离线 demo） | [quickstart.md](./quickstart.md) | 离线 demo、接入真实 Codex / Antigravity 与排障/卸载清单 |
 | 用 TUI 第一次引导、管理和检索记忆 | [tui.md](./tui.md) | 四步一次性引导冷启、左树右内容四入口、统一键位、行内编辑 |
 | 了解高层技术架构与 L2/L3 Dreaming 蓝图 | [TECH_SPEC.md](../TECH_SPEC.md) | 多宿主/跨平台架构、L1 底座与 L2/L3 Dreaming 设计方案 |
 | 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、生成/召回/反馈链路、守卫与成本杠杆 |
 | 查命令 / 环境变量 / Hook / MCP / SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、config.yaml、schema、env 全表 |
 | 做评测或验收 | [evaluation.md](./evaluation.md) + [eval/README.md](../eval/README.md) | 产品侧口径（3×3 矩阵、指标定义、SOP）+ `eval/` 运行手册（SWE-Bench-CL） |
-| 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | ADR（D1–D24）、已知限制、未决问题 |
+| 理解为什么这么设计、有什么坑 | [decisions.md](./decisions.md) | ADR（D1–D27）、已知限制、未决问题 |
 | 维护文档 / 发版 | [maintenance.md](./maintenance.md)、[CHANGELOG](../CHANGELOG.md) | 改动→文档映射表、发版规则与检查单、文档体检清单 |
 | 看 5 分钟 demo 怎么跑的 | [scripts/demo.sh](../scripts/demo.sh) | 可执行的 POSIX 离线演示（MockRunner，不碰真实环境） |
 

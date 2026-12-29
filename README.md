@@ -2,9 +2,9 @@
 
 **面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统：跨宿主共享 · 可配结构化事实账本 · 零注入 0-LLM 精准召回 · 全溯源防回滚 · 迈向 Dreaming 分层表征。**
 
-它把开发会话里值得留下的项目事实，在**会话结束时**按项目内可配置的「页」结构（默认 9 页）沉淀进 `<project>/.smemory/memory.db`（L1 结构化事实账本）；Codex、Antigravity 与 Claude Code 在同一项目下共享这份记忆，通过 MCP 工具**先看页目录、再做页内 0-LLM 检索**，发现过时可就地纠偏；所有自动沉淀都过代码级确定性守卫，**人或 Agent 改过的内容永不被回滚**。全部数据与配置留在项目目录，绝不修改项目源码、Git 历史或 `.gitignore`。
+在当前开发分支中，新会话启动时，插件会在后台整理近期历史，把值得保留的事实按页写入项目的 `.smemory/memory.db`。不同 Agent 在同一项目中可以检索和纠正这些记忆。自动整理会保留人工或 Agent 已经改过的条目。记忆存储在本地，生成时使用配置的模型服务。
 
-`TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · macOS / Linux / Windows · 单 npm 包 · 全本地
+`TypeScript` · `Node ≥ 22.5` · `node:sqlite` · 零原生依赖 · macOS / Linux / Windows · 单 npm 包 · 本地存储
 
 > **当前版本**：`0.1.0-alpha.2`（npm `@alpha` 预发版）——已完成 **L1 结构化事实层**、**Codex + Antigravity 双宿主适配**、**Windows 原生支持**、**同源浅召回引导 + 双 Skill** 与 **交互式 TUI**；未发版分支（`[Unreleased]`）已落地 **Phase 1–2 L2/L3 Dreaming**（`.smemory/MEMORY.md` + `.smemory/wiki/*.md` + 低频后台自动触发 + 同源浅召回指引）与 **Claude Code 适配器**（skills-directory plugin + `ClaudeRunner`）。
 > **安装**：`npm install -g smarter-memory@alpha`（或从源码 `npm install && npm run build && npm link`）。
@@ -20,7 +20,7 @@
 | **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.yaml`，生成用的页定义/字段、JSON Schema、字段校验、0-LLM 信号门控与 L2/L3 章节结构全部单一来源派生（默认提示词为随包分发的源码文本模板）；改配置即时生效，无需重启 daemon |
 | **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `SessionStart` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
 | **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
-| **全本地、零密钥、跨平台开箱即用** | 复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地网关/provider）或 `agy -p`，离线可切 `mock`；原生支持 macOS / Linux（Unix Socket）与 Windows（Named Pipe、PowerShell Hook、stdin 传 prompt、MSIX Codex Desktop 自动发现）；配套 TUI 四步引导与 `smarter-memory-ops` 运维 SOP |
+| **本地存储、复用已有模型配置** | 复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地网关/provider）或 `agy -p`，离线可切 `mock`；原生支持 macOS / Linux（Unix Socket）与 Windows（Named Pipe、PowerShell Hook、stdin 传 prompt、MSIX Codex Desktop 自动发现）；配套 TUI 四步引导与 `smarter-memory-ops` 运维 SOP |
 
 ---
 
@@ -39,7 +39,7 @@ Smarter Memory 的核心观点是：**不同层级的记忆不是谁替代谁，
 
 ## 它不是什么
 
-- **不是团队知识库 / 云服务**：单机、单用户、项目级隔离；不联网、无遥测。
+- **项目记忆保存在本地**。插件不提供云端同步或遥测。生成时，所用模型服务可能通过网络处理会话片段。
 - **不是直接篡改你项目仓库的工具**：绝不修改项目源码、Git 历史、`.gitignore` 或项目内 `AGENTS.md` / `CLAUDE.md`（仅在用户级宿主目录写入可逆托管配置，卸载即还原）。
 - **不是脆弱的 Markdown 双向同步器**：不会把 SQLite 条目 1:1 投影成带锚点的 Markdown 再解析回填；未来 L2/L3 Markdown 均为 Dreaming 单向派生。
 - **不是让模型自由写库的黑盒**：LLM 只产出候选 op，落库前必须通过 Schema 校验 + 确定性防回滚守卫。
@@ -173,15 +173,16 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 | 里程碑 | 状态 | 内容 |
 | --- | --- | --- |
 | **L1 底座与配置驱动结构** | ✅ 已落地 | 项目内 `.smemory/`、SQLite v2、9 页可配预设、`SessionStart` 异步捞取沉淀 DAG（合并抽取 + 低信号门控）、0-LLM 目录/页内召回、`memory_edit` 只编辑与确定性防回滚守卫 |
+| **[统一接入与会话生成](docs/superpowers/specs/2026-12-29-onboarding-design.md)** | 已定稿，待实现 | 裸命令与单一 Skill 共用引导，按 Agent 选择来源，共用一个模型，新增直接 API 和主动记忆。[查看开发任务](docs/superpowers/plans/2026-12-29-onboarding.md) |
 | **TUI 与双 Agent Skill** | ✅ 已落地 | 四步首次引导、左树右内容四入口、行内编辑与跨页汇总检索；`smarter-memory`（使用）+ `smarter-memory-ops`（从零到 Ready 运维 SOP） |
 | **多宿主适配与同源浅引导** | ✅ 已落地（Claude Code 在 `[Unreleased]`） | `src/adapters/` 支持 Codex + Antigravity 原生 Plugin + Claude Code skills-directory plugin 共享 `.smemory/memory.db`；MCP `initialize.instructions` / 规则块同源浅召回引导；`AgyRunner` / `ClaudeRunner` |
 | **Windows 原生支持** | ✅ 已落地 | Named Pipe IPC、`src/platform.ts`、PowerShell Hook 语法、`codex exec` stdin 传参、MSIX Codex Desktop 自动探测、MCP annotations 与 `windows-latest` CI |
 | **评测基础设施（`eval/`）** | ✅ 已落地 | SWE-Bench-CL 序列 + 本地 Codex provider 复用 + `none / native / smarter-memory` 三条件 + 离线 smoke 与单测 |
 | **npm `@alpha` 发布** | ✅ `0.1.0-alpha.2` | 可通过 `npm install -g smarter-memory@alpha` 安装体验 |
-| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值且过冷却期）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
+| **L2/L3 Markdown 表征与 Dreaming** | 🧪 Phase 1–2 已实现（[Unreleased]） | 手动 `smarter-memory dream [--dry-run] [--force]` 与后台低频自动触发（`bootstrap` 后、`deposit` 达变更阈值）单向整合 L3 `MEMORY.md` 与 L2 `wiki/*.md`（支持 `PINNED.md`、确定性护栏与同源浅召回指引） |
 
 **已验证**：
-- `npm test` **104/104 通过**（17 个单测文件 88 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
+- `npm test` **105/105 通过**（17 个单测文件 89 项 + `e2e.test.ts` 16 步），GitHub Actions 覆盖 `ubuntu-latest` / `macos-latest` / `windows-latest` 三平台；
 - Windows 11 真机实测通过（MSIX `codex.exe` + 自定义本地网关全链路多轮沉淀、召回、编辑与防回滚）；
 - POSIX 离线演示 `bash scripts/demo.sh`、评测烟测 `npm run eval:smoke`（13/13）与评测单测 `npm run eval:test`（35/35）通过。
 
@@ -213,7 +214,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 ```bash
 npm install
 npm run build
-npm test            # 104 项：17 个单测文件（88 项）+ e2e.test.ts（16 步），约 6–15s
+npm test            # 105 项：17 个单测文件（89 项）+ e2e.test.ts（16 步），约 6–15s
 bash scripts/demo.sh # POSIX 离线演示
 npm run eval:smoke  # 评测离线端到端（fixture + MockProvider，约 3s）
 npm run eval:test   # 评测测试 35 项（数据/指标/本地 provider 配置/grader/端到端）
