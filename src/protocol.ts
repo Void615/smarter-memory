@@ -1,5 +1,13 @@
 import type { CodexProviderInfo } from './codex-config';
-import type { DepositSummary, MetricsSummary, PageCatalogEntry, SearchResult, WikiPageSummary } from './types';
+import type {
+  DepositSummary,
+  GenerationError,
+  GenerationReport,
+  MetricsSummary,
+  PageCatalogEntry,
+  SearchResult,
+  WikiPageSummary,
+} from './types';
 
 export interface DaemonRequest {
   id: number;
@@ -115,6 +123,29 @@ export interface OnboardingPlan {
 }
 
 export type BootstrapResult = DepositSummary & { project: { project_key: string; name: string } };
+export type GenerateResult = GenerationReport;
+
+export interface RecentJobView {
+  id: number;
+  kind: string;
+  session_id: string | null;
+  status: string;
+  created_at: number;
+  finished_at: number | null;
+  error: string | null;
+  result: Record<string, unknown> | null;
+  trigger: 'manual' | 'auto' | null;
+  source_keys: string[];
+  duration_ms: number;
+  usage: { tokens_in: number; tokens_out: number; llm_calls: number | null };
+  skipped: Array<{ session_id: string; reason: string }>;
+  errors: GenerationError[];
+}
+
+export interface RecentJobsResult {
+  project: Record<string, unknown>;
+  jobs: RecentJobView[];
+}
 export type SearchRpcResult = SearchResult;
 
 export interface PagesResult {

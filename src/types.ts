@@ -256,12 +256,125 @@ export interface PageTrace {
   error?: string;
 }
 
+export type GenerationStatus = 'done' | 'partial' | 'failed' | 'empty';
+export type GenerationTrigger = 'manual' | 'auto';
+export type GenerationMode = 'cold' | 'incremental' | 'manual' | 'bootstrap' | 'catchup' | 'deposit';
+export type DreamScheduleReason =
+  | 'scheduled'
+  | 'disabled'
+  | 'config_disabled'
+  | 'no_changes'
+  | 'below_threshold'
+  | 'already_queued';
+
+/** Per-session traceable outcome of one generation run (never dropped, including failed batches). */
+export interface SessionGenerationOutcome {
+  session_id: string;
+  source_key: string;
+  session_key: string;
+  status: 'processed' | 'skipped' | 'failed';
+  reason?: string;
+  error?: string;
+  batch_index?: number | null;
+  transcript_path?: string;
+  transcript_hash?: string;
+  incremental_from_ms?: number;
+}
+
+/** One fact-pack batch executed with a single page DAG pass. */
+export interface GenerationBatchSummary {
+  index: number;
+  session_keys: string[];
+  session_ids: string[];
+  source_keys: string[];
+  chars: number;
+  status: 'done' | 'partial' | 'failed';
+  error?: string;
+  duration_ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  llm_calls: number;
+  pages: PageTrace[];
+}
+
+export interface GenerationError {
+  error: string;
+  batch_index?: number;
+  page?: string;
+  session_id?: string;
+  source_key?: string;
+  session_key?: string;
+}
+
+export interface GenerationExtraction {
+  status: GenerationStatus;
+  sessions_selected: number;
+  sessions_processed: number;
+  sessions_failed: number;
+  sessions_skipped: Array<{ session_id: string; reason: string }>;
+  sessions: SessionGenerationOutcome[];
+  batches: GenerationBatchSummary[];
+  pages: PageTrace[];
+  totals: {
+    created: number;
+    updated: number;
+    invalidated: number;
+    skipped: number;
+    guards: number;
+    errors?: number;
+    tokens_in: number;
+    tokens_out: number;
+    llm_calls: number;
+  };
+  duration_ms: number;
+  note?: string;
+}
+
+export interface GenerationDream {
+  auto: boolean;
+  scheduled: boolean;
+  job_id: number | null;
+  reason: DreamScheduleReason;
+  changed: number;
+  trigger: 'bootstrap' | 'deposit';
+}
+
+export interface SelectionSkippedEcho {
+  sourceKey: string;
+  sessionId: string;
+  reason: string;
+  path?: string;
+  lastActiveMs?: number;
+}
+
+export interface GenerationReport {
+  project: ResolvedProject;
+  mode: GenerationMode;
+  trigger: GenerationTrigger;
+  job_id: number | null;
+  status: GenerationStatus;
+  extraction: GenerationExtraction;
+  dream: GenerationDream;
+  duration_ms: number;
+  tokens_in: number;
+  tokens_out: number;
+  usage: { tokens_in: number; tokens_out: number; llm_calls: number };
+  source_keys: string[];
+  errors: GenerationError[];
+  error?: string;
+  selection_skipped: SelectionSkippedEcho[];
+}
+
 export interface DepositSummary {
   project_key: string;
   kind: 'bootstrap' | 'deposit';
   sessions_selected: number;
   sessions_processed: number;
+  sessions_failed?: number;
   sessions_skipped: Array<{ session_id: string; reason: string }>;
+  sessions?: SessionGenerationOutcome[];
+  batches?: GenerationBatchSummary[];
+  duration_ms?: number;
   stage1: Array<{
     session_id: string;
     original_chars: number;

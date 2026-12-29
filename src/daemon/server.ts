@@ -4,6 +4,13 @@ import * as path from 'node:path';
 import { resolveCodexProvider } from '../codex-config';
 import { AppConfig } from '../config';
 import { depositSessions } from '../deposit/engine';
+import {
+  buildGenerationReport,
+  buildJobResultFromReport,
+  buildJobResultFromSummary,
+  normalizeGenerateSessions,
+  normalizeSelectionSkipped,
+} from '../deposit/batches';
 import { listWikiPages, runDream } from '../dream/engine';
 import { dreamLimits, findPage, loadMemoryConfig } from '../memory-config';
 import { cleanupIpcPath, secureIpcPath } from '../platform';
@@ -12,8 +19,15 @@ import { DaemonRequest, DaemonResponse, OnboardingPlan, OnboardingStatus, PagesR
 import { editItem, listPageCatalog, searchPage } from '../recall';
 import { sessionKey, sessionKeyOf, UNKNOWN_SOURCE_KEY } from '../session-key';
 import { fileExists, JobRecord, Store } from '../store/store';
-import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
-import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
+import {
+  GenerationDream,
+  GenerationMode,
+  GenerationReport,
+  HookOutcome,
+  ResolvedProject,
+  ResolvedSession,
+} from '../types';
+import { canonicalPath, ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
 import { VERSION } from '../version';
 import { modeForProvider, resolveRunner, safeUrlLabel, selectProvider } from '../llm';
 import { LLMRunner } from '../llm/runner';
@@ -223,6 +237,8 @@ export class DaemonServer {
           return this.handleOnboardingReset(params);
         case 'bootstrap':
           return await this.handleBootstrap(params);
+        case 'generate':
+          return await this.handleGenerate(params);
         case 'dream':
           return await this.handleDream(params);
         case 'pages':
@@ -532,6 +548,7 @@ export class DaemonServer {
 
   // ------------------------------------------------------------- bootstrap
   private async handleBootstrap(params: Record<string, unknown>): Promise<unknown> {
+    const startedAt = nowMs();
     const kRaw = Number(params.k ?? this.cfg.defaultK);
     const k = Math.max(1, Math.min(50, Number.isFinite(kRaw) ? Math.floor(kRaw) : this.cfg.defaultK));
     const project = this.resolveProjectFromParams(params);
@@ -550,34 +567,198 @@ export class DaemonServer {
         }),
     );
     const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
-    if (summary.sessions_processed > 0 && changed > 0) {
-      this.maybeEnqueueAutoDream(project.project_key, 'bootstrap', changed);
+    const dream = this.enqueueAutoDream(project.project_key, 'bootstrap', changed);
+    const durationMs = nowMs() - startedAt;
+    const report = buildGenerationReport({
+      project,
+      mode: 'bootstrap',
+      trigger: 'manual',
+      summary,
+      dream,
+      durationMs,
+    });
+    const failed = report.status === 'failed';
+    const jobId = this.store.recordCompletedJob(
+      'generate',
+      project.project_key,
+      { mode: 'bootstrap', trigger: 'manual', source_keys: report.source_keys },
+      buildJobResultFromReport(report),
+      failed ? report.error ?? 'generation failed' : null,
+      { started_at: startedAt, finished_at: nowMs(), status: failed ? 'failed' : 'done' },
+    );
+    if (failed) {
+      this.store.addMetric('job_error', {
+        project_key: project.project_key,
+        detail: { kind: 'generate', mode: 'bootstrap', trigger: 'manual', error: report.error },
+      });
     }
+    this.log(
+      `bootstrap job=${jobId} ${report.status} in ${durationMs}ms: processed=${report.extraction.sessions_processed} failed=${report.extraction.sessions_failed} batches=${report.extraction.batches.length}`,
+    );
     return { ...summary, project: { project_key: project.project_key, name: project.name } };
   }
 
+  // -------------------------------------------------------------- generate
+  private static readonly GENERATE_MODES: GenerationMode[] = [
+    'cold',
+    'incremental',
+    'manual',
+    'bootstrap',
+    'catchup',
+    'deposit',
+  ];
+
+  /** Batched generation for one landing root's selected sessions (source keys and boundaries preserved). */
+  private async handleGenerate(params: Record<string, unknown>): Promise<GenerationReport> {
+    const startedAt = nowMs();
+    const project = this.resolveProjectFromParams(params);
+    const modeRaw = typeof params.mode === 'string' && params.mode ? params.mode : 'manual';
+    if (!DaemonServer.GENERATE_MODES.includes(modeRaw as GenerationMode)) {
+      throw Object.assign(new Error(`unknown generation mode: ${modeRaw}`), { code: 'INVALID_ARGUMENT' });
+    }
+    const mode = modeRaw as GenerationMode;
+    const trigger = params.trigger === 'auto' ? 'auto' : 'manual';
+
+    const landingRoots = new Set(
+      [...(project.roots.length ? project.roots : [this.cfg.projectRoot]), this.cfg.projectRoot].map((r) =>
+        canonicalPath(r),
+      ),
+    );
+    const rootParam =
+      typeof params.root === 'string'
+        ? params.root
+        : typeof params.project_root === 'string'
+          ? params.project_root
+          : undefined;
+    if (rootParam && !landingRoots.has(canonicalPath(rootParam))) {
+      throw Object.assign(new Error(`generate root does not belong to this daemon: ${rootParam}`), {
+        code: 'INVALID_ARGUMENT',
+      });
+    }
+    const selectionInput =
+      params.selection && typeof params.selection === 'object' && !Array.isArray(params.selection)
+        ? (params.selection as Record<string, unknown>).selected
+        : null;
+    const rawItems = Array.isArray(params.selected)
+      ? params.selected
+      : Array.isArray(params.sessions)
+        ? params.sessions
+        : Array.isArray(selectionInput)
+          ? selectionInput
+          : [];
+    for (const item of rawItems) {
+      if (!item || typeof item !== 'object') continue;
+      const itemRoot = (item as Record<string, unknown>).root ?? (item as Record<string, unknown>).landing_root;
+      if (typeof itemRoot === 'string' && itemRoot && !landingRoots.has(canonicalPath(itemRoot))) {
+        throw Object.assign(new Error(`selected session root does not belong to this daemon: ${itemRoot}`), {
+          code: 'INVALID_ARGUMENT',
+        });
+      }
+    }
+
+    const sessions = normalizeGenerateSessions(params);
+    const selectionObj =
+      params.selection && typeof params.selection === 'object' && !Array.isArray(params.selection)
+        ? (params.selection as Record<string, unknown>)
+        : null;
+    const selectionSkipped = normalizeSelectionSkipped(
+      params.selection_skipped ?? params.skipped ?? selectionObj?.skipped,
+    );
+    const runner = this.runnerForTask();
+    const summary = await this.withSessionLocks(
+      sessions.map((s) => sessionKeyOf(s)),
+      () =>
+        depositSessions(this.store, runner, this.cfg, {
+          projectKey: project.project_key,
+          sessions,
+          kind: mode === 'bootstrap' || mode === 'cold' ? 'bootstrap' : 'deposit',
+        }),
+    );
+
+    const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
+    const dreamTrigger: 'bootstrap' | 'deposit' = mode === 'bootstrap' || mode === 'cold' ? 'bootstrap' : 'deposit';
+    const dream = this.enqueueAutoDream(project.project_key, dreamTrigger, changed);
+    const durationMs = nowMs() - startedAt;
+    let report = buildGenerationReport({
+      project,
+      mode,
+      trigger,
+      summary,
+      dream,
+      durationMs,
+      selectionSkipped,
+    });
+
+    const failed = report.status === 'failed';
+    const finishedAt = nowMs();
+    const jobId = this.store.recordCompletedJob(
+      'generate',
+      project.project_key,
+      {
+        mode,
+        trigger,
+        source_keys: report.source_keys,
+        ...(selectionSkipped.length > 0 ? { selection_skipped: selectionSkipped } : {}),
+      },
+      buildJobResultFromReport(report),
+      failed ? report.error ?? 'generation failed' : null,
+      { started_at: startedAt, finished_at: finishedAt, status: failed ? 'failed' : 'done' },
+    );
+    report = { ...report, job_id: jobId };
+    if (failed) {
+      this.store.addMetric('job_error', {
+        project_key: project.project_key,
+        detail: { kind: 'generate', mode, trigger, error: report.error },
+      });
+      this.log(`generate job=${jobId} failed in ${durationMs}ms: ${report.error}`);
+    } else {
+      this.log(
+        `generate job=${jobId} ${report.status} in ${durationMs}ms: processed=${report.extraction.sessions_processed} failed=${report.extraction.sessions_failed} skipped=${report.extraction.sessions_skipped.length} batches=${report.extraction.batches.length}`,
+      );
+    }
+    return report;
+  }
+
   // ----------------------------------------------------------------- dream
-  /** Enqueue a deduplicated background dream job when auto-trigger guards pass. */
-  maybeEnqueueAutoDream(projectKey: string, trigger: 'bootstrap' | 'deposit', changedCount: number): boolean {
-    if (!this.cfg.dreamAuto) return false;
+  /** Decide and enqueue one deduplicated background dream job after all batches of a landing root finish. */
+  private enqueueAutoDream(
+    projectKey: string,
+    trigger: 'bootstrap' | 'deposit',
+    changedCount: number,
+  ): GenerationDream {
+    const changed = Math.max(0, changedCount);
+    const base: GenerationDream = {
+      auto: false,
+      scheduled: false,
+      job_id: null,
+      reason: 'disabled',
+      changed,
+      trigger,
+    };
+    if (!this.cfg.dreamAuto) return base;
     const loaded = this.config();
     const limits = dreamLimits(loaded.config);
-    if (!limits.enabled) return false;
-    if (changedCount <= 0) return false;
+    if (!limits.enabled) return { ...base, auto: true, reason: 'config_disabled' };
+    if (changed <= 0) return { ...base, auto: true, reason: 'no_changes' };
 
     if (trigger === 'deposit') {
       const latestRev = this.store.latestRevisionId(projectKey);
       const lastDreamRev = Number(this.store.getMeta('dream_last_revision_id') ?? '0');
       const delta = latestRev - lastDreamRev;
-      if (delta < limits.min_changes) return false;
+      if (delta < limits.min_changes) return { ...base, auto: true, reason: 'below_threshold' };
     }
 
     const enq = this.store.enqueueJob('dream', projectKey, null, { trigger, force: false });
-    if (!enq) return false;
+    if (!enq) return { ...base, auto: true, reason: 'already_queued' };
     this.lastEnqueueAt = nowMs();
     this.kickWorker();
     this.log(`auto-dream enqueued job=${enq.id} trigger=${trigger} project=${projectKey}`);
-    return true;
+    return { auto: true, scheduled: true, job_id: enq.id, reason: 'scheduled', changed, trigger };
+  }
+
+  /** Enqueue a deduplicated background dream job when auto-trigger guards pass. */
+  maybeEnqueueAutoDream(projectKey: string, trigger: 'bootstrap' | 'deposit', changedCount: number): boolean {
+    return this.enqueueAutoDream(projectKey, trigger, changedCount).scheduled;
   }
   private async handleDream(params: Record<string, unknown>): Promise<unknown> {
     const project = this.resolveProjectFromParams(params);
@@ -681,14 +862,62 @@ export class DaemonServer {
     };
   }
 
-  /** Recent deposit jobs with their parsed result summary — TUI 「生成记录」. */
+  /** Recent manual/auto jobs with source, duration, usage, skipped sessions and errors — TUI / CLI history. */
   private handleRecentJobs(params: Record<string, unknown>): unknown {
     const project = this.resolveProjectFromParams(params);
     const limit = typeof params.limit === 'number' ? params.limit : 20;
     const rows = this.store.listRecentJobs(project.project_key, limit);
     const jobs = rows.map((r) => {
       const payload = safeJsonParse<Record<string, unknown>>(r.payload) ?? {};
-      const result = (payload.result ?? null) as Record<string, unknown> | null;
+      const result =
+        payload.result && typeof payload.result === 'object' && !Array.isArray(payload.result)
+          ? (payload.result as Record<string, any>)
+          : null;
+      const totals = result?.totals ?? result?.extraction?.totals ?? null;
+      const payloadSourceKeys = Array.isArray(payload.source_keys)
+        ? (payload.source_keys as unknown[]).filter((x): x is string => typeof x === 'string')
+        : typeof payload.source_key === 'string' && payload.source_key
+          ? [payload.source_key]
+          : [];
+      const resultSourceKeys = Array.isArray(result?.source_keys)
+        ? (result.source_keys as unknown[]).filter((x): x is string => typeof x === 'string')
+        : [];
+      const source_keys = resultSourceKeys.length > 0 ? resultSourceKeys : payloadSourceKeys;
+      const rawTrigger = result?.trigger ?? payload.trigger ?? null;
+      const trigger =
+        rawTrigger === 'manual' || rawTrigger === 'auto'
+          ? rawTrigger
+          : rawTrigger === 'bootstrap' || rawTrigger === 'deposit' || rawTrigger === 'catchup'
+            ? 'auto'
+            : r.kind === 'catchup'
+              ? 'auto'
+              : null;
+      const durationMs = Number.isFinite(Number(result?.duration_ms))
+        ? Number(result?.duration_ms)
+        : r.finished_at !== null
+          ? Math.max(0, r.finished_at - r.created_at)
+          : 0;
+      const usage =
+        result?.usage && typeof result.usage === 'object'
+          ? {
+              tokens_in: Number(result.usage.tokens_in ?? 0),
+              tokens_out: Number(result.usage.tokens_out ?? 0),
+              llm_calls:
+                result.usage.llm_calls !== undefined && result.usage.llm_calls !== null
+                  ? Number(result.usage.llm_calls)
+                  : null,
+            }
+          : {
+              tokens_in: Number(result?.tokens_in ?? totals?.tokens_in ?? 0),
+              tokens_out: Number(result?.tokens_out ?? totals?.tokens_out ?? 0),
+              llm_calls: totals?.llm_calls !== undefined ? Number(totals.llm_calls) : null,
+            };
+      const skipped = Array.isArray(result?.sessions_skipped)
+        ? result.sessions_skipped
+        : Array.isArray(result?.extraction?.sessions_skipped)
+          ? result.extraction.sessions_skipped
+          : [];
+      const errors = Array.isArray(result?.errors) ? result.errors : [];
       return {
         id: r.id,
         kind: r.kind,
@@ -698,6 +927,12 @@ export class DaemonServer {
         finished_at: r.finished_at,
         error: r.error,
         result,
+        trigger,
+        source_keys,
+        duration_ms: durationMs,
+        usage,
+        skipped,
+        errors,
       };
     });
     return { project, jobs };
@@ -792,6 +1027,11 @@ export class DaemonServer {
               tokens_out: res.tokens_out,
               skipped: res.skipped,
               skip_reason: res.skip_reason ?? null,
+              trigger: 'auto',
+              source_keys: [],
+              duration_ms: nowMs() - started,
+              usage: { tokens_in: res.tokens_in, tokens_out: res.tokens_out, llm_calls: null },
+              errors: [],
             },
           }),
         });
@@ -842,47 +1082,52 @@ export class DaemonServer {
             kind: 'deposit',
           }),
       );
-      const resultPayload = {
-        sessions_processed: summary.sessions_processed,
-        sessions_skipped: summary.sessions_skipped,
-        totals: summary.totals,
-        pages: summary.pages.map((p) => ({
-          page: p.page,
-          signal: p.signal_active,
-          applied: p.applied,
-          guards: p.guards,
-          ...(p.error ? { error: p.error } : {}),
-        })),
-      };
+      const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
+      const dream = this.enqueueAutoDream(project.project_key, 'deposit', changed);
+      const sourceKeys: string[] = [];
+      for (const outcome of summary.sessions ?? []) {
+        if (outcome.source_key && !sourceKeys.includes(outcome.source_key)) sourceKeys.push(outcome.source_key);
+      }
+      if (typeof payload.source_key === 'string' && payload.source_key && !sourceKeys.includes(payload.source_key)) {
+        sourceKeys.push(payload.source_key);
+      }
+      const durationMs = nowMs() - started;
+      const resultPayload = buildJobResultFromSummary(summary, {
+        mode: job.kind === 'catchup' ? 'catchup' : 'deposit',
+        trigger: 'auto',
+        durationMs,
+        sourceKeys,
+        dream,
+      });
       const signaledPages = summary.pages.filter((p) => p.signal_active);
       const failedPages = signaledPages.filter((p) => Boolean(p.error));
-      if (signaledPages.length > 0 && failedPages.length === signaledPages.length) {
-        const msg = `all ${failedPages.length} signaled page(s) failed (${failedPages[0].page}: ${failedPages[0].error})`.slice(0, 500);
+      const allFailed = summary.note === 'all_pages_failed';
+      if (allFailed) {
+        const msg = String(
+          resultPayload.error ??
+            `all ${failedPages.length} signaled page(s) failed (${failedPages[0]?.page ?? 'page'}: ${failedPages[0]?.error ?? 'error'})`,
+        ).slice(0, 500);
         this.store.updateJob(job.id, {
           status: 'failed',
           error: msg,
           finished_at: nowMs(),
-          payload: JSON.stringify({ ...payload, result: resultPayload }),
+          payload: JSON.stringify({ ...payload, trigger: 'auto', source_keys: sourceKeys, result: resultPayload }),
         });
         this.store.addMetric('job_error', {
           project_key: job.project_key,
           detail: { kind: job.kind, session_id: job.session_id, error: msg },
         });
-        this.log(`job ${job.id} deposit failed in ${nowMs() - started}ms: ${msg}`);
+        this.log(`job ${job.id} deposit failed in ${durationMs}ms: ${msg}`);
         return;
       }
       this.store.updateJob(job.id, {
         status: 'done',
         finished_at: nowMs(),
-        payload: JSON.stringify({ ...payload, result: resultPayload }),
+        payload: JSON.stringify({ ...payload, trigger: 'auto', source_keys: sourceKeys, result: resultPayload }),
       });
-      const changed = summary.totals.created + summary.totals.updated + summary.totals.invalidated;
-      if (changed > 0) {
-        this.maybeEnqueueAutoDream(project.project_key, 'deposit', changed);
-      }
       const errNote = failedPages.length > 0 ? ` errors=${failedPages.length} (${failedPages[0].page}: ${failedPages[0].error})` : '';
       this.log(
-        `job ${job.id} deposit done in ${nowMs() - started}ms: created=${summary.totals.created} updated=${summary.totals.updated} skipped=${summary.sessions_skipped.length}${errNote}`,
+        `job ${job.id} deposit done in ${durationMs}ms: created=${summary.totals.created} updated=${summary.totals.updated} skipped=${summary.sessions_skipped.length}${errNote}`,
       );
     } catch (err: any) {
       const msg = String(err?.message ?? err).slice(0, 500);

@@ -573,15 +573,33 @@ export class Store {
     payload: Record<string, unknown>,
     result: Record<string, unknown>,
     error: string | null = null,
+    opts: {
+      started_at?: number;
+      finished_at?: number;
+      session_id?: string | null;
+      status?: string;
+    } = {},
   ): number {
     const now = nowMs();
-    const status = error ? 'failed' : 'done';
+    const finishedAt = opts.finished_at ?? now;
+    const startedAt = opts.started_at ?? finishedAt;
+    const status = opts.status ?? (error ? 'failed' : 'done');
     const info = this.db
       .prepare(
         `INSERT INTO jobs(kind, project_key, session_id, payload, status, attempts, error, created_at, started_at, finished_at)
-         VALUES (?, ?, NULL, ?, ?, 1, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       )
-      .run(kind, projectKey, JSON.stringify({ ...payload, result }), status, error, now, now, now);
+      .run(
+        kind,
+        projectKey,
+        opts.session_id ?? null,
+        JSON.stringify({ ...payload, result }),
+        status,
+        error,
+        startedAt,
+        startedAt,
+        finishedAt,
+      );
     return Number(info.lastInsertRowid);
   }
 
