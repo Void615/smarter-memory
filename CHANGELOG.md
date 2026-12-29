@@ -4,15 +4,19 @@
 
 ## [Unreleased]
 
+## [0.1.0-alpha.3] - 2026-12-29
+
+**升级提示**　请用 `npm install -g smarter-memory@alpha` 安装，在项目目录运行 `smarter-memory setup`。旧版 `config.json` 需要迁移为 `config.yaml`。数据库升级到 v3 时会保留旧修订，按宿主和项目重新记录会话进度。若不希望重新处理历史会话，接入时请选择「跳过历史」。
+
 ### Added
 - **统一接入与会话生成的完整交付（T01–T14）**：裸命令 `smarter-memory` 首次七阶段行式引导与再次运行一屏状态、`setup options|inspect|check|plan|trial|apply --json` 共享机器接口、单次试用、直接 OpenAI Compatible API、来源限定进度与修订、模块级授权与可选 Git 忽略、`memory_add` 主动记忆；新增联合验收覆盖双宿主同落点与同 ID、5+3 预览、试用、跨宿主纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；`npm test` 192/192（29 个单测文件 176 项 + E2E 16 步）。
 - **单一 Agent Skill 与仓库安装入口**：合并为单入口 `skills/smarter-memory/SKILL.md`（分流至 `references/onboarding.md`、`configuration.md`、`memory.md`、`troubleshooting.md`）并移除旧 `smarter-memory-ops` 源目录；Skill 通过 `smarter-memory setup options/inspect/check/plan/trial/apply --json` 与终端共用模型、来源、计划、确认与取消语义，委托授权后才应用变更；三宿主安装完整嵌套资料，manifest 逐文件记录且保留独立安装与用户修改的文件；README 提供 Skill 目录链接与可复制安装委托语。
-- **主动记忆 `memory_add`**：新增第四个 MCP 工具与 daemon RPC `memory_add({page, title, fields, reason?, cwd?})`，按目标页校验标题与声明字段并复用 `limits` 与 `create` 修订；新条目固定 `protection=1`、`source=agent`，其他宿主可立即查询，自动沉淀不能同名合并、更新或作废；同页同名（含已作废）返回 `conflict` 与已有 ID，不隐式覆盖或复活。同步更新召回指引、双 Skill 与文档；`npm test` 108/108。
+- **主动记忆 `memory_add`**：新增第四个 MCP 工具与 daemon RPC `memory_add({page, title, fields, reason?, cwd?})`，按目标页校验标题与声明字段并复用 `limits` 与 `create` 修订；新条目固定 `protection=1`、`source=agent`，其他宿主可立即查询，自动沉淀不能同名合并、更新或作废；同页同名（含已作废）返回 `conflict` 与已有 ID，不隐式覆盖或复活。
 - **Claude Code 适配器（`src/adapters/claude.ts`）**：安装为 skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`（静默 `SessionStart`）、`.mcp.json`、带 `references/` 的单一 Skill），自动加载、删目录即卸载；另向 `~/.claude/CLAUDE.md` 写入可逆浅召回托管块；`uninstall` 按 manifest 哈希只删未修改文件。
 - **Claude Code transcript 与会话发现**：独立 `parseClaudeTranscript` 解析 Anthropic `message.content`（`text`/`tool_use`/`tool_result`）并跳过 `attachment`/`queue-operation`/`system` 等噪声、`isSidechain` 与 `isMeta`；会话扫描 `<claudeHome>/projects/*/*.jsonl`，按记录内 `cwd` 归项目，跳过 `subagents/`。
 - **`ClaudeRunner`（`claude -p`）**：`--output-format json --json-schema ... --no-session-persistence --strict-mcp-config --disable-slash-commands`，prompt 经 stdin；不使用 `--bare` 以保留 OAuth/keychain 认证；子进程剥离 `CLAUDECODE` 等嵌套标记并设 `SMARTER_MEMORY_INTERNAL=1`。`SMARTER_MEMORY_LLM` 新增 `claude`，`auto` 顺序为 `codex → agy → claude`。
 - **CLI / 环境变量**：`--target codex|antigravity|claude|all|auto`、`--claude-home DIR`、`SMARTER_MEMORY_CLAUDE_HOME` / `_BIN` / `_MODEL` / `_TIMEOUT_MS`；`doctor` 新增 `claude_binary` / `claude_plugin` / `claude_md`。
-- **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 108/108。
+- **测试**：新增 `test/unit-claude.test.ts`（7 项：install/uninstall/status/doctor、三宿主共存、CLI dry-run、hook 契约、transcript 解析、会话发现、`ClaudeRunner`）；`npm test` 192/192。
 
 ### Changed
 - **统一接入验收修复（多项目落点、当前选择与按宿主模块）**：`setup plan/apply` 不再按启动目录筛选来源，按宿主发现的项目与物理落点分组；同目录多宿主共享一次项目配置与 Git 忽略，不同落点隔离进度、生成、启用边界、验证与重试，`SetupPlan.targets` / `SetupVerification.targets` 暴露逐落点结果，`apply` 只执行确认计划且不扩张纳入未授权/新发现项目（无来源项目时仍以启动目录配置无会话新项目）。手动新项目策略下当前已选项目通过 `overrides[sourceKey]="on"` 显式保留，`autoEnable` 只作用于以后新发现项目；终端自动固定并尊重关闭/旧设置，Skill 文档写明同一传参。终端授权支持多宿主保留差异或按宿主分别设置；确认页按落点展示项目、会话数、写入位置与变更且文件清单不重复；开头文案改为直接功能与影响说明，CLI 帮助标题覆盖三宿主，Skill 安装说明指向 `npm install -g smarter-memory@alpha`。
@@ -94,7 +98,7 @@
 - `unit-consume.test.ts`、`unit-markdown.test.ts` 及对应旧口径 e2e 步骤；`test/helpers.ts` 中 fake Codex 状态 fixture。
 - 文档中「5 事件注入 / 三段深查 / Markdown 真源视图 / 四类固定记忆」口径（已同步为新口径）。
 
-## [Unreleased]
+## 历史开发记录（未单独发布）
 
 ### Changed
 
@@ -235,5 +239,6 @@
 - `SMARTER_MEMORY_LLM=auto` 当前等同 `codex`；`SMARTER_MEMORY_DEBUG` 为预留。
 - npm 包未发布（`package.json` 已补发布元数据，`npm pack` 已验证）；`gh` 临时凭证已清理。
 
-[Unreleased]: https://github.com/Void615/smarter-memory/compare/v0.1.0...main
+[Unreleased]: https://github.com/Void615/smarter-memory/compare/v0.1.0-alpha.3...main
+[0.1.0-alpha.3]: https://www.npmjs.com/package/smarter-memory/v/0.1.0-alpha.3
 [0.1.0]: https://github.com/Void615/smarter-memory/releases/tag/v0.1.0

@@ -1,7 +1,7 @@
 # 接口契约（CLI / Hook / MCP / Daemon RPC / 配置 / 存储 / 环境变量）
 
 > 面向：调用方与维护者。字段名与默认值以 `src/` 为准；改实现必须同步改本文（见 [maintenance.md](./maintenance.md)）。
-> 版本：`0.1.0-alpha.2`。
+> 版本：`0.1.0-alpha.3`。
 
 ## 1. 文件布局
 

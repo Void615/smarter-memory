@@ -1,6 +1,6 @@
 # 产品口径
 
-> 适用版本：**`0.1.0-alpha.2`**。本文件是日常开发与对外表述的精炼产品口径；完整需求与演进设计见 [PRD.md](../PRD.md)，高层技术蓝图见 [TECH_SPEC.md](../TECH_SPEC.md)，接口契约见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
+> 适用版本：**`0.1.0-alpha.3`**。本文件是日常开发与对外表述的精炼产品口径；完整需求与演进设计见 [PRD.md](../PRD.md)，高层技术蓝图见 [TECH_SPEC.md](../TECH_SPEC.md)，接口契约见 [contracts.md](./contracts.md)，实现见 [architecture.md](./architecture.md)，ADR 见 [decisions.md](./decisions.md)。
 
 ## 统一接入与会话生成（T01–T14 已交付）
 
@@ -12,7 +12,7 @@
 
 ## 1. 一句话定位
 
-**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统**：新会话启动时异步整理历史，把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex、Antigravity 与 Claude Code 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；开发分支通过后台 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
+**面向 Codex / Antigravity / Claude Code 的跨平台、项目级分层记忆系统**：新会话启动时异步整理历史，把值得留下的项目事实按可配置的「页」结构沉淀进项目自己的 SQLite（L1 事实账本）；Codex、Antigravity 与 Claude Code 共享这份记忆，经同源浅召回引导先看页目录、再做页内 0-LLM 检索；Agent 或人编辑过的内容永不被自动沉淀回滚；通过后台 Dreaming 在 L1 护栏之上单向生成 L2 主题 Markdown 与 L3 顶层工作雷达。全部资产留在 `<project>/.smemory/`。
 
 ## 2. 目标用户与场景
 
@@ -28,9 +28,9 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | --- | --- | --- |
 | **L0 · 原始轨迹** | 宿主本地日志（Codex `sessions/*.jsonl` / Antigravity `transcript.jsonl` / Claude Code `projects/*/*.jsonl`），只读底材与溯源依据。 | ✅ 已接入 |
 | **L1 · 结构化事实账本** | `<project>/.smemory/memory.db` 中的原子级结构化条目（控制字段 + 业务字段），负责高精度检索、单条纠偏、热度统计与防回滚护栏。 | ✅ 已落地 |
-| **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`：由 Dreaming 跨页综合产出的模块/主题级连贯文档（**禁止镜像 9 个 L1 页**），面向人类审阅与 Agent 复杂任务深度参考。 | 🧪 Phase 2 已实现（[Unreleased]） |
-| **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
-| **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
+| **L2 · 主题知识表征** | `<project>/.smemory/wiki/*.md`：由 Dreaming 跨页综合产出的模块/主题级连贯文档（**禁止镜像 9 个 L1 页**），面向人类审阅与 Agent 复杂任务深度参考。 | 🧪 Phase 2 已实现 |
+| **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现 |
+| **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🧪 Phase 1–2 已实现 |
 | **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`SessionStart` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
 | **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals`。定义在 `<project>/.smemory/config.yaml`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
@@ -85,19 +85,19 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 | 术语 | 含义 |
 | --- | --- |
-| L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（`[Unreleased]` 已实现）· L3 有界 `MEMORY.md` 顶层雷达（`[Unreleased]` 已实现） |
+| L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（`0.1.0-alpha.3` 已实现）· L3 有界 `MEMORY.md` 顶层雷达（`0.1.0-alpha.3` 已实现） |
 | page / 页 | L1 的一种结构化记忆分类（`.smemory/config.yaml` 定义） |
 | 控制字段 / 业务字段 | 引擎维护的系统字段 / 页声明的内容字段（`fields`） |
 | protection | `0` 自动生成；`1` Agent 纠偏或主动新增；`2` 人工编辑（CLI）；只升不降 |
 | invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
 | deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `SessionStart` 异步捞取触发） |
-| dreaming | 离线异步整合过程（Phase 1–2 已在 `[Unreleased]` 实现）：以 L1 护栏为约束，单向生成/更新 L2 专题 `wiki/*.md` 与 L3 顶层雷达 `MEMORY.md` |
+| dreaming | 离线异步整合过程（Phase 1–2 已在 `0.1.0-alpha.3` 实现）：以 L1 护栏为约束，单向生成/更新 L2 专题 `wiki/*.md` 与 L3 顶层雷达 `MEMORY.md` |
 | `.smemory/` | 项目内稳定目录：`config.yaml` / `memory.db` / `MEMORY.md` / `wiki/` / `PINNED.md`（可选）/ `runtime/` / `spool/` |
 
 ## 9. 表述红线
 
-- 不把未发版分支（`[Unreleased]`）上的 L2/L3 Dreaming 写成已发布的 `0.1.0-alpha.2` npm 包能力。
+- 统一接入与 L2/L3 Dreaming 需要 `0.1.0-alpha.3`。安装预发版时显式指定 `@alpha`。
 - 不说「自动注入」「轻推」「hook 摘要」——当前没有 Hook 注入，召回靠浅引导 + Agent 主动调工具。
 - 不说「Markdown 双向同步 / 1:1 视图投影」——已下线且不再采用；未来 Markdown 属于 L2/L3 单向整合表征。
 - 不说「完全不写任何 `AGENTS.md`」——应精确表述为「绝不修改项目内 `AGENTS.md`；Codex 安装默认在用户级 `~/.codex/AGENTS.md` 写入可逆托管块（支持 `--no-agents-md`）」。

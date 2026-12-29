@@ -1,6 +1,6 @@
 # Smarter Memory 技术架构方案（Tech Spec）
 
-> **文档状态**　开发分支已交付统一接入与会话生成（T01–T14）；当前 npm 发布版本为 `0.1.0-alpha.2`，开发分支能力以文中标记为准。
+> **适用版本 `0.1.0-alpha.3`**，包含统一接入、会话生成和 L2/L3 Dreaming。
 > **更新日期**　2026-12-29
 > **关联文档**：[PRD.md](PRD.md) · [docs/architecture.md](docs/architecture.md) · [docs/contracts.md](docs/contracts.md) · [docs/decisions.md](docs/decisions.md)
 
@@ -18,7 +18,7 @@
 
 ---
 
-## 2. 当前架构（含开发分支 L2/L3 Dreaming）
+## 2. 当前架构（含 L2/L3 Dreaming）
 
 ```mermaid
 flowchart TB
@@ -61,7 +61,7 @@ flowchart TB
 
 ---
 
-## 3. 核心模块设计与已落地实现（`0.1.0-alpha.2`）
+## 3. 核心模块设计与已落地实现（`0.1.0-alpha.3`）
 
 ### 3.1 跨平台原语层（`src/platform.ts`）
 零第三方依赖封装平台差异，确保 macOS / Linux / Windows 行为一致：
@@ -108,9 +108,9 @@ flowchart TB
 
 ---
 
-## 4. L2 / L3 Dreaming 整合层（Phase 1–2 已在 `[Unreleased]` 实现）
+## 4. L2 / L3 Dreaming 整合层（Phase 1–2 已在 `0.1.0-alpha.3` 实现）
 
-> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已在未发版分支实现，保持 MCP 4 工具不变；当前 `SCHEMA_VERSION = 3`。
+> 本节中 **Phase 1（L3 `MEMORY.md` + `PINNED.md` + 确定性护栏 + 手动 `dream` CLI/RPC）** 与 **Phase 2（L2 `wiki/*.md` 专题综合 + `DaemonServer` 低频自动触发 + `Store.enqueueJob` NULL 去重 + 同源浅召回指引）** 均已实现，保持 MCP 4 工具不变；当前 `SCHEMA_VERSION = 3`。
 
 ### 4.1 产物目录布局
 在 `<project>/.smemory/` 内维护 Markdown 表征资产，与 L1 数据库解耦：
