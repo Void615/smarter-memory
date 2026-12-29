@@ -27,6 +27,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 
 - **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、只读来源发现 `listSessionRefs`、doctor 自检与 LLM Runner）。
 - **discovery**（`src/discovery.ts`）：只读来源发现。`discover(harness, sinceMs?)` 按宿主读取本地索引或会话头（Codex `session_meta.cwd`、Claude 会话头 `cwd`、Antigravity `conversation_summaries.db` 的 workspace URI），以 `(harness, projectId)` 分组（无原生项目标识时 `projectId` 取宿主内规范工作区路径），生成 `sourceKey = JSON.stringify([harness, projectId])`；不同宿主即使落点相同也分开返回，不按物理目录合并。窗口默认滚动 7×24 小时且严格排除 `lastActiveMs <= sinceMs`（刚满 7 天排除），项目与会话均按最近活动倒序。`discoverWorkspace(harness, workspace)` 用于手动指定工作区，允许 `sessions` 为空。只读：不创建项目文件、不启动 daemon、不解析完整对话。
+- **selection**（`src/selection.ts`）：统一会话选择。`selectSessions(projects, policy, nowMs)` 对 cold / incremental / manual 使用同一套过滤顺序：来源启用状态（`policy.settings` 的 sources / autoEnable / overrides，区分明确关闭 `source_disabled` 与手动新项目 `not_enabled`，同目录不同来源互不影响）→ 内部生成会话（`INTERNAL_PROMPT_MARKER`）→ 当前触发会话（按 `sessionKey` 排除，来源限定）→ 已处理哈希未变的会话（`processedHashes` 按 `sessionKey` 匹配）→ 模式资格 → 最后按来源应用冷启上限。项目顺序同输入，来源内按 `lastActiveMs` 倒序、`sessionId` 升序。cold：`coldStart.mode = skip` 只把历史计划置空（`history_skipped`），`recent` 按来源截取最近 `limit` 个（默认 5），`window` 不设上限；窗口严格排除 `lastActiveMs <= nowMs - windowDays×24h`。incremental：要求 `enabledAt`，仅选择 `lastActiveMs > enabledAt` 且仍在窗口内的会话（其余记 `before_enable` / `out_of_window`）；入选项携带 `incrementalFromMs = enabledAt` 作为增量起点。manual 与一次性 `explicitSessions` 绕过窗口、冷启上限与跳过历史并读取完整会话。未选中/跳过记录都带原因。增量读取由 `readTranscript(file, { afterMs })` 与 Codex / Claude / Antigravity 解析器执行：时间戳不晚于边界的记录不进入提取（无时间戳记录保留），因此启用前已存在但未导入的旧会话被重开后只提取启用边界后的新增内容，不因文件 mtime 更新重读整段历史。
 - **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
@@ -66,7 +67,7 @@ bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目�
 `depositSessions`（`src/deposit/engine.ts`）：
 
 1. `ensureProjectConfig` + `loadMemoryConfig`。
-2. 逐 session：按 `sessionKey({sourceKey, sessionId})` 定位进度；文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（同一来源键已沉淀则 `already_deposited` 跳过，跨来源同 ID 互不命中）→ `readTranscript` → `buildFactPack`（Stage1）。
+2. 逐 session：按 `sessionKey({sourceKey, sessionId})` 定位进度；文件存在 → 读 → `sha256` 比 `sessions.transcript_hash`（同一来源键已沉淀则 `already_deposited` 跳过，跨来源同 ID 互不命中）→ `readTranscript`（增量项可传 `{ afterMs: incrementalFromMs }` 只解析边界后记录）→ `buildFactPack`（Stage1）。
 3. 合并 fact packs，`detectPageSignals(config.pages, combinedFactPack)`：按页 `signals` 正则做 0-LLM 门控；不命中或信号为空的页写 `signal_active=false` 的 trace 并跳过（0 LLM）。
 4. 对每个 active 页执行 `runPageDag`（`src/deposit/stage2.ts`）：
    - **extract**：`buildExtractPrompt({page, existing, factPack, config})`，首行 `PAGE: <page.id>`，输出 schema `buildOpsSchema(page)`（`operations[].fields` 只允许页声明的字段）。

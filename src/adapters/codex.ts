@@ -731,8 +731,8 @@ export const codexAdapter: HarnessAdapter = {
     return true;
   },
 
-  parseTranscript(raw: string): TranscriptEvents {
-    return parseCodexTranscript(raw);
+  parseTranscript(raw: string, opts): TranscriptEvents {
+    return parseCodexTranscript(raw, opts);
   },
 
   collectDoctorChecks(cfg, opts): DoctorCheck[] {
