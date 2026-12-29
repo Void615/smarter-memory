@@ -33,7 +33,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 4 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
-- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/` 双 skill）、`antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）和/或 `claudeAdapter`（`~/.claude/skills/smarter-memory/` skills-directory plugin + `~/.claude/CLAUDE.md` 浅召回块）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
+- **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/smarter-memory/{SKILL.md,references/*.md}` 单一 Skill 且 manifest 逐文件记录）、`antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）和/或 `claudeAdapter`（`~/.claude/skills/smarter-memory/` skills-directory plugin + `~/.claude/CLAUDE.md` 浅召回块）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
 
 ## 3. 进程与文件模型
 
@@ -166,4 +166,4 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
   - `applyWikiGuards`：严格校验 slug（`/^[a-z0-9][a-z0-9-]{0,48}$/` 且禁止镜像 L1 页 ID）、后操作胜出 deduplication、先处理 `archive`、剔除已作废 ID 引用并丢弃空正文、强制 `wiki_max_lines` / `wiki_max_chars` 硬截断与 `max_wiki_pages` 总量上限（更新已有 slug 不额外占槽）。
   - `applyDreamGuards`：① 换行归一化（CRLF→LF）；② 已作废条目反复活检测并剔除直接引用已作废 ID 的行；③ 人工锁定（`protection=2`）覆盖率校验，遗漏时确定性兜底追加 `## 人工锁定红线（系统护栏兜底）`；④ 缺失活跃 L2 专题指针时兜底追加配置中 `kind: wiki_index` 章节（默认 `## L2 专题文档`），自定义章节标题同样被识别与补写；⑤ `max_lines` / `max_chars` 硬截断（优先保留兜底块）。
 - **落盘与清理**：非 `dry_run` 时校验路径位于 `cfg.wikiDir` 内后执行 `archive` unlink 与 `upsert` 原子写入，并原子写入 `.smemory/MEMORY.md`；更新 `dream_last_*` meta，记录 `metrics(kind='dream')`（以及手动触发时的 `jobs(kind='dream')`；后台 worker 执行队列任务时不重复写 job 行）；`clear_project` 删除 `MEMORY.md`、`wiki/*.md`（若目录空则移除）与 `dream_last_*` meta，绝不删除人工维护的 `PINNED.md`。
-- **浅召回指引（零新增 MCP 工具）**：`RECALL_INSTRUCTIONS`、`skills/smarter-memory/SKILL.md` 与 `skills/smarter-memory-ops/SKILL.md` 已引导 Agent 优先原生读取 `.smemory/MEMORY.md` 和 `.smemory/wiki/*.md`，再通过 `memory_pages` / `memory_search` 下钻 L1。
+- **浅召回指引（零新增 MCP 工具）**：`RECALL_INSTRUCTIONS` 与 `skills/smarter-memory/SKILL.md`（按需读取同目录 `references/` 分册）已引导 Agent 优先原生读取 `.smemory/MEMORY.md` 和 `.smemory/wiki/*.md`，再通过 `memory_pages` / `memory_search` 下钻 L1。

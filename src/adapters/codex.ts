@@ -32,6 +32,8 @@ import {
   type PlannedChange,
   type InstallSkillResult,
   type ParsedHookInput,
+  type SkillFileManifestRecord,
+  type SkillFileUninstallResult,
   type SkillManifestRecord,
   type SkillStatus,
   type UninstallSkillResult,
@@ -63,7 +65,7 @@ export interface CodexInstallResult {
     configToml: string;
     skillPath?: string | null;
     skillContent?: string | null;
-    skills?: Array<{ name: string; path: string; content: string }>;
+    skills?: Array<{ name: string; path: string; content: string; files?: string[] }>;
     agentsMd?: string | null;
   };
 }
@@ -105,12 +107,22 @@ export function mcpBridgePath(): string {
   return path.resolve(__dirname, '..', 'shell', 'mcp.js');
 }
 
-/** Bundled Codex Agent Skill source file shipped in the npm package under skills/<name>/SKILL.md. */
-export function skillSourcePath(name: string = PRIMARY_SKILL_NAME): string {
+/** Bundled Codex Agent Skill source directory shipped in the npm package under skills/<name>/. */
+export function skillSourceDir(name: string = PRIMARY_SKILL_NAME): string {
   const candidates = [
-    path.resolve(__dirname, '..', '..', 'skills', name, 'SKILL.md'), // dist/adapters/codex.js
-    path.resolve(__dirname, '..', '..', '..', 'skills', name, 'SKILL.md'), // dist-test/src/adapters/codex.js
-    path.resolve(process.cwd(), 'skills', name, 'SKILL.md'),
+    path.resolve(__dirname, '..', '..', 'skills', name), // dist/adapters/codex.js
+    path.resolve(__dirname, '..', '..', '..', 'skills', name), // dist-test/src/adapters/codex.js
+    path.resolve(process.cwd(), 'skills', name),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+}
+
+/** Bundled Codex Agent Skill source file under skills/<name>/<relPath>. */
+export function skillSourcePath(name: string = PRIMARY_SKILL_NAME, relPath: string = 'SKILL.md'): string {
+  const candidates = [
+    path.resolve(__dirname, '..', '..', 'skills', name, relPath), // dist/adapters/codex.js
+    path.resolve(__dirname, '..', '..', '..', 'skills', name, relPath), // dist-test/src/adapters/codex.js
+    path.resolve(process.cwd(), 'skills', name, relPath),
   ];
   return candidates.find((p) => fs.existsSync(p)) || candidates[0];
 }
@@ -124,10 +136,56 @@ export function readSkillSource(name: string = PRIMARY_SKILL_NAME): string | nul
   }
 }
 
-/** User-level Codex skill location: $HOME/.agents/skills/<name>/SKILL.md (override with SMARTER_MEMORY_AGENTS_HOME). */
-export function skillTargetPath(cfg: AppConfig, opts: HarnessInstallOptions = {}, name: string = PRIMARY_SKILL_NAME): string {
+function listSkillBundleRelativePaths(dir: string, base = dir, out: string[] = []): string[] {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) listSkillBundleRelativePaths(full, base, out);
+    else if (entry.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+
+export interface SkillBundleFile {
+  relPath: string;
+  content: string;
+}
+
+/** All files of a bundled Skill (SKILL.md plus references/**), sorted by relative path. */
+export function readSkillBundle(name: string = PRIMARY_SKILL_NAME): SkillBundleFile[] {
+  const dir = skillSourceDir(name);
+  if (!fs.existsSync(dir)) return [];
+  const out: SkillBundleFile[] = [];
+  for (const relPath of listSkillBundleRelativePaths(dir)) {
+    try {
+      out.push({ relPath, content: fs.readFileSync(path.join(dir, relPath), 'utf8') });
+    } catch {
+      /* skip unreadable file */
+    }
+  }
+  return out;
+}
+
+export function skillBundleRelPaths(name: string = PRIMARY_SKILL_NAME): string[] {
+  const rels = readSkillBundle(name).map((f) => f.relPath);
+  return rels.length > 0 ? rels : ['SKILL.md'];
+}
+
+/** User-level Codex skill directory: $HOME/.agents/skills/<name>/ (override with SMARTER_MEMORY_AGENTS_HOME). */
+export function skillTargetDir(cfg: AppConfig, opts: HarnessInstallOptions = {}, name: string = PRIMARY_SKILL_NAME): string {
   void opts;
-  return path.join(cfg.skillsDir, name, 'SKILL.md');
+  return path.join(cfg.skillsDir, name);
+}
+
+/** User-level Codex skill entry file: $HOME/.agents/skills/<name>/SKILL.md (or another bundle file). */
+export function skillTargetPath(
+  cfg: AppConfig,
+  opts: HarnessInstallOptions = {},
+  name: string = PRIMARY_SKILL_NAME,
+  relPath: string = 'SKILL.md',
+): string {
+  return path.join(skillTargetDir(cfg, opts, name), relPath);
 }
 
 export function hasCodexManifest(manifest: InstallManifest | null): boolean {
@@ -152,14 +210,76 @@ function manifestSkillRecords(manifest: InstallManifest | null): SkillManifestRe
   return [];
 }
 
-function removeSkillDirIfEmpty(skillPath: string): void {
+/** Per-file records for a skill, synthesizing the legacy SKILL.md-only entry when needed. */
+function skillFileRecords(rec: SkillManifestRecord): SkillFileManifestRecord[] {
+  if (Array.isArray(rec.files) && rec.files.length > 0) return rec.files;
+  if (!rec.path) return [];
+  return [
+    {
+      relPath: 'SKILL.md',
+      path: rec.path,
+      existed: !!rec.existed,
+      beforeContent: rec.beforeContent ?? null,
+      installedHash: rec.installedHash ?? '',
+    },
+  ];
+}
+
+/** A tracked file is managed only while its content still matches the installed hash (or legacy marker). */
+function skillFileIsManaged(rec: SkillFileManifestRecord, current: string): boolean {
+  if (rec.installedHash) return sha256(current) === rec.installedHash;
+  return current.includes(SKILL_MARKER);
+}
+
+/** Ancestor directories from a skill file up to and including the shared skills root. */
+function skillDirChain(filePath: string, skillsDir: string): string[] {
+  const out: string[] = [];
+  const stop = path.resolve(skillsDir);
+  const stopKey = normalizePathKey(stop);
+  let cur = path.resolve(path.dirname(filePath));
+  for (let i = 0; i < 8; i++) {
+    if (!isPathWithin(cur, stop)) break;
+    out.push(cur);
+    if (normalizePathKey(cur) === stopKey) break;
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return out;
+}
+
+function removeEmptySkillDirs(filePath: string, skillsDir: string): void {
+  for (const dir of skillDirChain(filePath, skillsDir)) {
+    try {
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      else break;
+    } catch {
+      break;
+    }
+  }
+}
+
+function planRemoveManagedSkillFile(
+  rec: SkillFileManifestRecord,
+  changes: PlannedChange[],
+  pruneDirs: string[],
+  skillsDir: string,
+): void {
+  if (!rec.path || !fs.existsSync(rec.path)) return;
+  let current = '';
   try {
-    const dir = path.dirname(skillPath);
-    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-    const parent = path.dirname(dir);
-    if (fs.existsSync(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+    current = fs.readFileSync(rec.path, 'utf8');
   } catch {
-    /* ignore non-empty / permission errors */
+    return;
+  }
+  if (!skillFileIsManaged(rec, current)) return; // preserve user-modified or independently installed files
+  if (rec.existed && typeof rec.beforeContent === 'string') {
+    if (rec.beforeContent !== current) {
+      changes.push({ path: rec.path, action: 'update', harness: 'codex', module: 'skill', content: rec.beforeContent });
+    }
+  } else {
+    changes.push({ path: rec.path, action: 'delete', harness: 'codex', module: 'skill' });
+    pruneDirs.push(...skillDirChain(rec.path, skillsDir));
   }
 }
 
@@ -485,79 +605,102 @@ export function planCodexInstall(
     }
   }
 
-  // --- bundled skills (skill module) -------------------------------------
+  // --- bundled skill bundle (skill module) -------------------------------
   const prevSkillRecords = skillWasActive && sameHome ? manifestSkillRecords(prevManifest) : [];
+  const desiredSkillNames = new Set<string>(BUNDLED_SKILL_NAMES);
   const skillRecords: SkillManifestRecord[] = [];
   const skillResults: InstallSkillResult[] = [];
-  const skillWrites: Array<{ name: string; path: string; content: string }> = [];
+  const skillWrites: Array<{ name: string; path: string; content: string; files: string[] }> = [];
 
   if (wantSkill) {
     for (const name of BUNDLED_SKILL_NAMES) {
-      const skillContent = readSkillSource(name);
-      if (!skillContent) continue;
-      const skillPath = skillTargetPath(cfg, opts, name);
-      const existing = fs.existsSync(skillPath) ? fs.readFileSync(skillPath, 'utf8') : null;
+      const bundle = readSkillBundle(name);
+      if (!bundle.length) continue;
+      const skillDir = skillTargetDir(cfg, opts, name);
+      const entryRel = bundle.some((f) => f.relPath === 'SKILL.md') ? 'SKILL.md' : bundle[0].relPath;
+      const skillPath = path.join(skillDir, entryRel);
+      const entryContent = bundle.find((f) => f.relPath === entryRel)!.content;
       const prevRec = prevSkillRecords.find(
-        (r) => r.name === name && normalizePathKey(r.path) === normalizePathKey(skillPath),
+        (r) => r.name === name && r.path && normalizePathKey(path.dirname(r.path)) === normalizePathKey(skillDir),
       );
-      let skillExisted = false;
-      let skillBeforeContent: string | null = null;
-      if (prevRec) {
-        skillExisted = !!prevRec.existed;
-        skillBeforeContent = prevRec.beforeContent ?? null;
-        if (existing !== null && !prevRec.existed) {
-          const modified =
-            prevRec.installedHash && sha256(existing) !== prevRec.installedHash;
-          if (!existing.includes(SKILL_MARKER) || modified) {
-            skillExisted = true;
-            skillBeforeContent = existing;
+      const prevFiles = prevRec ? skillFileRecords(prevRec) : [];
+      const legacyFile = !prevRec || !Array.isArray(prevRec.files) || prevRec.files.length === 0;
+      const fileRecords: SkillFileManifestRecord[] = [];
+      const installedPaths: string[] = [];
+      for (const file of bundle) {
+        const target = path.join(skillDir, file.relPath);
+        const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null;
+        const prevFile = prevFiles.find(
+          (f) => f.relPath === file.relPath || normalizePathKey(f.path) === normalizePathKey(target),
+        );
+        let existed = false;
+        let beforeContent: string | null = null;
+        if (prevFile) {
+          existed = !!prevFile.existed;
+          beforeContent = prevFile.beforeContent ?? null;
+          if (existing !== null && !prevFile.existed) {
+            const modified = Boolean(prevFile.installedHash) && sha256(existing) !== prevFile.installedHash;
+            const unmanagedLegacyEntry = legacyFile && file.relPath === entryRel && !existing.includes(SKILL_MARKER);
+            if (modified || unmanagedLegacyEntry) {
+              existed = true;
+              beforeContent = existing;
+            }
           }
+        } else if (existing !== null) {
+          // Pre-existing/independent file is backed up and restored later.
+          existed = true;
+          beforeContent = existing;
         }
-      } else if (existing !== null) {
-        // Pre-existing/independent skill file is backed up and restored later.
-        skillExisted = true;
-        skillBeforeContent = existing;
-      }
-      if (existing !== skillContent) {
-        changes.push({
-          path: skillPath,
-          action: existing === null ? 'create' : 'update',
-          harness: 'codex',
-          module: 'skill',
-          content: skillContent,
+        if (existing !== file.content) {
+          changes.push({
+            path: target,
+            action: existing === null ? 'create' : 'update',
+            harness: 'codex',
+            module: 'skill',
+            content: file.content,
+          });
+        }
+        fileRecords.push({
+          relPath: file.relPath,
+          path: target,
+          existed,
+          beforeContent,
+          installedHash: sha256(file.content),
         });
+        installedPaths.push(target);
       }
+      for (const prevFile of prevFiles) {
+        if (bundle.some((f) => f.relPath === prevFile.relPath)) continue;
+        planRemoveManagedSkillFile(prevFile, changes, pruneDirs, cfg.skillsDir);
+      }
+      const entryFile = fileRecords.find((f) => f.relPath === entryRel) ?? fileRecords[0];
       skillRecords.push({
         name,
         path: skillPath,
-        existed: skillExisted,
-        beforeContent: skillBeforeContent,
-        installedHash: sha256(skillContent),
+        existed: entryFile?.existed ?? false,
+        beforeContent: entryFile?.beforeContent ?? null,
+        installedHash: entryFile?.installedHash ?? sha256(entryContent),
+        files: fileRecords,
       });
-      skillResults.push({ name, path: skillPath, installed: true, existed: skillExisted });
-      skillWrites.push({ name, path: skillPath, content: skillContent });
+      skillResults.push({
+        name,
+        path: skillPath,
+        installed: true,
+        existed: entryFile?.existed ?? false,
+        files: installedPaths,
+      });
+      skillWrites.push({ name, path: skillPath, content: entryContent, files: installedPaths });
+    }
+    for (const rec of prevSkillRecords) {
+      if (desiredSkillNames.has(rec.name)) continue;
+      for (const pf of skillFileRecords(rec)) {
+        planRemoveManagedSkillFile(pf, changes, pruneDirs, cfg.skillsDir);
+      }
     }
   } else {
     for (const rec of prevSkillRecords) {
-      if (!rec.path || !fs.existsSync(rec.path)) continue;
-      const current = fs.readFileSync(rec.path, 'utf8');
-      const managed = current.includes(SKILL_MARKER);
-      const installedHash = rec.installedHash || null;
-      const unmodified = installedHash ? sha256(current) === installedHash : !installedHash;
-      if (!managed || !unmodified) continue; // preserve user-modified or independently installed files
-      if (rec.existed && typeof rec.beforeContent === 'string') {
-        if (rec.beforeContent !== current) {
-          changes.push({
-            path: rec.path,
-            action: 'update',
-            harness: 'codex',
-            module: 'skill',
-            content: rec.beforeContent,
-          });
-        }
-      } else {
-        changes.push({ path: rec.path, action: 'delete', harness: 'codex', module: 'skill' });
-        pruneDirs.push(path.dirname(rec.path), cfg.skillsDir);
+      for (const pf of skillFileRecords(rec)) {
+        planRemoveManagedSkillFile(pf, changes, pruneDirs, cfg.skillsDir);
       }
     }
   }
@@ -716,31 +859,42 @@ export function uninstallCodex(cfg: AppConfig, opts: HarnessInstallOptions = {})
   }
 
   for (const rec of skillRecords) {
+    const fileResults: SkillFileUninstallResult[] = [];
+    const files = skillFileRecords(rec);
+    for (const f of files) {
+      const fileEntry: SkillFileUninstallResult = {
+        relPath: f.relPath,
+        path: f.path,
+        removed: false,
+        restored: false,
+        preserved: false,
+      };
+      if (f.path && fs.existsSync(f.path)) {
+        const current = fs.readFileSync(f.path, 'utf8');
+        if (skillFileIsManaged(f, current)) {
+          if (f.existed && typeof f.beforeContent === 'string') {
+            if (f.beforeContent !== current) atomicWriteFileSync(f.path, f.beforeContent);
+            fileEntry.restored = true;
+          } else {
+            fs.unlinkSync(f.path);
+            fileEntry.removed = true;
+            removeEmptySkillDirs(f.path, cfg.skillsDir);
+          }
+        } else {
+          fileEntry.preserved = true;
+        }
+      }
+      fileResults.push(fileEntry);
+    }
+    const primaryFile = fileResults.find((f) => f.relPath === 'SKILL.md') ?? fileResults[0];
     const entry: UninstallSkillResult = {
       name: rec.name,
       path: rec.path,
-      removed: false,
-      restored: false,
-      preserved: false,
+      removed: primaryFile?.removed ?? false,
+      restored: primaryFile?.restored ?? false,
+      preserved: fileResults.some((f) => f.preserved),
+      files: fileResults,
     };
-    if (rec.path && fs.existsSync(rec.path)) {
-      const current = fs.readFileSync(rec.path, 'utf8');
-      const managed = current.includes(SKILL_MARKER);
-      const installedHash = rec.installedHash || null;
-      const unmodified = installedHash ? sha256(current) === installedHash : !installedHash;
-      if (managed && unmodified) {
-        if (rec.existed && typeof rec.beforeContent === 'string') {
-          atomicWriteFileSync(rec.path, rec.beforeContent);
-          entry.restored = true;
-        } else {
-          fs.unlinkSync(rec.path);
-          entry.removed = true;
-          removeSkillDirIfEmpty(rec.path);
-        }
-      } else {
-        entry.preserved = true;
-      }
-    }
     result.skills.push(entry);
   }
   const primarySkill = result.skills.find((s) => s.name === PRIMARY_SKILL_NAME) ?? result.skills[0] ?? null;
@@ -800,18 +954,34 @@ export function codexInstallStatus(cfg: AppConfig, codexHome?: string): CodexIns
     }
   }
   const records = manifestSkillRecords(manifest);
-  const skillPaths: Array<{ name: string; path: string }> = BUNDLED_SKILL_NAMES.map((name) => ({
-    name,
-    path: path.resolve(records.find((r) => r.name === name)?.path || skillTargetPath(cfg, { codexHome: home }, name)),
-  }));
-  const skills: SkillStatus[] = skillPaths.map(({ name, path: skillPath }) => {
-    let installed = false;
-    try {
-      installed = fs.existsSync(skillPath) && fs.readFileSync(skillPath, 'utf8').includes(SKILL_MARKER);
-    } catch {
-      /* ignore */
+  const skills: SkillStatus[] = BUNDLED_SKILL_NAMES.map((name) => {
+    const rec = records.find((r) => r.name === name);
+    const skillDir = rec?.path
+      ? path.dirname(path.resolve(rec.path))
+      : skillTargetDir(cfg, { codexHome: home }, name);
+    const skillPath = path.join(skillDir, 'SKILL.md');
+    const missingFiles: string[] = [];
+    let entryHasMarker = false;
+    for (const relPath of skillBundleRelPaths(name)) {
+      const full = path.join(skillDir, relPath);
+      if (!fs.existsSync(full)) {
+        missingFiles.push(full);
+        continue;
+      }
+      if (relPath === 'SKILL.md') {
+        try {
+          entryHasMarker = fs.readFileSync(full, 'utf8').includes(SKILL_MARKER);
+        } catch {
+          entryHasMarker = false;
+        }
+      }
     }
-    return { name, path: skillPath, installed };
+    return {
+      name,
+      path: skillPath,
+      installed: missingFiles.length === 0 && entryHasMarker,
+      ...(missingFiles.length ? { missingFiles } : {}),
+    };
   });
   const skillInstalled = skills.every((s) => s.installed);
   const skillPath = (skills.find((s) => s.name === PRIMARY_SKILL_NAME) ?? skills[0]).path;
@@ -1004,13 +1174,16 @@ export const codexAdapter: HarnessAdapter = {
       checks.push({ name: 'skill', group: 'install', status: 'SKIP', detail: moduleSkipDetail('Codex', 'skill', skillState) });
     } else {
       const missingSkills = st.skills.filter((s) => !s.installed);
+      const missingSkillPaths = missingSkills.flatMap((s) =>
+        s.missingFiles && s.missingFiles.length ? s.missingFiles : [s.path],
+      );
       checks.push({
         name: 'skill',
         group: 'install',
         status: missingSkills.length ? 'WARN' : 'PASS',
         detail: missingSkills.length
-          ? `not installed: ${missingSkills.map((s) => s.path).join(', ')} (run \`smarter-memory install\`)`
-          : `Codex skills installed at ${st.skills.map((s) => s.path).join(', ')}`,
+          ? `not installed or incomplete: ${missingSkillPaths.join(', ')} (run \`smarter-memory install\`)`
+          : `Codex skill installed at ${st.skills.map((s) => s.path).join(', ')}`,
       });
     }
     return checks;

@@ -20,7 +20,7 @@ import {
 import type { HarnessModules, HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
 import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
 import { VERSION } from '../version';
-import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
+import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillBundle, skillBundleRelPaths } from './codex';
 import {
   BUNDLED_SKILL_NAMES,
   SKILL_MARKER,
@@ -75,7 +75,7 @@ export function antigravityPluginFiles(modules?: Partial<HarnessModules>): Recor
       JSON.stringify(
         {
           name: AGY_PLUGIN_NAME,
-          description: 'Project-local structured memory (.smemory/) with SessionStart catch-up generation and page-catalog MCP recall',
+          description: 'Project-local structured memory (.smemory/) with SessionStart catch-up generation, page-catalog MCP recall and the bundled smarter-memory Skill',
         },
         null,
         2,
@@ -119,8 +119,7 @@ export function antigravityPluginFiles(modules?: Partial<HarnessModules>): Recor
   }
   if (mods.skill) {
     for (const name of BUNDLED_SKILL_NAMES) {
-      const src = readSkillSource(name);
-      if (src) files[`skills/${name}/SKILL.md`] = src;
+      for (const file of readSkillBundle(name)) files[`skills/${name}/${file.relPath}`] = file.content;
     }
   }
   return files;
@@ -133,7 +132,11 @@ export function antigravityRequiredFiles(modules?: Partial<HarnessModules>): str
   if (mods.hook) out.push('hooks.json');
   if (mods.mcp) out.push('mcp_config.json');
   if (mods.guidance) out.push('rules/AGENTS.md');
-  if (mods.skill) out.push(...BUNDLED_SKILL_NAMES.map((n) => `skills/${n}/SKILL.md`));
+  if (mods.skill) {
+    for (const name of BUNDLED_SKILL_NAMES) {
+      for (const rel of skillBundleRelPaths(name)) out.push(`skills/${name}/${rel}`);
+    }
+  }
   return out;
 }
 

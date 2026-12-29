@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { claudeAdapter, claudePluginDir, parseClaudeTranscript } from '../src/adapters/claude';
 import { getConfig } from '../src/config';
 import { collectDoctorChecks } from '../src/doctor';
-import { install, installStatus, readSkillSource, uninstall } from '../src/installer';
+import { install, installStatus, readSkillBundle, readSkillSource, uninstall } from '../src/installer';
 import { buildClaudeArgs, ClaudeRunner, parseClaudeJson } from '../src/llm/claude-runner';
 import { listRecentSessions, resolveProject } from '../src/project-resolver';
 import { readTranscript } from '../src/session-reader';
@@ -52,7 +52,8 @@ test('claude: plugin install (dry-run, real, idempotent), CLAUDE.md block, statu
   assert.ok(dry.claude?.preview?.files['hooks/hooks.json']);
   assert.ok(dry.claude?.preview?.files['.mcp.json']);
   assert.ok(dry.claude?.preview?.files['skills/smarter-memory/SKILL.md']);
-  assert.ok(dry.claude?.preview?.files['skills/smarter-memory-ops/SKILL.md']);
+  assert.ok(dry.claude?.preview?.files['skills/smarter-memory/references/onboarding.md']);
+  assert.ok(dry.claude?.preview?.files['skills/smarter-memory/references/memory.md']);
   assert.match(dry.claude?.preview?.claudeMd ?? '', /# User rules/);
   assert.ok((dry.claude?.preview?.claudeMd ?? '').includes(RECALL_INSTRUCTIONS));
 
@@ -79,10 +80,14 @@ test('claude: plugin install (dry-run, real, idempotent), CLAUDE.md block, statu
     fs.readFileSync(path.join(pluginDir, 'skills', 'smarter-memory', 'SKILL.md'), 'utf8'),
     readSkillSource('smarter-memory'),
   );
-  assert.equal(
-    fs.readFileSync(path.join(pluginDir, 'skills', 'smarter-memory-ops', 'SKILL.md'), 'utf8'),
-    readSkillSource('smarter-memory-ops'),
-  );
+  for (const file of readSkillBundle('smarter-memory')) {
+    assert.equal(
+      fs.readFileSync(path.join(pluginDir, 'skills', 'smarter-memory', file.relPath), 'utf8'),
+      file.content,
+      `claude plugin carries ${file.relPath}`,
+    );
+  }
+  assert.equal(fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory-ops')), false);
 
   const mdText = fs.readFileSync(claudeMd, 'utf8');
   assert.match(mdText, /# User rules/);

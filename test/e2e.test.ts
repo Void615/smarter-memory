@@ -126,10 +126,17 @@ test('E2E 01 install: registers only the SessionStart hook + MCP server incremen
   assert.deepEqual(res.hooksAdded, ['SessionStart']);
   assert.equal(res.skillInstalled, true);
   assert.match(fs.readFileSync(res.skillPath, 'utf8'), /name: smarter-memory/);
-  // Two skills are installed: usage (smarter-memory) + ops (smarter-memory-ops).
-  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory', 'smarter-memory-ops']);
+  // One bundled Skill with nested references is installed.
+  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory']);
   assert.ok(res.skills.every((x: any) => x.installed));
-  assert.match(fs.readFileSync(res.skills[1].path, 'utf8'), /name: smarter-memory-ops/);
+  assert.ok(res.skills[0].files.some((p: string) => p.endsWith(path.join('references', 'onboarding.md'))));
+  assert.match(fs.readFileSync(res.skills[0].path, 'utf8'), /references\/onboarding\.md/);
+  assert.ok(
+    fs.readFileSync(
+      path.join(path.dirname(res.skills[0].path), 'references', 'troubleshooting.md'),
+      'utf8',
+    ).includes('uninstall'),
+  );
   const hooksAfterFirst = JSON.parse(fs.readFileSync(hooksPath, 'utf8'));
   assert.equal(hooksAfterFirst.customKey, 42);
   assert.deepEqual(hooksAfterFirst.hooks.PreToolUse, ORIGINAL_HOOKS.hooks.PreToolUse, 'user hooks untouched');
@@ -742,11 +749,13 @@ test('E2E 14 uninstall: restores the exact original hooks.json / config.toml and
   assert.deepEqual(JSON.parse(fs.readFileSync(hooksPath, 'utf8')), ORIGINAL_HOOKS);
   assert.equal(fs.readFileSync(configPath, 'utf8').trimEnd(), ORIGINAL_CONFIG.trimEnd());
   assert.equal(fs.existsSync(path.join(sb.home, 'install-manifest.json')), false);
-  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory', 'smarter-memory-ops']);
+  assert.deepEqual(res.skills.map((x: any) => x.name), ['smarter-memory']);
   assert.ok(res.skills.every((x: any) => x.removed));
-  for (const dir of ['smarter-memory', 'smarter-memory-ops']) {
-    assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', dir, 'SKILL.md')), false);
-  }
+  assert.equal(fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory', 'SKILL.md')), false);
+  assert.equal(
+    fs.existsSync(path.join(sb.root, 'agents', 'skills', 'smarter-memory', 'references', 'onboarding.md')),
+    false,
+  );
 
   for (let i = 0; i < 40; i++) {
     try {

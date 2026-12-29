@@ -106,7 +106,8 @@ export function collectHostReadiness(
         for (const skill of codexStatus.skills) {
           if (!skill.installed) {
             if (!missingModules.includes('skill')) missingModules.push('skill');
-            missingFiles.push(skill.path);
+            const missing = skill.missingFiles && skill.missingFiles.length ? skill.missingFiles : [skill.path];
+            missingFiles.push(...missing);
           }
         }
       }

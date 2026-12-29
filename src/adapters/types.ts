@@ -14,18 +14,30 @@ import type {
 export type HarnessId = 'codex' | 'antigravity' | 'claude';
 export type InstallTarget = HarnessId | 'all' | 'auto';
 
-export const BUNDLED_SKILL_NAMES = ['smarter-memory', 'smarter-memory-ops'] as const;
+export const BUNDLED_SKILL_NAMES = ['smarter-memory'] as const;
 export const PRIMARY_SKILL_NAME = 'smarter-memory';
 export const SKILL_MARKER = 'smarter-memory-managed-skill';
 export const BLOCK_START = '# >>> smarter-memory (managed) >>>';
 export const BLOCK_END = '# <<< smarter-memory (managed) <<<';
 
-export interface SkillManifestRecord {
-  name: string;
+export interface SkillFileManifestRecord {
+  /** Path relative to the skill directory (SKILL.md or references/<name>.md). */
+  relPath: string;
   path: string;
   existed: boolean;
   beforeContent: string | null;
   installedHash: string;
+}
+
+export interface SkillManifestRecord {
+  name: string;
+  /** SKILL.md path (mirrors the SKILL.md file record for legacy consumers). */
+  path: string;
+  existed: boolean;
+  beforeContent: string | null;
+  installedHash: string;
+  /** Per-file ownership records for the installed Skill bundle. */
+  files?: SkillFileManifestRecord[];
 }
 
 export interface InstallSkillResult {
@@ -33,6 +45,15 @@ export interface InstallSkillResult {
   path: string;
   installed: boolean;
   existed: boolean;
+  files?: string[];
+}
+
+export interface SkillFileUninstallResult {
+  relPath: string;
+  path: string;
+  removed: boolean;
+  restored: boolean;
+  preserved: boolean;
 }
 
 export interface UninstallSkillResult {
@@ -41,12 +62,14 @@ export interface UninstallSkillResult {
   removed: boolean;
   restored: boolean;
   preserved: boolean;
+  files?: SkillFileUninstallResult[];
 }
 
 export interface SkillStatus {
   name: string;
   path: string;
   installed: boolean;
+  missingFiles?: string[];
 }
 
 export interface AntigravityManifestFile {

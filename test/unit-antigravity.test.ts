@@ -72,8 +72,20 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
   const rules = fs.readFileSync(path.join(pluginDir, 'rules', 'AGENTS.md'), 'utf8');
   assert.ok(rules.includes('memory_pages'));
   assert.ok(rules.includes('smarter-memory-managed-rule'));
-  assert.equal(fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory', 'SKILL.md')), true);
-  assert.equal(fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory-ops', 'SKILL.md')), true);
+  for (const rel of [
+    'SKILL.md',
+    'references/onboarding.md',
+    'references/configuration.md',
+    'references/memory.md',
+    'references/troubleshooting.md',
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory', rel)),
+      true,
+      `antigravity plugin carries ${rel}`,
+    );
+  }
+  assert.equal(fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory-ops')), false);
 
   const st = installStatus(cfg, sb.codexHome, sb.geminiHome);
   assert.equal(st.antigravity.installed, true);
@@ -88,6 +100,7 @@ test('antigravity: plugin install (dry-run, real, idempotent), edit preservation
   assert.equal(unAgy.antigravity?.filesPreserved.includes(rulesPath), true);
   assert.equal(fs.readFileSync(rulesPath, 'utf8'), editedRules);
   assert.equal(fs.existsSync(path.join(pluginDir, 'hooks.json')), false);
+  assert.equal(fs.existsSync(path.join(pluginDir, 'skills', 'smarter-memory', 'references', 'onboarding.md')), false);
   assert.equal(fs.existsSync(cfg.manifestPath), true, 'manifest kept while Codex remains installed');
   assert.equal(installStatus(cfg, sb.codexHome, sb.geminiHome).hooksInstalled, true);
 

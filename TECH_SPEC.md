@@ -23,8 +23,8 @@
 ```mermaid
 flowchart TB
     subgraph Hosts["1. 宿主控制面（通过 src/adapters/ 隔离差异）"]
-        C["Codex CLI / Desktop<br/>SessionStart Hook (PS/sh) · config.toml MCP · ~/.codex/AGENTS.md · 双 Skill"]
-        A["Antigravity<br/>原生 Plugin (~/.gemini/config/plugins/smarter-memory/)<br/>扁平 SessionStart Hook · mcp_config.json · rules/AGENTS.md · 双 Skill"]
+        C["Codex CLI / Desktop<br/>SessionStart Hook (PS/sh) · config.toml MCP · ~/.codex/AGENTS.md · 单一 Skill（含 references/）"]
+        A["Antigravity<br/>原生 Plugin (~/.gemini/config/plugins/smarter-memory/)<br/>扁平 SessionStart Hook · mcp_config.json · rules/AGENTS.md · 单一 Skill（含 references/）"]
     end
 
     subgraph Shells["2. 极薄接入壳（单 npm 包 · 零原生依赖）"]
@@ -73,9 +73,9 @@ flowchart TB
 ### 3.2 多宿主适配器层（`src/adapters/`）
 通过 `HarnessAdapter` 接口（`codex.ts`、`antigravity.ts`、`claude.ts`、`index.ts`）隔离宿主差异：
 - **安装与卸载**：
-  - `codexAdapter`：增量更新 `~/.codex/hooks.json`（仅 `SessionStart`，重装自动清理旧 `Stop`）、`~/.codex/config.toml`（MCP 托管块）、`~/.codex/AGENTS.md`（浅召回托管块，可 `--no-agents-md` 关闭）与 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
-  - `antigravityAdapter`：安装自包含原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（`plugin.json`、扁平 `SessionStart` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与双 Skill）。
-  - `claudeAdapter`：安装为 skills-directory plugin `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`、`.mcp.json`、双 Skill），并在 `~/.claude/CLAUDE.md` 写浅召回托管块；独立解析 Anthropic message transcript，扫描 `~/.claude/projects/*/*.jsonl` 发现会话；`ClaudeRunner` 复用本机 `claude -p`。
+  - `codexAdapter`：增量更新 `~/.codex/hooks.json`（仅 `SessionStart`，重装自动清理旧 `Stop`）、`~/.codex/config.toml`（MCP 托管块）、`~/.codex/AGENTS.md`（浅召回托管块，可 `--no-agents-md` 关闭）与 `~/.agents/skills/smarter-memory/{SKILL.md,references/*.md}`（单一 Skill，逐文件记录归属）。
+  - `antigravityAdapter`：安装自包含原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（`plugin.json`、扁平 `SessionStart` `hooks.json`、`mcp_config.json`、`rules/AGENTS.md` 与带 `references/` 的单一 Skill）。
+  - `claudeAdapter`：安装为 skills-directory plugin `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`、`.mcp.json`、带 `references/` 的单一 Skill），并在 `~/.claude/CLAUDE.md` 写浅召回托管块；独立解析 Anthropic message transcript，扫描 `~/.claude/projects/*/*.jsonl` 发现会话；`ClaudeRunner` 复用本机 `claude -p`。
   - 统一记录首次快照到 `~/.smarter-memory/install-manifest.json`，卸载精确还原并保留用户手动改动过的文件。
 - **Hook 契约差异**：Codex 与 Claude Code `SessionStart` 静默无 stdout；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `disabled` / `SMARTER_MEMORY_INTERNAL=1` / `USER_CANCELED`）均输出 `{}`。
 - **会话与轨迹解析**：统一读取 Codex `sessions/*.jsonl`（16KB 分块流式解析超大 `session_meta`）与 Antigravity `conversation_summaries.db` + `transcript.jsonl`，按项目根归并后供给 `bootstrap`。
@@ -146,7 +146,7 @@ Dreaming 纳入现有 Daemon 串行 `jobs` 队列（`kind = 'dream'`，`session_
    - 校验路径 strictly within `cfg.wikiDir` 后通过 `atomicWriteFileSync` 原子落盘，更新 `dream_last_*` meta 并记入 `jobs` / `metrics`。
 
 ### 4.3 消费契约（零新增 MCP 工具）
-- 通过同源 `RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 在存在 `.smemory/MEMORY.md` / `.smemory/wiki/*.md` 时优先用宿主原生读文件工具浏览概览，再按需经 `memory_pages → memory_search` 下钻 L1。
+- 通过同源 `RECALL_INSTRUCTIONS` 与单一 Skill（按需读取 `references/`）引导 Agent 在存在 `.smemory/MEMORY.md` / `.smemory/wiki/*.md` 时优先用宿主原生读文件工具浏览概览，再按需经 `memory_pages → memory_search` 下钻 L1。
 
 ### 4.4 明确非目标
 - **不做双向 Markdown 回填**：绝不解析用户手改的 L2/L3 Markdown 去反写 SQLite（避免脆弱的锚点与冲突合并）；人类固化规则走 `PINNED.md` 或 `memory_edit`。

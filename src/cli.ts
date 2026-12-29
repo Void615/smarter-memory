@@ -69,7 +69,7 @@ Setup
   setup options|inspect|check|plan|trial|apply [--json] [--cwd DIR]
                                               Noninteractive shared onboarding: choices, read-only state, availability, preview, trial, confirmed apply
   install [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]
-                                              Install hooks, MCP, shallow recall rules & skills (reversible)
+                                              Install hooks, MCP, shallow recall rules & bundled Skill (reversible)
   uninstall [--target codex|antigravity|claude|all|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]
                                               Remove installed blocks/plugin and restore prior state
   doctor [--target codex|antigravity|claude|all|auto] [--gemini-home DIR] [--claude-home DIR] [--json]
@@ -239,7 +239,7 @@ function cmdInstall(cfg: AppConfig, p: Parsed): void {
         console.log(`${prefix}Codex skill ${res.dryRun ? 'will be written to' : 'written to'} ${s.path}${s.existed ? ' (existing skill backed up in manifest)' : ''}`);
       }
     } else {
-      console.log('Codex skills: bundled skill files not found — skipped');
+      console.log('Codex skill: bundled skill files not found — skipped');
     }
     if (!res.dryRun) {
       console.log('  note: Codex requires you to trust new hooks once (run `codex`, then `/hooks`).');

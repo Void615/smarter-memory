@@ -23,7 +23,7 @@ import {
 import type { HarnessModules, HookEvent, HookPayload, ResolvedProject, ResolvedSession } from '../types';
 import { atomicWriteFileSync, canonicalPath, ensureDir, isPathWithin, nowMs, readJsonSafe, safeJsonParse, sha256 } from '../util';
 import { VERSION } from '../version';
-import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillSource } from './codex';
+import { hasCodexManifest, hookBridgePath, mcpBridgePath, readSkillBundle, skillBundleRelPaths } from './codex';
 import {
   BUNDLED_SKILL_NAMES,
   moduleSkipDetail,
@@ -81,7 +81,7 @@ export function claudePluginFiles(modules?: Partial<HarnessModules>): Record<str
     'README.md': [
       '# Smarter Memory (Claude Code plugin)',
       '',
-      'Project-local structured memory for Claude Code: a SessionStart hook enqueues catch-up generation from recent sessions into `<project>/.smemory/memory.db`, and the bundled MCP server exposes `memory_pages`, `memory_search` and `memory_edit` for page-catalog-first recall. Manage it with the `smarter-memory` CLI (install / uninstall / doctor); all data stays inside the project directory.',
+      'Project-local structured memory for Claude Code: a SessionStart hook enqueues catch-up generation from recent sessions into `<project>/.smemory/memory.db`, the bundled MCP server exposes `memory_pages`, `memory_search`, `memory_add` and `memory_edit` for page-catalog-first recall, and the bundled `smarter-memory` Skill carries onboarding, configuration, memory and troubleshooting references. Manage it with the `smarter-memory` CLI (install / uninstall / doctor); all data stays inside the project directory.',
       '',
     ].join('\n'),
     '.claude-plugin/plugin.json':
@@ -90,7 +90,7 @@ export function claudePluginFiles(modules?: Partial<HarnessModules>): Record<str
           name: CLAUDE_PLUGIN_NAME,
           version: VERSION,
           description:
-            'Project-local structured memory (.smemory/) with SessionStart catch-up generation and page-catalog MCP recall',
+            'Project-local structured memory (.smemory/) with SessionStart catch-up generation, page-catalog MCP recall and the bundled smarter-memory Skill',
           author: { name: 'Smarter Memory' },
           license: 'MIT',
         },
@@ -137,8 +137,7 @@ export function claudePluginFiles(modules?: Partial<HarnessModules>): Record<str
   }
   if (mods.skill) {
     for (const name of BUNDLED_SKILL_NAMES) {
-      const src = readSkillSource(name);
-      if (src) files[`skills/${name}/SKILL.md`] = src;
+      for (const file of readSkillBundle(name)) files[`skills/${name}/${file.relPath}`] = file.content;
     }
   }
   return files;
@@ -151,7 +150,11 @@ export function claudeRequiredFiles(modules?: Partial<HarnessModules>): string[]
   const out = ['.claude-plugin/plugin.json'];
   if (mods.hook) out.push('hooks/hooks.json');
   if (mods.mcp) out.push('.mcp.json');
-  if (mods.skill) out.push(...BUNDLED_SKILL_NAMES.map((n) => `skills/${n}/SKILL.md`));
+  if (mods.skill) {
+    for (const name of BUNDLED_SKILL_NAMES) {
+      for (const rel of skillBundleRelPaths(name)) out.push(`skills/${name}/${rel}`);
+    }
+  }
   return out;
 }
 

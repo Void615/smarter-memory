@@ -95,13 +95,13 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 - **代码级守卫（`applyOps`）**：自动沉淀不得覆盖或作废 `protection >= 1` 条目（`blocked_protected`），不得复活 `invalidated` 条目（`blocked_resurrect`），无保护同名 `create` 自动降级为 `merge`；所有守卫命中写入 `jobs` trace 可观测。
 - **全量修订账本**：每次创建、合并、更新、作废、Agent 编辑、人工编辑均记录前后快照、动作、来源与 `session_id` 到 `revisions`。
 
-### F6. 跨宿主适配、双 Skill 与交互式 TUI
+### F6. 跨宿主适配、单一 Skill 与交互式 TUI
 - **多宿主共享项目记忆**：
-  - **Codex**：增量注册 `SessionStart` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 双 Skill。
-  - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `SessionStart` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 双 Skill），不改用户已有配置。
-  - **Claude Code**：以 skills-directory plugin（`~/.claude/skills/smarter-memory/`）形态安装，含 hooks / `.mcp.json` / 双 Skill，另写 `~/.claude/CLAUDE.md` 托管块；生成走 `claude -p`。
+  - **Codex**：增量注册 `SessionStart` Hook + `config.toml` MCP 托管块 + 用户级 `~/.codex/AGENTS.md` 浅召回块 + 单一 Skill（`SKILL.md` + `references/` 分册）。
+  - **Antigravity**：以原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`）形态自包含安装（`plugin.json` / 扁平 `SessionStart` `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / 单一 Skill 含 `references/`），不改用户已有配置。
+  - **Claude Code**：以 skills-directory plugin（`~/.claude/skills/smarter-memory/`）形态安装，含 hooks / `.mcp.json` / 单一 Skill 含 `references/`，另写 `~/.claude/CLAUDE.md` 托管块；生成走 `claude -p`。
   - 三者在同一项目目录下共享 `<project>/.smemory/memory.db`，支持 `--target codex|antigravity|claude|all|auto`。
-- **双 Agent Skill**：`smarter-memory`（日常召回与纠偏工作流）与 `smarter-memory-ops`（从零到环境 Ready 的双路径安装 SOP、配置调优与排障手册）。
+- **单一 Agent Skill**：`skills/smarter-memory/SKILL.md` 负责按任务分流，按需读取同目录 `references/{onboarding,configuration,memory,troubleshooting}.md`，覆盖未安装 CLI 的委托接入、模型与配置、主动记忆、检索与排障；安装/检查/卸载按 manifest 逐文件记录，保留独立安装与用户修改的文件。
 - **交互式 TUI（`smarter-memory tui`）**：首次启动提供四步一次性引导（概述 → 环境自检与一键安装 → 选择项目与会话数 → 冷启与结果）；主界面采用「左导航树 + 右内容」四入口（记忆与 9 页目录、生成记录 trace、状态自检、运维），支持 `/` 页内/跨页检索与 `e` 行内编辑（`Ctrl+S` 保存并锁定 `protection=2`）。
 
 ### F7. 全本地、零密钥、跨平台运行
@@ -175,7 +175,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 
 | 用户任务 | 本期交付 | 验收位置 |
 | --- | --- | --- |
-| 把安装交给已有 Agent，或自己在终端接入 | 仓库提供独立 Skill，裸命令提供行式引导。双入口复用同一套产品选项。替代双 Skill 与 TUI | T11–T14 |
+| 把安装交给已有 Agent，或自己在终端接入 | 仓库提供独立 Skill，裸命令提供行式引导。双入口复用同一套产品选项。替代旧双 Skill 与 TUI | T11–T14 |
 | 理解历史范围与未来行为 | 按 Agent → Project → Session 决定来源，分开选择一次性冷启与以后新项目的启用策略。相同目录共享已生成知识 | T01–T03、T05、T08 |
 | 控制用量和环境改动 | 生成与 Dreaming 共用一个明确选择的 Provider。本期支持本地 Agent 与直接 API。逐模块授权，Git 忽略只有是或否。可在正式接入前单次试用 | T04、T07、T10 |
 | 确认记住了什么 | 对照实际结果与生成历史，允许明确要求 Agent 当场新增受保护的条目 | T06、T09 |

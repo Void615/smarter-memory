@@ -8,7 +8,7 @@
 
 [引导与产品规则](superpowers/specs/2026-12-29-onboarding-design.md) · [独立任务与验收](superpowers/plans/2026-12-29-onboarding.md)
 
-下文记录当前实现。新设计将替代 TUI 和双 Skill，新增 Direct API、可选 Git 忽略规则（`memory_add` 已按 T09 落地）。在其余任务交付前，安装与使用仍按[当前快速上手](quickstart.md)执行。
+下文记录当前实现。新设计已落地单一 Skill（含按需 `references/` 分册，按 T13）、统一 `setup` 接口、Direct API 与可选 Git 忽略规则（`memory_add` 已按 T09 落地）；TUI 替换等其余任务完成前，安装与使用仍按[当前快速上手](quickstart.md)执行。
 
 ## 1. 一句话定位
 
@@ -34,7 +34,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`SessionStart` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
 | **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals`。定义在 `<project>/.smemory/config.yaml`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
-| **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
+| **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 单一 Skill（按需读取 `references/` 分册），引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
 | **反馈（edit）** | `memory_edit`：只编辑已有 `active` 条目的标题/字段；不新增、不删除、不直接作废。 | ✅ 已落地 |
 | **主动新增（add）** | `memory_add`：用户明确要求记住某条项目事实时新增受保护条目（`protection=1`、`source=agent`）；只接受有效页与声明字段，同页同名（含已作废）冲突返回已有 ID，不覆盖或复活。 | ✅ 已落地 |
 | **项目级目录** | 项目根 = 向上查找到含 `.smemory/` 的目录（跳过全局 `SMARTER_MEMORY_HOME`），否则为 `cwd`；一个项目一个 daemon、一份配置与数据库。不要求 git，不写 `.gitignore`。 | ✅ 已落地 |
@@ -59,10 +59,10 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 - **F1 配置驱动结构**：L1 页、字段、规则、prompt 单一来源派生；改配置按请求即时生效，不改引擎。
 - **F2 惰性异步生成**：`SessionStart` 钩子只入队、不输出；后台异步捞取本项目近期未沉淀历史会话（排除当前会话），配合低信号门控与单次合并抽取；daemon 不可达时 spool 兜底并懒启动。
-- **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与双 Skill 引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
+- **F3 召回先目录后页内 + 同源浅引导**：`RECALL_INSTRUCTIONS` 与单一 Skill（含按需参考资料）引导 Agent 先 `memory_pages` 看目录，再 `memory_search` 页内 0-LLM 词法检索（带标准 MCP 只读 annotations）。
 - **F4 反馈与主动新增**：`memory_edit` 只能改已有 `active` 条目的 title/fields；`memory_add` 只在用户明确要求时新增 `protection=1` 条目；不提供删除、作废或复活，同页同名冲突返回已有条目 ID。
 - **F5 防回滚**：Agent 编辑或主动新增 `protection=1`、人工 `protection=2` 只升不降；受保护条目不被自动沉淀覆盖或作废；已作废条目不复活；守卫命中记入 trace，并作为未来 L2/L3 Dreaming 的硬约束。
-- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套双 Skill（使用 + 运维闭环 SOP）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
+- **F6 多宿主可控与可逆**：支持 Codex、Antigravity 原生 Plugin 与 Claude Code skills-directory plugin 共享 `.smemory/memory.db`；配套单一 Skill（接入/配置/记忆/排障分册）与左树右内容 TUI（含一次性引导与行内编辑）；`uninstall` 按 manifest 精确还原宿主配置，保留项目数据。
 - **F7 本地存储与跨平台**。记忆保存在项目内，模型请求由本机 `codex exec`、`agy -p` 或 `claude -p` 交给配置的服务处理。离线演练可用 `mock`。支持 macOS、Linux 和 Windows。
 
 ## 6. 边界与非目标
@@ -76,7 +76,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 
 ## 7. 交互契约（摘要）
 
-- **Codex / Antigravity / Claude Code → 记忆**：MCP 4 工具 `memory_pages` → `memory_search(page, query)` → `memory_add(page, title, fields, reason?)` / `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与双 Skill。
+- **Codex / Antigravity / Claude Code → 记忆**：MCP 4 工具 `memory_pages` → `memory_search(page, query)` → `memory_add(page, title, fields, reason?)` / `memory_edit(id, title?, fields?, reason?)`；配合同源浅召回引导与单一 Skill。
 - **记忆 → 自动生成**：唯一入口 `SessionStart` 钩子异步入队捞取历史会话；`bootstrap` 用于一次性冷启。
 - **人 → 记忆**：CLI `pages/list/show/search/edit/clear` 与 TUI（左树右内容 + 行内编辑）；`edit` 固定 `actor=human`（`protection=2`）。
 - **人对自动生成的否决**：当前通过编辑锁定（`protection=2`）或清空当前项目数据；单条作废入口留待后续评估。

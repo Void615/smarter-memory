@@ -17,7 +17,7 @@
 | `<projectRoot>/.smemory/spool/` | daemon 不可达时 SessionStart 落盘 `<ts>-<pid>.json` |
 | `$SMARTER_MEMORY_HOME/`（默认 `~/.smarter-memory`） | `install-manifest.json`、`config.yaml`（用户级接入设置：sources / modules / provider / autoEnable / windowDays / coldStart / ignoreGit / overrides；api provider 只记录 `keyEnv` 变量名，不保存密钥值）、`disabled` 标志、skill 备份（**不放数据库**） |
 | `$SMARTER_MEMORY_CODEX_HOME/`（默认 `~/.codex`） | `hooks.json`（仅 `SessionStart` 托管条目）、`config.toml`（MCP 托管块）、`AGENTS.md`（浅召回托管块）、`sessions/*.jsonl`（bootstrap 扫描） |
-| `$SMARTER_MEMORY_AGENTS_HOME/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`（默认 `~/.agents`） | 随 `install` 安装的 2 个 Codex Agent Skill（使用 / 运维） |
+| `$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory/{SKILL.md,references/*.md}`（默认 `~/.agents`） | 随 `install` 安装的单一 Codex Agent Skill（单入口 `SKILL.md` + 按需读取的 `onboarding` / `configuration` / `memory` / `troubleshooting` 分册） |
 | POSIX: `<tmp>/sm-<sha1(key).slice(0,12)>.sock` / Windows: `\\.\pipe\sm-<sha1(key).slice(0,12)>` | daemon IPC 端点（`key = normalizePathKey(projectDir)`；`SMARTER_MEMORY_SOCKET` 可覆盖） |
 
 **项目根解析**：从 cwd 向上找已存在的 `.smemory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
@@ -129,8 +129,8 @@ dream:                                      # 可选，所有字段均有默认�
 | `edit <item_id> [--title T] [--fields JSON] [--reason R]` | 人工编辑（`actor=human` → protection 2） | `{item, protection}` |
 | `clear --yes` | 清空当前项目 items/revisions/sessions/jobs | `{project_key, cleared_items}` |
 | `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 Stop Hook 与 MCP 工具静默/报错 | `{disabled}` |
-| `install [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]` | 幂等写宿主 SessionStart hook + MCP + 浅召回规则 + 2 个 skill（Antigravity 为原生 Plugin；Claude Code 为 skills-directory plugin）；manifest 记录首次快照 | `InstallResult`（含 `skills[]` / `antigravity` / `claude`） |
-| `uninstall [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]` | 移除受管配置/Plugin 与 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
+| `install [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]` | 幂等写宿主 SessionStart hook + MCP + 浅召回规则 + 单一 Skill（`SKILL.md` + `references/*.md`；Antigravity 为原生 Plugin；Claude Code 为 skills-directory plugin）；manifest 记录首次快照与逐文件归属 | `InstallResult`（含 `skills[]` / `antigravity` / `claude`） |
+| `uninstall [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]` | 移除受管配置/Plugin 与单一 Skill（按 manifest 逐文件还原），保留用户修改与独立安装的 Skill；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
 | `doctor [--target codex\|antigravity\|claude\|all\|auto] [--gemini-home DIR] [--claude-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_provider` 等；`llm_provider` 按用户级 `provider` 调用 `checkProvider` 仅做本机配置检查，不发模型请求；自定义 provider 就绪时 `codex_login` 报 PASS；用户设置中主动关闭或未选中的模块报 `SKIP`，应启用但缺失报 `WARN`） | `{checks:[{name,status:PASS\|WARN\|FAIL\|SKIP,detail,group}]}` |
 | `setup options\|inspect\|check\|plan\|trial\|apply` | 非交互统一接入机器接口（T11）：选项/本地状态/可用性/预览/显式试用/确认执行；`--help` 与 `setup <sub> --help` 在任何写操作前返回 | 见 §4.1 |
 | `setup`（无子命令，T12） | TTY 内明确进入交互式重新配置（`src/setup-terminal.ts`）；已启用来源沿增量，不重复冷启；非 TTY 打印 setup 帮助且不读输入 | 无（人类界面；机器接口用上面子命令） |
@@ -263,7 +263,7 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_CODEX_HOME` | `$CODEX_HOME` 或 `~/.codex` | Codex hooks/config/AGENTS.md/sessions 所在 |
 | `SMARTER_MEMORY_GEMINI_HOME` | `~/.gemini` | Antigravity plugin 与会话目录所在 |
 | `SMARTER_MEMORY_CLAUDE_HOME` | `$CLAUDE_CONFIG_DIR` 或 `~/.claude` | Claude Code plugin / `CLAUDE.md` / `projects/*.jsonl` 会话目录所在 |
-| `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex skill 安装根（`<home>/skills/smarter-memory/SKILL.md`） |
+| `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex skill 安装根（`<home>/skills/smarter-memory/{SKILL.md,references/*.md}`） |
 | `SMARTER_MEMORY_SOCKET` | 派生 | daemon IPC 端点（Unix Socket / Named Pipe）路径覆盖 |
 | `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `claude` / `auto`（探测 codex → agy → claude）/ `mock`；仅当用户级 `$SMARTER_MEMORY_HOME/config.yaml` 不存在时作为回退通道，`mock` 始终强制离线/测试通道 |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | codex 可执行文件 |
@@ -297,20 +297,20 @@ API provider 的密钥只从用户级配置 `provider.keyEnv` 指定的本机环
   - `hooks.json`：只管理 `SessionStart` 事件下 `statusMessage === "smarter-memory"` 或命令含 `hook.js` 的条目（幂等：最多 1 条），重装时自动清理旧版 `Stop` 托管条目；其它事件/条目原样保留；文件原本不存在时 uninstall 删除空壳（`hooksFileDeleted`）。
   - `config.toml`：只增删 `# >>> smarter-memory (managed) >>> … # <<< smarter-memory (managed) <<<` 块（`[mcp_servers.smarter-memory]`，`command = node`，`args = [<abs>/dist/shell/mcp.js]`）。
   - `AGENTS.md`（除非 `--no-agents-md`）：在 `~/.codex/AGENTS.md` 写入 `<!-- >>> smarter-memory (managed) >>> … <!-- <<< smarter-memory (managed) <<< -->` 浅召回指令块；uninstall 精确剥离，原本不存在且无剩余内容时删除。
-  - skills（2 个）：`<agentsHome>/skills/smarter-memory/SKILL.md`（使用）与 `<agentsHome>/skills/smarter-memory-ops/SKILL.md`（运维），均带 marker 注释识别托管；manifest 的 `skills[]` 逐 skill 记录快照，uninstall 逐个删除/恢复/保留用户修改。
+  - skill（1 份）：`<agentsHome>/skills/smarter-memory/` 含单入口 `SKILL.md`（带 marker 注释识别托管）与 `references/{onboarding,configuration,memory,troubleshooting}.md`。manifest 的 `skills[]` 逐 skill 记录 `files[]`（`relPath/path/existed/beforeContent/installedHash`）；uninstall 逐文件删除/恢复/保留用户修改。预先独立安装的 Skill 逐文件备份并在关闭模块或卸载时还原；旧双 skill manifest 中的 `smarter-memory-ops` 在升级时按清单移除（未修改的受管文件删除/还原，用户修改或独立文件保留）。
 - **Antigravity**：
-  - 安装为原生 Plugin 目录 `<geminiHome>/config/plugins/smarter-memory/`，包含 `plugin.json`、`hooks.json`（扁平 `SessionStart` 数组，无 `matcher` 包装，命令带 `--harness antigravity`）、`mcp_config.json`、`rules/AGENTS.md`（共享 `RECALL_INSTRUCTIONS`）及两个 skill 副本。
+  - 安装为原生 Plugin 目录 `<geminiHome>/config/plugins/smarter-memory/`，包含 `plugin.json`、`hooks.json`（扁平 `SessionStart` 数组，无 `matcher` 包装，命令带 `--harness antigravity`）、`mcp_config.json`、`rules/AGENTS.md`（共享 `RECALL_INSTRUCTIONS`）及带 `references/` 的单一 `smarter-memory` Skill 副本（全部文件记入 `antigravity.files[]` 哈希）。
   - manifest 在 `antigravity.files[]` 中记录每个文件的 SHA-256；uninstall 只删除未修改文件、保留用户修改、清理空目录；Codex 仍在装时保留共享 manifest。
 - **Claude Code**：
-  - 安装为 skills-directory plugin 目录 `<claudeHome>/skills/smarter-memory/`，包含 `.claude-plugin/plugin.json`、`hooks/hooks.json`（`SessionStart` 命令带 `--harness claude`，静默输出）、`.mcp.json`（`--harness claude`）及两个 skill 副本；同时向 `<claudeHome>/CLAUDE.md` 写入浅召回托管块（`--no-agents-md` 跳过），uninstall 精确剥离。
+  - 安装为 skills-directory plugin 目录 `<claudeHome>/skills/smarter-memory/`，包含 `.claude-plugin/plugin.json`、`hooks/hooks.json`（`SessionStart` 命令带 `--harness claude`，静默输出）、`.mcp.json`（`--harness claude`）及带 `references/` 的单一 `smarter-memory` Skill 副本（全部文件记入 `claude.files[]` 哈希）；同时向 `<claudeHome>/CLAUDE.md` 写入浅召回托管块（`--no-agents-md` 跳过），uninstall 精确剥离。
   - 会话发现扫描 `<claudeHome>/projects/*/*.jsonl`（跳过 `subagents/` 与 `isSidechain`），按记录内 `cwd` 归项目；transcript 解析 `message.content` 的 Anthropic `text`/`tool_use`/`tool_result` 块。
   - manifest 在 `claude.files[]` 中记录每个文件的 SHA-256；uninstall 只删除未修改文件、保留用户修改、清理空目录；其它宿主仍在装时保留共享 manifest。
 - **模块化安装计划（`src/installer.ts` / `src/git-ignore.ts`）**：
   - `planInstall(cfg, settings, roots): InstallPlan` 不写盘；目标是用户设置 `sources` 中选中的宿主，逐宿主按 `settings.modules[harness]`（`guidance` / `mcp` / `hook` / `dreaming` / `skill`）生成计划。`InstallPlan` 含 `targets`、`modules`、`paths`、`changes`（`create` / `update` / `delete`，带目标路径、所属宿主/模块与完整内容）、`ignore`、`manualSteps`（Codex 信任 Hook、Claude Code / Antigravity 重载）、最终 `result` 以及内部 `manifestChange`（不计入用户可见 `paths`）。
   - `applyInstall(plan): InstallResult` 只写入 `plan.changes` 列出的路径并更新内部 manifest，因此宿主/项目实际变更文件与 `plan.paths` / 预览一致，重复配置同一设置不再产生差异。未选中 / 关闭的模块不落盘；重配只移除受管的差异（托管块按标记剥离、托管文件按 manifest 哈希删除），保留用户原文件、用户自行添加的文件、被用户修改的受管文件及独立安装的 Skill（若本次安装覆盖了预先存在的 Skill，manifest 保存备份并在关闭模块或卸载时还原）。
-  - 模块与宿主产物：Codex `hook` → `hooks.json`，`mcp` → `config.toml` 托管块，`guidance` → `AGENTS.md` 托管块，`skill` → `<skillsDir>/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`；Antigravity `hook` / `mcp` / `guidance` / `skill` → Plugin 内 `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / `skills/*`（任一启用时写 `plugin.json`）；Claude Code `hook` / `mcp` / `skill` → Plugin 内 `hooks/hooks.json` / `.mcp.json` / `skills/*`（任一启用时写 `.claude-plugin/plugin.json` 与 `README.md`），`guidance` → `CLAUDE.md` 托管块；`dreaming` 无宿主文件。仅选择宿主作为会话来源（对应模块全部关闭）时该宿主配置零写入。manifest 增加 `modules` 记录各宿主已应用的模块选择。
+  - 模块与宿主产物：Codex `hook` → `hooks.json`，`mcp` → `config.toml` 托管块，`guidance` → `AGENTS.md` 托管块，`skill` → `<skillsDir>/smarter-memory/{SKILL.md,references/*.md}`；Antigravity `hook` / `mcp` / `guidance` / `skill` → Plugin 内 `hooks.json` / `mcp_config.json` / `rules/AGENTS.md` / `skills/smarter-memory/{SKILL.md,references/*.md}`（任一启用时写 `plugin.json`）；Claude Code `hook` / `mcp` / `skill` → Plugin 内 `hooks/hooks.json` / `.mcp.json` / `skills/smarter-memory/{SKILL.md,references/*.md}`（任一启用时写 `.claude-plugin/plugin.json` 与 `README.md`），`guidance` → `CLAUDE.md` 托管块；`dreaming` 无宿主文件。仅选择宿主作为会话来源（对应模块全部关闭）时该宿主配置零写入。manifest 增加 `modules` 记录各宿主已应用的模块选择。
   - Git 忽略：`settings.ignoreGit` 为单一布尔选项；`planInstall` 对 `roots` 按真实路径去重后，仅对 Git 项目（存在 `.git` 目录或文件，含上级仓库）在 `<root>/.gitignore` 追加一次 `.smemory/` 规则，保留原内容与换行风格，已有匹配规则（`.smemory` / `.smemory/` / `/.smemory/` 等）不重复追加；非 Git 项目或关闭时不写。卸载保留项目 `.smemory/` 与该规则。
   - 现有 CLI `smarter-memory install` 保持全模块默认安装（`--no-agents-md` 仅关闭 Codex / Claude Code 的 `guidance`），不写项目 `.gitignore`；模块化计划由统一引导 / setup 接口调用（见 [T11](superpowers/plans/onboarding/T11-setup.md)）：`setup plan` 只预览 `planInstall`（0 写入），`setup apply` 仅在明确确认后写用户设置、受管宿主变更、Git 忽略与项目配置，并返回逐步结果与验证状态（配置写入/宿主信任待办/工具可用/生成/检索）。
 - **MCP 召回引导**：`initialize` 响应包含 `instructions` 字段，与 `~/.codex/AGENTS.md`、Antigravity `rules/AGENTS.md` 和 Claude Code `~/.claude/CLAUDE.md` 同源（`src/recall-instructions.ts`）。
 - **Hook 协议差异**：Codex `SessionStart` 静默无 stdout；Claude Code `SessionStart` 亦静默（stdout 会注入上下文）；Antigravity `SessionStart`（及旧版 `Stop`）无论是否入队（含 `SMARTER_MEMORY_INTERNAL=1` / `disabled` / `USER_CANCELED`）都输出 `{}` 以通过严格 protojson 解析。
-- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/agentsMdExisted/skills[]/antigravity/...`）；旧版单 skill manifest 在下次 install/uninstall 时兼容迁移。
+- manifest：`$SMARTER_MEMORY_HOME/install-manifest.json`，仅首次安装记录快照（`hookEventsBefore/hooksExisted/configBeforeHash/agentsMdExisted/skills[]（含逐文件 files[]）/antigravity/...`）；旧版单 skill 与双 skill manifest 在下次 install/uninstall 时兼容迁移与清理。
