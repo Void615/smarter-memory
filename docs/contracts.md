@@ -86,6 +86,14 @@ dream:                                      # 可选，所有字段均有默认�
 
 启用优先级（`isEnabled(settings, sourceKey)`）：未在 `sources` 中的宿主恒为 `false` → 明确 `off` 覆盖自动启用 → 明确 `on` 在手动模式下启用 → 其余按 `autoEnable`。全局停用仍使用既有 `<home>/disabled` 标志。诊断序列化（`diagnosticSettings`）只输出 `keyEnv` 及是否已配置，不包含密钥值。
 
+**模型选择与生效顺序**（`src/llm/index.ts`）：daemon 每个正式生成/Dreaming 任务开始时重新解析 runner，因此修改本文件后下一任务即生效、无需重启，且触发任务的宿主（Codex / Antigravity / Claude Code）不决定模型通道。
+
+- `SMARTER_MEMORY_LLM=mock`（或测试注入的 mock runner）始终优先作为离线通道。
+- 否则存在本文件时使用其中的 `provider`：`{ kind: HarnessId }` 复用对应本机 Runner（`codex` → `CodexRunner`，`antigravity` → `AgyRunner`，`claude` → `ClaudeRunner`）；`{ kind: api }` 使用 `ApiRunner` 直连 OpenAI Compatible 接口。配置无效时任务失败并提示修复，不自动切换其他通道。
+- 仅当本文件不存在时回退旧的 `SMARTER_MEMORY_LLM` / `AppConfig.llmMode`（默认 `codex`）。
+- `runnerFor(provider)` 返回对应 Runner；`checkProvider(provider)` 只检查本机配置（api 校验 URL、model 与 `keyEnv` 环境变量是否已设置；本机通道检查 CLI/本地配置就绪），**不发模型请求**；`probeProvider(provider)` 在本地检查通过后实际发一次最小结构化请求，结果区分本地配置通过与已实际调用。
+- **API Runner 口径**：向 `<baseUrl>/chat/completions` 发送 `POST`（`Authorization: Bearer <process.env[keyEnv]>`），body 含 `model`、`messages`（现有 `system` 与 `prompt`）及 `response_format: { type: "json_schema", json_schema: { name, strict: true, schema: <outputSchema> } }`；将 `choices[0].message.content` 解析为 JSON 作为 `json`/`raw`，`model` 取响应值否则取配置 model，`duration_ms` 为耗时，`channel="api"`。用量映射 `prompt_tokens`/`completion_tokens`（兼容 `input_tokens`/`output_tokens` 与缓存/推理计数明细）。响应缺少 `usage` 时 `LLMUsage.input_tokens/output_tokens` 为 `null`（未知，不记为 0）；写入 `llm_call` metric 时 token 列以 0 占位并在 `detail.usage_unknown=true` 标记。请求失败、401、非 JSON 或非结构化响应均返回明确错误且不回显密钥、不自动重试或切换通道。
+
 ## 3. 条目对象（`ItemRecord`）
 
 | 字段 | 类型 | 说明 |
@@ -122,7 +130,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `disable` / `enable` | 写/删全局 `disabled` 标志并停 daemon；禁用时 Stop Hook 与 MCP 工具静默/报错 | `{disabled}` |
 | `install [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR] [--no-agents-md] [--dry-run]` | 幂等写宿主 SessionStart hook + MCP + 浅召回规则 + 2 个 skill（Antigravity 为原生 Plugin；Claude Code 为 skills-directory plugin）；manifest 记录首次快照 | `InstallResult`（含 `skills[]` / `antigravity` / `claude`） |
 | `uninstall [--target codex\|antigravity\|claude\|all\|auto] [--codex-home DIR] [--gemini-home DIR] [--claude-home DIR]` | 移除受管配置/Plugin 与 2 个 skill，按 manifest 精确还原；保留项目记忆 | `UninstallResult`（`hooksRemoved`、`skills[]`） |
-| `doctor [--target codex\|antigravity\|claude\|all\|auto] [--gemini-home DIR] [--claude-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_mode` 等；自定义 provider 就绪时 `codex_login` 报 PASS） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
+| `doctor [--target codex\|antigravity\|claude\|all\|auto] [--gemini-home DIR] [--claude-home DIR]` | 环境与安装体检（含 `memory_config`、`memory_dir`、`hooks`、`mcp`、`skill`、`codex_provider`、`daemon`、`llm_provider` 等；`llm_provider` 按用户级 `provider` 调用 `checkProvider` 仅做本机配置检查，不发模型请求；自定义 provider 就绪时 `codex_login` 报 PASS） | `{checks:[{name,status:PASS\|WARN\|FAIL,detail,group}]}` |
 | `daemon start\|stop\|status` | 手动管理当前项目 daemon | — |
 | `tui [--cwd DIR] [--reset-onboarding]` | 交互式 TUI（非 TTY 退出 1）：四步引导 + 左树右内容（记忆 / 生成记录 / 状态 / 运维） | — |
 | `version` / `help` | 版本 / 帮助 | — |
@@ -133,7 +141,7 @@ dream:                                      # 可选，所有字段均有默认�
 
 - stdin：Codex / Antigravity / Claude Code 事件 JSON，读取 `session_id`（或 `conversationId`）、`cwd`（或 `workspacePaths[0]`）。
 - 只触发 `SessionStart`（大小写/分隔符归一化）；旧版 `Stop` 与其它事件不再入队（Codex 静默退出 0；Antigravity 仍严格输出 `{}` 以保兼容）。
-- 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`（`--harness antigravity` 且未显式设置 `SMARTER_MEMORY_LLM` 时默认以 `agy` 通道启动 daemon；`--harness claude` 同理默认 `claude`）。
+- 行为：`disabled` 存在 → 退出；若解析出的项目根落在插件目录或全局 home 内则跳过入队（防止污染非项目目录）；否则在 `hookBudgetStopMs`（默认 200ms）内调 daemon RPC `hook`；超时/连接失败 → 写 spool + `spawnDaemon(cwd=projectRoot)`。触发宿主不再决定模型通道：daemon 按用户级 `config.yaml` 的 `provider` 或旧回退模式执行后续任务。
 - **输出**：Codex 与 Claude Code（`--harness claude`）静默无 stdout（Claude Code SessionStart 的 stdout 会被注入上下文）；Antigravity（`--harness antigravity` 或自动识别）严格输出 `{}`；退出码恒 0（fail-open、零注入）。
 - **Windows Hook 语法**：安装器通过 `formatHookCommand()` 在 Windows 生成 PowerShell 调用操作符语法 `& '<nodeBin>' '<hookJs>' <args...>`，POSIX 保持 `"<nodeBin>" "<hookJs>" <args...>`。
 - daemon 侧 `handleHook`：只认 `SessionStart` → `enqueueJob('catchup', project_key, null, {exclude_session_key, exclude_session_id, source_key, cwd})`（同项目已有 queued/running catchup 则去重）→ `kickWorker()`，后台扫描本项目最近 `defaultK` 条历史会话（按来源限定 `sessionKey` 排除当前刚启动的会话；payload 可带 `source_key`/`sourceKey`，缺省为空来源键 `""`，旧 `exclude_session_id` payload 在重放时按同一规则换算）并调用 `depositSessions`（命中 `isLowSignalSession` 的单轮低信号会话 0-LLM 跳过）；记 `hook` metric（detail: event/hit=false/note=enqueued|deduped|ignored/session_id）；返回 `{event, project_key, hit:false, note, server_ms}`。
@@ -149,7 +157,7 @@ dream:                                      # 可选，所有字段均有默认�
 | `memory_edit` | `id`（必填）, `title?`, `fields?`(对象，值为字符串), `reason?`, `cwd?`；`title`/`fields` 至少一项 | `{item, protection}`；错误：`not_found / invalidated / unknown_field / bad_field / empty_edit` |
 
 - **项目根解析优先级**：① 工具显式参数 `cwd`（校验目录存在）→ ② 环境变量 `SMARTER_MEMORY_PROJECT` → ③ 标准 MCP `roots/list`（客户端在 `initialize` 声明 `capabilities.roots` 时查询首个 `file://` 根目录，并响应 `notifications/roots/list_changed`）→ ④ `process.cwd()`。若最终落入 Antigravity / Claude Code 插件目录或 `SMARTER_MEMORY_HOME`，拒绝启动 daemon / 创建 `.smemory/`，直接返回 `isError:true` 提示传入 `cwd`。
-- Antigravity 插件 `mcp_config.json` 以 `--harness antigravity` 启动 MCP（未显式设置 `SMARTER_MEMORY_LLM` 时懒启动 daemon 默认走 `agy`）；Claude Code plugin `.mcp.json` 以 `--harness claude` 启动（默认走 `claude`）；`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
+- Antigravity 插件 `mcp_config.json` 以 `--harness antigravity` 启动 MCP，Claude Code plugin `.mcp.json` 以 `--harness claude` 启动；`--harness` 只用于宿主协议适配，不再据此切换生成模型通道（统一读取用户级 `provider`）。`disabled` 标志存在时所有工具返回 `isError:true` 提示 enable。
 - 无新增/删除/作废参数（schema 拒绝额外参数）。
 
 ## 7. Daemon RPC（Unix Socket / Windows Named Pipe，行分隔 JSON）
@@ -160,7 +168,7 @@ dream:                                      # 可选，所有字段均有默认�
 | --- | --- | --- |
 | `ping` | — | `{pong:true, pid, uptime_ms}` |
 | `hook` | SessionStart payload | `{event, project_key, hit:false, note, server_ms}` |
-| `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,provider}, dream?:DreamStatus, onboarding}` |
+| `status` | — | `StatusResult`：`{daemon:{pid,uptime_ms,idle_timeout_ms,queued_jobs,running}, project:{project_key,name,roots,counts:{page:{active,invalidated}},active,invalidated}, projects:[同 project 形态], catalog:[PageCatalogEntry], config_source, totals:{active,invalidated,revisions}, metrics:MetricsSummary, llm:{mode,codex_home,codex_bin,agy_bin,provider,configured_provider?}, dream?:DreamStatus, onboarding}`；`llm.configured_provider` 为生效选择（`source: settings|mock|legacy|invalid`, `kind`, api 时含 `model/baseUrl/keyEnv/keyConfigured`，无效时含 `error`；不含密钥值） |
 | `dream` | `{dry_run?, force?, cwd?}` | `DreamResult`：`{project_key, project_name, dry_run, skipped, skip_reason?, memory_md_path, wiki_dir, written, memory_md, wiki_ops, active_wiki_pages, summary, cited_item_ids, input_counts, guard, last_revision_id, tokens_in, tokens_out, duration_ms}` |
 | `pages` | — | `PagesResult`：`{project_key, config_source, pages:[PageCatalogEntry], memory_md:{exists,path,last_run_at}, wiki:[WikiPageSummary]}` |
 | `memory_search` | `{page, query?, limit?}` | `SearchResult`（`page` 缺失/未知 → 错误；`query` 为空或省略时列出页内 active 条目，按权威度与更新时间排序） |
@@ -177,7 +185,7 @@ dream:                                      # 可选，所有字段均有默认�
 
 `PageTrace`：`{page, signal_active, evidence_count, nodes:[{name, skipped?, skip_reason?, tokens_in?, tokens_out?, latency_ms?, op_count?}], applied:{created,updated,invalidated,skipped}, guards:[string], tokens_in, tokens_out, error?}`。守卫字符串：`blocked_protected:<item_id>` / `blocked_resurrect:<item_id>` / `missing_item:<item_id|none>`。
 
-`MetricsSummary`：`{llm_calls, llm_tokens_in, llm_tokens_out, hooks, hook_hits, searches, deposits, deposit_skipped, job_errors, markdown_human_edits(恒 0), mutations, by_kind}`。
+`MetricsSummary`：`{llm_calls, llm_tokens_in, llm_tokens_out, hooks, hook_hits, searches, deposits, deposit_skipped, job_errors, markdown_human_edits(恒 0), mutations, by_kind}`。`llm_call` metric detail 记录 `purpose/channel/model` 与可选缓存/推理 token；API 响应缺少 `usage` 时 runner 返回 `input_tokens/output_tokens: null`，metric 汇总列按 0 占位并以 `detail.usage_unknown=true` 保留未知状态（不视作实测 0）。
 
 `jobs.payload.result`（job 完成或全页失败时写入）：`{sessions_processed, sessions_skipped, totals, pages:[{page, signal, applied, guards, error?}]}`；当全部有信号页均抛错时，不向 `sessions` 写入已沉淀哈希（保留重试能力），且 daemon 将该 job 标为 `status='failed'` 并记入 `job_error` metric 与 `daemon.log`；`recent_jobs` 会把其中 `result` 解析后随 job 一起返回（TUI「生成记录」用它展示逐页 trace 与错误）。
 
@@ -219,7 +227,7 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_CLAUDE_HOME` | `$CLAUDE_CONFIG_DIR` 或 `~/.claude` | Claude Code plugin / `CLAUDE.md` / `projects/*.jsonl` 会话目录所在 |
 | `SMARTER_MEMORY_AGENTS_HOME` | `~/.agents` | Codex skill 安装根（`<home>/skills/smarter-memory/SKILL.md`） |
 | `SMARTER_MEMORY_SOCKET` | 派生 | daemon IPC 端点（Unix Socket / Named Pipe）路径覆盖 |
-| `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `claude` / `auto`（探测 codex → agy → claude）/ `mock` |
+| `SMARTER_MEMORY_LLM` | `codex` | `codex` / `agy` / `claude` / `auto`（探测 codex → agy → claude）/ `mock`；仅当用户级 `$SMARTER_MEMORY_HOME/config.yaml` 不存在时作为回退通道，`mock` 始终强制离线/测试通道 |
 | `SMARTER_MEMORY_CODEX_BIN` | `codex` | codex 可执行文件 |
 | `SMARTER_MEMORY_CODEX_MODEL` | — | 覆盖 `codex exec -m` 使用的模型 |
 | `SMARTER_MEMORY_CODEX_EFFORT` | `low` / `medium` | 覆盖 `codex exec` 推理强度（`deposit` 默认 `low`，`dream` 默认 `medium`，`off`/`default` 不传） |
@@ -231,6 +239,7 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_CLAUDE_BIN` | `claude` | Claude Code CLI 可执行文件 |
 | `SMARTER_MEMORY_CLAUDE_MODEL` | — | 覆盖 `claude -p --model` 使用的模型 |
 | `SMARTER_MEMORY_CLAUDE_TIMEOUT_MS` | `180000` | 单次 `claude -p` 超时 |
+| `SMARTER_MEMORY_API_TIMEOUT_MS` | `180000` | 单次 OpenAI Compatible `/chat/completions` 请求超时 |
 | `SMARTER_MEMORY_IDLE_TIMEOUT_MS` | `60000` | daemon 空闲退出 |
 | `SMARTER_MEMORY_DEBOUNCE_MS` | `1500` | 入队后 worker 去抖 |
 | `SMARTER_MEMORY_HOOK_BUDGET_STOP_MS` | `200` | Hook 等 daemon RPC 的预算 |
@@ -240,6 +249,8 @@ metrics(id PK AUTOINCREMENT, kind, project_key, tokens_in, tokens_out, latency_m
 | `SMARTER_MEMORY_DREAM_AUTO` | `1` | 后台低频自动 Dreaming 开关（`0` / `false` 关闭） |
 | `SMARTER_MEMORY_INTERNAL` | — | 内部子进程防递归标记（`codex exec` 子进程内设为 1） |
 | `SMARTER_MEMORY_DEBUG` | — | 仅透传（未接线） |
+
+API provider 的密钥只从用户级配置 `provider.keyEnv` 指定的本机环境变量读取，不写入 `config.yaml`、诊断或错误输出；缺失时 `checkProvider` 报缺少该变量名，生成任务失败且不会切换到其他通道。
 
 ## 10. 安装契约与多宿主适配器
 

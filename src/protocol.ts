@@ -58,10 +58,21 @@ export type StatusResult = {
     codex_bin?: string;
     agy_bin?: string;
     provider?: CodexProviderInfo;
+    configured_provider?: ConfiguredProviderStatus;
   };
   dream?: DreamStatus;
   onboarding?: OnboardingStatus;
 };
+
+export interface ConfiguredProviderStatus {
+  source: 'settings' | 'mock' | 'legacy' | 'invalid';
+  kind: string;
+  model?: string;
+  baseUrl?: string;
+  keyEnv?: string;
+  keyConfigured?: boolean;
+  error?: string;
+}
 
 export interface DreamStatus {
   auto_enabled: boolean;

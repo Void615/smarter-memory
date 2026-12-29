@@ -15,6 +15,7 @@ import { fileExists, JobRecord, Store } from '../store/store';
 import { HookOutcome, ResolvedProject, ResolvedSession } from '../types';
 import { ensureDir, iso, nowMs, safeJsonParse, sleep } from '../util';
 import { VERSION } from '../version';
+import { modeForProvider, resolveRunner, safeUrlLabel, selectProvider } from '../llm';
 import { LLMRunner } from '../llm/runner';
 
 function sourceKeyFromPayload(payload: Record<string, unknown>): string {
@@ -22,6 +23,8 @@ function sourceKeyFromPayload(payload: Record<string, unknown>): string {
   if (typeof payload.sourceKey === 'string') return payload.sourceKey;
   return UNKNOWN_SOURCE_KEY;
 }
+
+export type RunnerResolver = () => LLMRunner;
 
 export class DaemonServer {
   private server: net.Server | null = null;
@@ -35,15 +38,22 @@ export class DaemonServer {
   private drainWaiters: Array<() => void> = [];
   private project: ResolvedProject;
   private lastHookServerMs: number[] = [];
+  private injectedRunner: RunnerResolver | null = null;
 
   constructor(
     private cfg: AppConfig,
     private store: Store,
-    private runner: LLMRunner,
+    runner?: LLMRunner | RunnerResolver,
   ) {
+    this.injectedRunner = typeof runner === 'function' ? runner : runner ? () => runner : null;
     // One daemon per project directory: the daemon serves cfg.projectRoot.
     this.project = resolveProject({ cwd: cfg.projectRoot });
     this.store.upsertProject(this.project);
+  }
+
+  /** Resolve the effective runner per task so user config updates apply without restarting the daemon. */
+  private runnerForTask(): LLMRunner {
+    return this.injectedRunner ? this.injectedRunner() : resolveRunner(this.cfg);
   }
 
   private loggedConfigIssues = new Set<string>();
@@ -341,6 +351,59 @@ export class DaemonServer {
     return { project_key: p.project_key, name: p.name, roots: p.roots, counts, active, invalidated };
   }
 
+  private llmStatus(): StatusResult['llm'] {
+    const base: StatusResult['llm'] = {
+      mode: this.cfg.llmMode,
+      codex_home: this.cfg.codexHome,
+      codex_bin: this.cfg.codexBin,
+      agy_bin: this.cfg.agyBin,
+      provider: resolveCodexProvider(this.cfg.codexHome, process.env),
+    };
+    try {
+      const selection = selectProvider(this.cfg);
+      if (selection.source === 'mock') {
+        return { ...base, mode: 'mock', configured_provider: { source: 'mock', kind: 'mock' } };
+      }
+      if (selection.source === 'settings' && selection.provider) {
+        const p = selection.provider;
+        if (p.kind === 'api') {
+          return {
+            ...base,
+            mode: 'api',
+            configured_provider: {
+              source: 'settings',
+              kind: 'api',
+              model: p.model,
+              baseUrl: safeUrlLabel(p.baseUrl),
+              keyEnv: p.keyEnv,
+              keyConfigured: Boolean(process.env[p.keyEnv]),
+            },
+          };
+        }
+        return {
+          ...base,
+          mode: modeForProvider(p),
+          configured_provider: { source: 'settings', kind: p.kind },
+        };
+      }
+      return {
+        ...base,
+        mode: selection.mode,
+        configured_provider: { source: 'legacy', kind: selection.mode },
+      };
+    } catch (err: any) {
+      return {
+        ...base,
+        mode: 'invalid',
+        configured_provider: {
+          source: 'invalid',
+          kind: 'invalid',
+          error: String(err?.message ?? err).slice(0, 300),
+        },
+      };
+    }
+  }
+
   private handleStatus(): StatusResult {
     const loaded = this.config();
     const view = this.projectView(this.project);
@@ -360,13 +423,7 @@ export class DaemonServer {
       config_source: loaded.source,
       totals: this.store.totals(),
       metrics: this.store.summaryMetrics(),
-      llm: {
-        mode: this.cfg.llmMode,
-        codex_home: this.cfg.codexHome,
-        codex_bin: this.cfg.codexBin,
-        agy_bin: this.cfg.agyBin,
-        provider: resolveCodexProvider(this.cfg.codexHome, process.env),
-      },
+      llm: this.llmStatus(),
       dream: (() => {
         const rawRev = this.store.getMeta('dream_last_revision_id');
         const limits = dreamLimits(loaded.config);
@@ -482,10 +539,11 @@ export class DaemonServer {
     const sessions = sessionId
       ? listRecentSessions(project, Number.MAX_SAFE_INTEGER, this.cfg).filter((s) => s.session_id === sessionId)
       : listRecentSessions(project, k, this.cfg);
+    const runner = this.runnerForTask();
     const summary = await this.withSessionLocks(
       sessions.map((s) => sessionKeyOf(s)),
       () =>
-        depositSessions(this.store, this.runner, this.cfg, {
+        depositSessions(this.store, runner, this.cfg, {
           projectKey: project.project_key,
           sessions,
           kind: 'bootstrap',
@@ -526,7 +584,7 @@ export class DaemonServer {
     return runDream({
       cfg: this.cfg,
       store: this.store,
-      runner: this.runner,
+      runner: this.runnerForTask(),
       project,
       dryRun: params.dry_run === true,
       force: params.force === true,
@@ -705,10 +763,11 @@ export class DaemonServer {
       const payload = safeJsonParse<Record<string, unknown>>(job.payload) ?? {};
       if (job.kind === 'dream') {
         const project = job.project_key ? this.resolveProjectFromParams({ cwd: this.cfg.projectRoot }) : this.project;
+        const runner = this.runnerForTask();
         const res = await runDream({
           cfg: this.cfg,
           store: this.store,
-          runner: this.runner,
+          runner,
           project,
           dryRun: false,
           force: Boolean(payload.force),
@@ -773,10 +832,11 @@ export class DaemonServer {
           },
         ];
       }
+      const runner = this.runnerForTask();
       const summary = await this.withSessionLocks(
         sessions.map((s) => sessionKeyOf(s)),
         () =>
-          depositSessions(this.store, this.runner, this.cfg, {
+          depositSessions(this.store, runner, this.cfg, {
             projectKey: project.project_key,
             sessions,
             kind: 'deposit',

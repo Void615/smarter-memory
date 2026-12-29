@@ -9,6 +9,7 @@ import { resolveCodexProvider } from './codex-config';
 import { AppConfig } from './config';
 import { isDaemonAlive } from './daemon/client';
 import { formatIssues, legacyMemoryConfigPath, loadMemoryConfig, memoryConfigPath } from './memory-config';
+import { checkProvider, selectProvider } from './llm';
 import { ensureDir } from './util';
 
 export type CheckStatus = 'PASS' | 'WARN' | 'FAIL';
@@ -143,20 +144,49 @@ export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = 
 
   const codexHome = path.resolve(opts.codexHome || cfg.codexHome);
   const provider = resolveCodexProvider(codexHome, process.env);
-  checks.push({
-    name: 'llm_mode',
-    group: 'llm',
-    status: 'PASS',
-    detail:
-      cfg.llmMode === 'mock'
-        ? 'mock runner (deterministic offline)'
-        : cfg.llmMode === 'claude'
-          ? `claude -p (${cfg.claudeBin})`
-          : cfg.llmMode === 'agy'
-            ? `agy -p (${cfg.agyBin})`
-            : cfg.llmMode === 'auto'
-              ? `auto (codex → agy → claude; codex=${cfg.codexBin}, agy=${cfg.agyBin}, claude=${cfg.claudeBin})`
-              : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`,
-  });
+  const legacyDetail =
+    cfg.llmMode === 'mock'
+      ? 'mock runner (deterministic offline)'
+      : cfg.llmMode === 'claude'
+        ? `claude -p (${cfg.claudeBin})`
+        : cfg.llmMode === 'agy'
+          ? `agy -p (${cfg.agyBin})`
+          : cfg.llmMode === 'auto'
+            ? `auto (codex → agy → claude; codex=${cfg.codexBin}, agy=${cfg.agyBin}, claude=${cfg.claudeBin})`
+            : `codex exec (${cfg.codexBin}) → ${provider.providerId}${provider.model ? ` / ${provider.model}` : ''}`;
+  try {
+    const selection = selectProvider(cfg);
+    if (selection.source === 'settings' && selection.provider) {
+      const checkCfg = opts.codexHome ? { ...cfg, codexHome } : cfg;
+      const res = await checkProvider(selection.provider, checkCfg);
+      checks.push({
+        name: 'llm_provider',
+        group: 'llm',
+        status: res.ok ? 'PASS' : 'FAIL',
+        detail: `settings: ${res.detail}`,
+      });
+    } else if (selection.source === 'mock') {
+      checks.push({
+        name: 'llm_provider',
+        group: 'llm',
+        status: 'PASS',
+        detail: 'mock runner (deterministic offline)',
+      });
+    } else {
+      checks.push({
+        name: 'llm_provider',
+        group: 'llm',
+        status: 'PASS',
+        detail: legacyDetail,
+      });
+    }
+  } catch (err: any) {
+    checks.push({
+      name: 'llm_provider',
+      group: 'llm',
+      status: 'FAIL',
+      detail: `invalid user settings: ${String(err?.message ?? err).slice(0, 300)}`,
+    });
+  }
   return checks;
 }

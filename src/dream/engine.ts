@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { AppConfig } from '../config';
-import { LLMRunner } from '../llm/runner';
+import { isUsageUnknown, LLMRunner } from '../llm/runner';
 import { DEFAULT_PAGES, dreamLimits, dreamWikiIndexHeading, loadMemoryConfig } from '../memory-config';
 import { listPageCatalog } from '../recall';
 import { Store } from '../store/store';
@@ -304,6 +304,7 @@ export async function runDream(opts: RunDreamOptions): Promise<DreamResult> {
       channel: llmRes.channel,
       model: llmRes.model ?? null,
       dry_run: dryRun,
+      ...(isUsageUnknown(llmRes.usage) ? { usage_unknown: true } : {}),
       ...(llmRes.usage?.cache_read_tokens !== undefined ? { cache_read_tokens: llmRes.usage.cache_read_tokens } : {}),
       ...(llmRes.usage?.thinking_tokens !== undefined ? { thinking_tokens: llmRes.usage.thinking_tokens } : {}),
     },

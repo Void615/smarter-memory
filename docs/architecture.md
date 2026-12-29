@@ -28,7 +28,8 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **adapters**（`src/adapters/`）：抽象不同宿主（Codex / Antigravity / Claude Code）的控制面差异（安装/卸载/状态、Hook 输入输出适配、Transcript 解析、历史会话发现、只读来源发现 `listSessionRefs`、doctor 自检与 LLM Runner）。
 - **discovery**（`src/discovery.ts`）：只读来源发现。`discover(harness, sinceMs?)` 按宿主读取本地索引或会话头（Codex `session_meta.cwd`、Claude 会话头 `cwd`、Antigravity `conversation_summaries.db` 的 workspace URI），以 `(harness, projectId)` 分组（无原生项目标识时 `projectId` 取宿主内规范工作区路径），生成 `sourceKey = JSON.stringify([harness, projectId])`；不同宿主即使落点相同也分开返回，不按物理目录合并。窗口默认滚动 7×24 小时且严格排除 `lastActiveMs <= sinceMs`（刚满 7 天排除），项目与会话均按最近活动倒序。`discoverWorkspace(harness, workspace)` 用于手动指定工作区，允许 `sessions` 为空。只读：不创建项目文件、不启动 daemon、不解析完整对话。
 - **selection**（`src/selection.ts`）：统一会话选择。`selectSessions(projects, policy, nowMs)` 对 cold / incremental / manual 使用同一套过滤顺序：来源启用状态（`policy.settings` 的 sources / autoEnable / overrides，区分明确关闭 `source_disabled` 与手动新项目 `not_enabled`，同目录不同来源互不影响）→ 内部生成会话（`INTERNAL_PROMPT_MARKER`）→ 当前触发会话（按 `sessionKey` 排除，来源限定）→ 已处理哈希未变的会话（`processedHashes` 按 `sessionKey` 匹配）→ 模式资格 → 最后按来源应用冷启上限。项目顺序同输入，来源内按 `lastActiveMs` 倒序、`sessionId` 升序。cold：`coldStart.mode = skip` 只把历史计划置空（`history_skipped`），`recent` 按来源截取最近 `limit` 个（默认 5），`window` 不设上限；窗口严格排除 `lastActiveMs <= nowMs - windowDays×24h`。incremental：要求 `enabledAt`，仅选择 `lastActiveMs > enabledAt` 且仍在窗口内的会话（其余记 `before_enable` / `out_of_window`）；入选项携带 `incrementalFromMs = enabledAt` 作为增量起点。manual 与一次性 `explicitSessions` 绕过窗口、冷启上限与跳过历史并读取完整会话。未选中/跳过记录都带原因。增量读取由 `readTranscript(file, { afterMs })` 与 Codex / Claude / Antigravity 解析器执行：时间戳不晚于边界的记录不进入提取（无时间戳记录保留），因此启用前已存在但未导入的旧会话被重开后只提取启用边界后的新增内容，不因文件 mtime 更新重读整段历史。
-- **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
+- **模型通道**（`src/llm/`）：`runnerFor(provider)` 复用现有 `CodexRunner` / `AgyRunner` / `ClaudeRunner`，或为 `{kind:"api"}` 构造 `ApiRunner` 直连 `<baseUrl>/chat/completions`（发送 `system`、`prompt` 与 `response_format.json_schema` 约束，映射 JSON、用量与耗时）。daemon 不缓存 runner，每个正式任务（bootstrap / dream / 后台 job）开始时通过 `selectProvider` / `resolveRunner` 重新读取用户级 `$SMARTER_MEMORY_HOME/config.yaml` 的 `provider`，配置更新下一任务生效；触发任务的宿主不决定模型通道。`SMARTER_MEMORY_LLM=mock` 保留为离线/测试通道，旧模式仅在没有用户配置时回退。`checkProvider` 只验证本机配置（api 的 URL/model/`keyEnv` 环境变量或本机 CLI/配置就绪），不发模型请求；`probeProvider` 才实际发起一次最小结构化调用。错误信息不回显密钥，配置无效时不自动切换通道。
+- **hook.js**（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别（仅用于协议适配，不切换模型）；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 3 个工具；进程 cwd 即项目目录。
 - **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
 - **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
@@ -40,7 +41,7 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **daemon 实例**：每个项目根一个；POSIX 使用 Unix Socket `os.tmpdir()/sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>.sock`，Windows 使用 Named Pipe `\\.\pipe\sm-<sha1(normalizePathKey(projectDir)).slice(0,12)>`（`SMARTER_MEMORY_SOCKET` 可覆盖）；pid/log 在 `runtime/`。
 - **跨平台原语**（`src/platform.ts`）：封装 `isWindows`、IPC 端点/清理/权限、`normalizePathKey`（Windows 下小写规范化路径以对齐盘符与大小写差异）、`resolveCodexBin`（Windows 上未在 `PATH` 找到 `codex` 时探测 MSIX `WindowsApps\OpenAI.Codex_*\app\resources\codex.exe`，支持 `Get-AppxPackage` 回退）、`spawnCli`/`execCliSync`（Windows `.cmd`/`.bat` 包装与 `windowsHide: true`）与 `killProcessTree`（Windows 使用 `taskkill /T /F`）。
 - **daemon 启动**：`listen` → `startBackgroundWork`（恢复中断 job → 回放 spool → 若有 queued 立即 kick）→ 空闲定时器。
-- **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。
+- **全局 home**（`SMARTER_MEMORY_HOME`，默认 `~/.smarter-memory`）：只放 `config.yaml`（用户级接入设置，含生成/Dreaming 共享 `provider`）、`install-manifest.json`、`disabled` 标志、skill 备份；**不再放数据库**。
 - **配置加载**：每次 RPC 内调用 `loadMemoryConfig(projectRoot)`（请求级加载，改 `config.yaml` 无需重启 daemon）；用 `yaml` 的 `parseDocument` 解析并严格校验：缺失 → 内置 9 页预设（`source=default`），合法项目配置 → `source=project`，警告随结果返回，错误 → `ok=false` 阻止生成且 doctor FAIL（不再静默丢弃或回退）；仅存在旧 `config.json` 时拒绝加载并提示迁移。
 - **项目配置物化**：`ensureProjectConfig` 在 `init` 或首次生成时把默认 9 页（YAML map 形态）写到 `.smemory/config.yaml`，已存在绝不覆盖；旧 `config.json` 存在时拒绝创建。
 
@@ -83,7 +84,7 @@ bootstrap CLI → daemon: bootstrap(k) → listRecentSessions(cwd 属于项目�
      - 否则执行并写 revision。
 5. 记录 `sessions`（按来源限定 `session_key` 幂等，保留原始 session_id 与 source_key）、`deposit` metric（含每页 trace 摘要）；返回 `DepositSummary`（stage1 压缩统计 + 每页 trace：signal/evidence/nodes/applied/guards/tokens + totals）。`applyOps` 写修订时把批次全部候选键写入 `session_keys`；仅当批次恰含一个会话时写单条精确引用 `session_id`，不再取首个 session 归因。
 
-MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json ... -` 调用，prompt 经 stdin 传入（避开 Windows 命令行长度限制），并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。
+MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按启发式生成 ops，不联网；`CodexRunner` 以 `codex exec --ephemeral --disable hooks --sandbox read-only --output-schema <file> --json ... -` 调用，prompt 经 stdin 传入（避开 Windows 命令行长度限制），并注入 `SMARTER_MEMORY_INTERNAL=1` 防递归。`AgyRunner` / `ClaudeRunner` 同理由 `runnerFor` 复用；`ApiRunner` 按用户级 provider 的 `baseUrl`/`model`/`keyEnv` 直连 OpenAI Compatible `/chat/completions`，不启动本地 Agent。生成与 Dreaming 均使用同一任务级选定的 runner；`SMARTER_MEMORY_LLM=mock` 或测试注入 runner 保留为离线路径。
 
 ## 6. 召回链路
 
@@ -138,8 +139,8 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 
 ## 11. 评测与可观测
 
-- `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。
-- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm.provider`、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
+- `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。`llm_call` detail 记录 `purpose/channel/model` 与可选缓存/推理 token；API 响应缺失 `usage` 时 token 列为 0 占位并标 `usage_unknown: true`，runner 结果保持 `input_tokens/output_tokens: null`（未知），不冒充实测 0。
+- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm`（`mode`、`provider` 及生效选择 `configured_provider`：`source/kind`、api 的 `model/baseUrl/keyEnv/keyConfigured`，不含密钥值）、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
 - `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）以及手动 `dream` 的行数/字符数/护栏警告摘要，e2e 用它断言守卫。
 - 评测基础设施 `eval/` 见 [evaluation.md](./evaluation.md) 与 [eval/README.md](../eval/README.md)。
 

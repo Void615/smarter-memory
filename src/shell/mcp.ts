@@ -3,7 +3,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { HarnessId } from '../adapters';
 import { antigravityPluginDir } from '../adapters/antigravity';
 import { claudePluginDir } from '../adapters/claude';
 import { getConfig } from '../config';
@@ -73,24 +72,6 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
-
-function parseHarnessArg(argv: string[]): HarnessId | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--harness' && argv[i + 1]) {
-      const v = argv[++i].toLowerCase();
-      if (v === 'codex' || v === 'antigravity' || v === 'claude') return v;
-      continue;
-    }
-    if (a.startsWith('--harness=')) {
-      const v = a.slice('--harness='.length).toLowerCase();
-      if (v === 'codex' || v === 'antigravity' || v === 'claude') return v;
-    }
-  }
-  return undefined;
-}
-
-const HARNESS = parseHarnessArg(process.argv.slice(2));
 
 let clientSupportsRoots = false;
 let cachedRoots: string[] | null = null;
@@ -217,14 +198,7 @@ async function resolveMcpConfig(
     return { error: hint };
   }
 
-  const defaultLlmMode = !process.env.SMARTER_MEMORY_LLM
-    ? HARNESS === 'antigravity'
-      ? 'agy'
-      : HARNESS === 'claude'
-        ? 'claude'
-        : undefined
-    : undefined;
-  const cfg = getConfig({ cwd: targetCwd, ...(defaultLlmMode ? { llmMode: defaultLlmMode } : {}) });
+  const cfg = getConfig({ cwd: targetCwd });
   return { cfg };
 }
 

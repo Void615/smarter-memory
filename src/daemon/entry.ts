@@ -1,6 +1,5 @@
 import * as fs from 'node:fs';
 import { getConfig } from '../config';
-import { createRunner } from '../llm';
 import { cleanupIpcPath } from '../platform';
 import { Store } from '../store/store';
 import { rawRequest } from './client';
@@ -26,8 +25,7 @@ async function main(): Promise<void> {
   cleanupIpcPath(cfg.socketPath);
 
   const store = new Store(cfg.dbPath);
-  const runner = createRunner(cfg);
-  const server = new DaemonServer(cfg, store, runner);
+  const server = new DaemonServer(cfg, store);
   const ok = await server.listen();
   if (!ok) {
     store.close();

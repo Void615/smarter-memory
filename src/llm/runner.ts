@@ -62,10 +62,15 @@ export interface LLMRequest {
 }
 
 export interface LLMUsage {
-  input_tokens: number;
-  output_tokens: number;
+  /** null when the provider omitted the count; missing usage is unknown, never zero. */
+  input_tokens: number | null;
+  output_tokens: number | null;
   cache_read_tokens?: number;
   thinking_tokens?: number;
+}
+
+export function isUsageUnknown(usage: LLMUsage): boolean {
+  return usage.input_tokens === null || usage.output_tokens === null;
 }
 
 export interface LLMResult {
