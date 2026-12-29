@@ -7,7 +7,7 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `<projectRoot>/.smemory/config.json` | 项目级生成配置（页 / 字段 / 规则 / prompt / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化 |
+| `<projectRoot>/.smemory/config.yaml` | 项目级生成配置（页 / 字段 / 规则 / L2-L3 结构 / limits）；不存在时使用内置 9 页预设，首次 `init` 或生成时物化。旧 `config.json` 已不再读取 |
 | `<projectRoot>/.smemory/memory.db` | SQLite（WAL）v2 schema：items / revisions / sessions / jobs / projects / metrics / meta |
 | `<projectRoot>/.smemory/MEMORY.md` | L3 顶层工作雷达（由 `smarter-memory dream` 或后台自动触发单向派生，严格受行数/字符数硬上限约束） |
 | `<projectRoot>/.smemory/wiki/*.md` | L2 主题知识表征（按真实模块/问题域自然涌现，禁止镜像 L1 页 ID，单向派生） |
@@ -21,47 +21,52 @@
 
 **项目根解析**：从 cwd 向上找已存在的 `.smemory/`；找不到则 cwd 本身。`project_key = p_ + sha1(realRoot).slice(0,10)`；`project.name = basename(root)`。
 
-## 2. `config.json`
+## 2. `config.yaml`
 
-```jsonc
-{
-  "version": 1,                         // 可选，规范化后恒为 1
-  "limits": { "title_max": 60, "field_max": 400 },   // 可选；夹取：title_max 8..200，field_max 20..4000
-  "dream": {                            // 可选，均为缺省默认与夹取上限
-    "enabled": true,                    // 后台低频自动触发开关（SMARTER_MEMORY_DREAM_AUTO=0 可全局关闭）
-    "min_changes": 5,                   // deposit 后触发最小修订增量，夹取 1..100
-    "max_lines": 120,                   // L3 MEMORY.md 最大行数，夹取 30..300
-    "max_chars": 6000,                  // L3 MEMORY.md 最大字符数，夹取 1000..20000
-    "max_wiki_pages": 6,                // L2 wiki/*.md 最大活跃篇数，夹取 0..20
-    "wiki_max_lines": 160,              // 单篇 wiki 最大行数，夹取 30..400
-    "wiki_max_chars": 8000              // 单篇 wiki 最大字符数，夹取 1000..30000
-  },
-  "prompts": {                          // 可选，全局 prompt 模板覆盖
-    "extract":   "…… {{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}",
-    "reconcile": "…… {{ops}} ……"
-  },
-  "pages": [                            // 必填，非空；非法页被丢弃
-    {
-      "id": "convention",               // 必填，^[a-zA-Z][a-zA-Z0-9_-]*$，唯一
-      "title": "约定",                   // 可选，缺省=id
-      "description": "页面用途，给 agent 看",
-      "fields": [                       // 必填，非空；字段名 ^[a-zA-Z][a-zA-Z0-9_]*$，唯一
-        { "name": "rule", "description": "规则本身" },
-        { "name": "scope" },            // 也接受纯字符串写法 "scope"
-        "why"                           // 纯字符串写法
-      ],
-      "include": "收录边界",              // 可选；缺省提示「（未限定）」
-      "exclude": "排除边界",              // 可选
-      "signals": ["必须|禁止|…"],        // 可选，regex source（i 标志）；缺省或全非法=恒运行
-      "prompt": "整页 extract prompt 覆盖" // 可选，支持 {{placeholders}}
-    }
-  ]
-}
+```yaml
+version: 1                                  # 必须为 1（省略时默认 1）
+limits:                                     # 可选；越界夹取并产生 warning
+  title_max: 60                             # 8..200
+  field_max: 400                            # 20..4000
+pages:                                      # 必填；以页 id 为 key 的 map（不接受 list 形态）
+  convention:                               # key 即页 id，^[a-zA-Z][a-zA-Z0-9_-]*$
+    title: 约定                              # 可选，缺省=id
+    description: 页面用途，给 agent 看
+    fields:                                 # 必填；以字段名为 key 的 map（value 为说明字符串）
+      rule: 规则本身                         # 字段名 ^[a-zA-Z][a-zA-Z0-9_]*$
+      scope: 适用范围
+    include: 收录边界                        # 可选
+    exclude: 排除边界                        # 可选
+    signals:                                # 可选，regex source（i 标志）；缺省或全非法=恒运行
+      - '必须|禁止|…'
+dream:                                      # 可选，所有字段均有默认值；越界夹取并产生 warning
+  enabled: true                             # 后台低频自动触发开关（SMARTER_MEMORY_DREAM_AUTO=0 可全局关闭）
+  min_changes: 5                            # deposit 后触发最小修订增量，1..100
+  max_lines: 120                            # L3 MEMORY.md 最大行数，30..300
+  max_chars: 6000                           # L3 MEMORY.md 最大字符数，1000..20000
+  max_wiki_pages: 6                         # L2 wiki/*.md 最大活跃篇数，0..20
+  wiki_max_lines: 160                       # 单篇 wiki 最大行数，30..400
+  wiki_max_chars: 8000                      # 单篇 wiki 最大字符数，1000..30000
+  l3:
+    sections:                               # L3 MEMORY.md 章节结构与引导语（省略时用默认 6 节）
+      - heading: 项目脉络                    # 纯标题，不带 "## "
+        guidance: 一句话概括项目定位与入口
+      - heading: L2 专题文档
+        kind: wiki_index                    # 声明 sections 时必须且仅有一个 wiki_index
+        guidance: 列出活跃 .smemory/wiki 向下指针
+  l2:
+    guidance:                               # L2 wiki_ops 规则列表；支持 {{max_wiki_pages}} 等占位符
+      - 仅当某个真实模块/领域具备稠密知识时才创建 wiki
 ```
 
-- **加载来源**（`loadMemoryConfig`）：文件存在且规范化后至少有一页 → `project`；不存在 → 内置预设 `default`；存在但非法/无可用页 → 回退预设 `invalid_fallback`（doctor FAIL）。
+- **加载与校验**（`loadMemoryConfig` → `{ ok, config, source, issues }`）：
+  - 不存在 `config.yaml` 且不存在旧 `config.json` → 内置 9 页预设（`source=default`）。
+  - 存在且合法 → `source=project`；未知 key、越界夹取、非法 signal 正则产生 `warning`（`issues`），不阻止生成。
+  - YAML 语法错误、重复 key、类型错误、非法 page/field、空 `pages`、元素 sections 数量不是恰好一个 `wiki_index` 等 `error` → `ok=false` **阻止生成**，`doctor` 报 FAIL；不再静默丢弃非法页或回退默认。
+  - 仅存在旧 `config.json` → 拒绝加载与 `ensureProjectConfig` 创建，提示迁移；两者同时存在时以 `config.yaml` 为准并告警忽略 json。**不兼容旧 JSON 格式**。
 - **默认 9 页预设**：`src/memory-config.ts` 的 `DEFAULT_PAGES`（`nav / convention / pitfall / recent / experience / preference / environment / pointer / term`），字段见 [product.md §4](./product.md#4-默认-9-页结构)。
-- **模板占位符**：`{{page}} {{page:id}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}} {{ops}}`（reconcile 专属 `ops`）。默认 extract prompt 以 `# 字段…\n- name：desc` 列出字段；实际发送的 extract prompt 首行固定加 `PAGE: <page.id>` 供 runner 路由。
+- **L3 章节**：`dream.l3.sections` 同时驱动 Dream prompt 与 guard；`kind: wiki_index` 章节的标题用于识别与补写 wiki 指针。受保护条目兜底标题、作废黑名单、预算截断、slug 限制与禁止镜像 L1 页等安全不变量由代码维护，不受配置影响。
+- **提示词**：默认模板是随包分发的源码文本文件，不是用户配置项——L1 位于 `src/llm/prompts/{system,extract,batch,reconcile}.md`，L2/L3 位于 `src/dream/prompts/{system,user}.md`（构建时复制到 `dist/**/prompts/`）。模板用 `{{placeholder}}` 渲染：L1 变量有 `page/title/description/include/exclude/fields/existing/fact_pack/title_max/field_max/pages_block/ops`；Dream 变量有 `project/project_key/sections/l2_guidance/max_*/wiki_max_*/pinned_block/pages_block/l1_items_block/invalidated_block/existing_wiki_block/previous_memory_block` 等。实际发送的 extract prompt 首行固定加 `PAGE: <page.id>`，batch 加 `PAGES: <ids>`。
 - **信号门控**：每条 regex 对整个 Stage1 fact pack 求值（支持 `## Files\n- ` 这类多行锚点）；命中的单行作为 evidence（最多 6 条）。
 
 ## 3. 条目对象（`ItemRecord`）

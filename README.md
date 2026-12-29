@@ -17,7 +17,7 @@
 | --- | --- |
 | **跨宿主共享项目记忆（Codex + Antigravity + Claude Code）** | 一份 `<project>/.smemory/` 由 Codex、Antigravity 和 Claude Code 共用：在 Codex 里沉淀的约定和避坑，切到 Antigravity / Claude Code 里直接可查可改；Codex 增量安装（可逆），Antigravity 走原生 Plugin（`~/.gemini/config/plugins/smarter-memory/`），Claude Code 走 skills-directory plugin（`~/.claude/skills/smarter-memory/`），绝不碰项目仓库代码与 `.gitignore` |
 | **分层记忆架构（L1 账本 + L2/L3 Dreaming 已落地）** | 不同层级角色、形态、粒度各司其职：L1 SQLite 负责高保真、长尾检索、热度统计与防回滚锁；L2 专题 Markdown（`.smemory/wiki/*.md`）与 L3 有界 `MEMORY.md` 由低频后台 Dreaming 单向整合，以 L1 锁与作废黑名单作护栏，兼顾“全局心智”与“长尾不丢” |
-| **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.json`，生成 prompt、JSON Schema、字段校验、0-LLM 信号门控全部单一来源派生；改配置即时生效，无需重启 daemon |
+| **配置驱动的 9 页结构化事实层** | 9 页预设（导航 / 约定 / 避坑 / 动态 / 经验 / 偏好 / 环境 / 指针 / 术语）与每页业务字段全写在 `.smemory/config.yaml`，生成用的页定义/字段、JSON Schema、字段校验、0-LLM 信号门控与 L2/L3 章节结构全部单一来源派生（默认提示词为随包分发的源码文本模板）；改配置即时生效，无需重启 daemon |
 | **零注入、0-LLM 召回 + 同源浅引导** | 只有 1 个异步 `SessionStart` 钩子，不做重型上下文注入、不破坏 Prompt Cache；通过同源浅召回引导（MCP `initialize.instructions` + Codex `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + 双 Skill），引导 Agent 先 `memory_pages` 看目录、再 `memory_search` 页内毫秒级检索（附标准只读 MCP annotations 降低审批打扰） |
 | **全溯源 + 确定性防回滚（看得见、改得动、不偷偷改回去）** | `memory_edit` 只编辑已有 active 条目（`protection=1`），CLI / TUI 行内编辑锁定（`protection=2`）；代码级 `applyOps` 守卫禁止自动沉淀覆写受保护条目或复活已作废条目，每次变更完整记录在 `revisions` |
 | **全本地、零密钥、跨平台开箱即用** | 复用本机 `codex exec`（兼容 OpenAI 登录与自定义本地网关/provider）或 `agy -p`，离线可切 `mock`；原生支持 macOS / Linux（Unix Socket）与 Windows（Named Pipe、PowerShell Hook、stdin 传 prompt、MSIX Codex Desktop 自动发现）；配套 TUI 四步引导与 `smarter-memory-ops` 运维 SOP |
@@ -65,7 +65,7 @@ smarter-memory doctor --target all           # 环境与安装自检
 
 # 2. 进入你的项目目录
 cd /path/to/your/project
-smarter-memory init                          # 写出 .smemory/config.json（9 页预设，可按需修改）
+smarter-memory init                          # 写出 .smemory/config.yaml（9 页预设，可按需修改）
 smarter-memory tui                           # 推荐：四步首次引导（含一次性冷启）+ 浏览/检索/行内编辑
 
 # 或纯 CLI 完成冷启与查看：
@@ -126,7 +126,7 @@ smarter-memory uninstall [--target all]                # 精确还原宿主配�
 | **指针** | `pointer` | 去哪儿看：文档、看板、链接、ID | `name` / `loc` / `when` |
 | **术语** | `term` | 术语、缩写、内部系统名 | `term` / `meaning` / `alias` |
 
-每页均带 `description`、`include` / `exclude` 收录边界与 0-LLM `signals` 门控正则，全部写在 `.smemory/config.json`，可自由增删页、改字段与 prompt。详见 [docs/product.md](docs/product.md) 与 [docs/contracts.md](docs/contracts.md)。
+每页均带 `description`、`include` / `exclude` 收录边界与 0-LLM `signals` 门控正则，全部写在 `.smemory/config.yaml`（YAML，pages/fields 为 map），可自由增删页、改字段与 L2/L3 章节结构。详见 [docs/product.md](docs/product.md) 与 [docs/contracts.md](docs/contracts.md)。
 
 ## 30 秒看懂架构
 
@@ -136,7 +136,7 @@ Codex / Antigravity / Claude Code MCP (stdio) ─► mcp.js（3 工具 + 浅引�
 CLI / TUI（薄客户端）───────────► cli.js / tui                 ─┘        │
                                                                          ▼
   <project>/.smemory/
-    ├── config.json          L1 页 / 字段 / 规则 / prompt（单一来源）
+    ├── config.yaml          L1 页 / 字段 / 规则 / 信号 / L2-L3 章节结构（单一来源）
     ├── memory.db            L1 SQLite 真源（items / revisions / sessions / jobs / metrics）
     ├── runtime/ · spool/    Daemon pid / log 与断连兜底队列
     ├── MEMORY.md   [Unreleased] L3 顶层工作雷达（Dreaming 单向派生，严格有界）
@@ -160,7 +160,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 | 高层技术方案：多宿主/跨平台架构、L1 底座与 L2/L3 Dreaming 蓝图 | [TECH_SPEC.md](TECH_SPEC.md) |
 | 产品口径速查：L1 9 页结构、F1–F7、边界与表述红线 | [docs/product.md](docs/product.md) |
 | 实现级架构说明：组件、进程模型、生成/召回/守卫细节 | [docs/architecture.md](docs/architecture.md) |
-| 接口契约：CLI、Hook、MCP、Daemon RPC、config.json、SQLite schema、环境变量 | [docs/contracts.md](docs/contracts.md) |
+| 接口契约：CLI、Hook、MCP、Daemon RPC、config.yaml、SQLite schema、环境变量 | [docs/contracts.md](docs/contracts.md) |
 | 快速上手与排障：离线 demo / Codex / Antigravity / TUI / 排障表 / 卸载清单 | [docs/quickstart.md](docs/quickstart.md) |
 | TUI 与首次引导：四步引导、左树右内容、统一键位、行内编辑 | [docs/tui.md](docs/tui.md) |
 | 评测口径与运行手册（SWE-Bench-CL） | [docs/evaluation.md](docs/evaluation.md)、[eval/README.md](eval/README.md) |
@@ -200,7 +200,7 @@ CLI / TUI（薄客户端）───────────► cli.js / tui    
 召回、CLI、安装器、TUI 都不依赖 LLM；也可以切换 `SMARTER_MEMORY_LLM=agy` / `claude` 使用 Antigravity CLI 或 Claude Code CLI，或设 `SMARTER_MEMORY_LLM=mock` 离线跑通全链路。
 
 **数据存在哪？怎么完全删掉？**
-项目数据全部在 `<project>/.smemory/`（`config.json`、`memory.db`、`runtime/`、`spool/`）；全局 `~/.smarter-memory/` 仅存 install manifest、disable 标志与 Skill 备份。执行 `smarter-memory uninstall --target all` 即可还原宿主配置；删掉项目下 `.smemory/` 即彻底清空该项目记忆。
+项目数据全部在 `<project>/.smemory/`（`config.yaml`、`memory.db`、`runtime/`、`spool/`）；全局 `~/.smarter-memory/` 仅存 install manifest、disable 标志与 Skill 备份。执行 `smarter-memory uninstall --target all` 即可还原宿主配置；删掉项目下 `.smemory/` 即彻底清空该项目记忆。
 
 **为什么现在只有 SQLite，未来又要加 Markdown？这不是走回头路吗？**
 不是回头路，而是**分层分工**。早期已下线的方案是“把 SQLite 每条记录 1:1 渲染成带锚点的 Markdown 再双向回填”，既脆弱又没做抽象；新规划里的 L2 `wiki/*.md` 与 L3 `MEMORY.md` 是离线 Dreaming 对 L1 事实账本进行跨页综合与压缩后的**单向高层表征**——L1 负责长尾检索与防回滚护栏，L2/L3 负责人类直读与 Agent 开场全局视野，各司其职、互不替代。

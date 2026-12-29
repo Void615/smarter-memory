@@ -280,7 +280,7 @@ test('config & mock-runner: hardcoded lark-cli removed from default environment 
   assert.ok(!mockSrc.includes('lark-cli'));
 });
 
-test('batch extract: merges default pages into 1 call, keeps custom prompt solo, meters accurately, and fails atomically', async () => {
+test('batch extract: merges all signaled pages into 1 call, meters accurately, and fails atomically', async () => {
   const sb = makeSandbox('deposit-opt-batch');
   const cfg = getConfig({ cwd: sb.projectDir, home: sb.home });
   const store = new Store(cfg.dbPath);
@@ -294,19 +294,18 @@ test('batch extract: merges default pages into 1 call, keeps custom prompt solo,
     '已确认规范与决策。涉及文件: src/api/handler.ts',
   );
 
-  // 1) Multiple default pages merge into 1 extract call; custom page.prompt stays independent.
+  // 1) Multiple signaled pages (including custom pages) merge into 1 batch extract call.
   const baseCfg = defaultMemoryConfig();
   const customCfg: MemoryConfig = {
     ...baseCfg,
     pages: [
       ...baseCfg.pages,
       {
-        id: 'custom_solo',
-        title: '自定义单页',
-        description: '测试独立 prompt',
+        id: 'custom_batch',
+        title: '自定义批量页',
+        description: '自定义页同样参与批量提取',
         fields: [{ name: 'note', description: '记录' }],
         signals: ['CUSTOM_SOLO_TRIGGER'],
-        prompt: '自定义模板 {{page}}\n{{fact_pack}}',
       },
     ],
   };
@@ -332,9 +331,10 @@ test('batch extract: merges default pages into 1 call, keeps custom prompt solo,
   });
 
   const batchPrompts = seenExtractPrompts.filter((p) => p.startsWith('PAGES: '));
-  const soloPrompts = seenExtractPrompts.filter((p) => p.startsWith('PAGE: custom_solo'));
-  assert.equal(batchPrompts.length, 1, 'all signaled default pages should merge into 1 batch extract');
-  assert.equal(soloPrompts.length, 1, 'custom page.prompt must run via independent single-page extract');
+  const soloPrompts = seenExtractPrompts.filter((p) => p.startsWith('PAGE: '));
+  assert.equal(batchPrompts.length, 1, 'all signaled pages should merge into 1 batch extract');
+  assert.equal(soloPrompts.length, 0, 'custom pages without prompt overrides must join the batch');
+  assert.ok(batchPrompts[0].includes('custom_batch'));
   assert.equal(summary.totals.llm_calls, seenExtractPrompts.length);
 
   // Exact token accounting: no double counting across PageTrace and totals.
@@ -390,6 +390,7 @@ test('prompts: scope/transient/recent constraints and formatExistingItems 160-ch
     assert.ok(p.includes('当前项目特有'));
     assert.ok(p.includes('瞬时过程状态'));
     assert.ok(p.includes('invalidate'));
+    assert.equal(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}/.test(p), false, 'no unresolved prompt placeholders');
   }
 
   const longVal = '字'.repeat(220);

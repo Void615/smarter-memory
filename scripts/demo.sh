@@ -48,7 +48,7 @@ EOF
 step "1/8  install —— 只注册 1 个 SessionStart Hook 与 MCP server（写入临时 Codex 目录）"
 node "$CLI" install --cwd "$PROJECT"
 
-step "2/8  init + doctor —— 在项目内写 .smemory/config.json（9 页预设），并做环境自检"
+step "2/8  init + doctor —— 在项目内写 .smemory/config.yaml（9 页预设），并做环境自检"
 node "$CLI" init --cwd "$PROJECT"
 node "$CLI" doctor --cwd "$PROJECT" || true
 echo "→ $(ls "$PROJECT/.smemory" | tr '\n' ' ')"

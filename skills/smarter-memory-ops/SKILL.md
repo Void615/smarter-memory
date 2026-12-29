@@ -1,11 +1,11 @@
 ---
 name: smarter-memory-ops
-description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm 包或 git clone 本地构建，支持 Codex、Antigravity 与 Claude Code），用 CLI 自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smemory/config.json 调整页结构、业务字段、收录规则、signals、limits 与提示词，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么从零搭起来、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
+description: 运维 Smarter Memory：从零到环境 ready 安装与接入（npm 包或 git clone 本地构建，支持 Codex、Antigravity 与 Claude Code），用 CLI 自检、初始化、冷启、查询、人工编辑、停用与卸载（install / uninstall / doctor / init / bootstrap / status / pages / list / show / search / edit / clear / disable / enable / daemon / tui），编辑 <project>/.smemory/config.yaml 调整页结构、业务字段、收录规则、signals、limits 与 L2/L3 章节结构，排查「记忆没生成 / 召回为空 / 配置不生效 / MCP 工具没加载」等问题。用户问怎么开启、怎么从零搭起来、怎么看或改记忆、怎么调整优化记忆结构、为什么没沉淀时使用；日常会话中召回与纠偏编辑记忆内容用 smarter-memory skill，不要用本 skill。
 ---
 
 # Smarter Memory（运维 · 从零到 Ready / CLI / 配置 / 排障）
 
-Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页与字段结构）、`memory.db`（L1 SQLite 条目）、`wiki/*.md`（Dream 按需综合的 L2 专题文档）、`MEMORY.md`（Dream 提炼的 L3 顶层雷达）、可选人工维护的 `PINNED.md`（置顶规则，最高权威），以及 `runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
+Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.yaml`（页与字段结构、L2-L3 章节结构）、`memory.db`（L1 SQLite 条目）、`wiki/*.md`（Dream 按需综合的 L2 专题文档）、`MEMORY.md`（Dream 提炼的 L3 顶层雷达）、可选人工维护的 `PINNED.md`（置顶规则，最高权威），以及 `runtime/`（`daemon.pid`、`daemon.log`、`spool/`）。全局 `~/.smarter-memory/` 只放安装清单 `install-manifest.json`、`disabled` 标志与 skill 备份。宿主侧通过适配器接入：
 - **Codex**：`~/.codex/hooks.json`（仅 SessionStart）、`~/.codex/config.toml` 的 MCP 托管块、`~/.codex/AGENTS.md` 浅召回指令托管块（可用 `--no-agents-md` 跳过），以及 `~/.agents/skills/{smarter-memory,smarter-memory-ops}/SKILL.md`。
 - **Antigravity**：原生 Plugin 目录 `~/.gemini/config/plugins/smarter-memory/`（内含 `plugin.json`、`hooks.json`、`mcp_config.json`、`rules/AGENTS.md`、`skills/`），不改用户已有配置。
 - **Claude Code**：skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（内含 `.claude-plugin/plugin.json`、`hooks/hooks.json`、`.mcp.json`、`skills/`），自动加载、删目录即卸载；另在 `~/.claude/CLAUDE.md` 写浅召回托管块（可用 `--no-agents-md` 跳过）。
@@ -17,7 +17,7 @@ Smarter Memory 的项目数据都在 `<project>/.smemory/`：`config.json`（页
 - 用户想从零安装、构建、接入 Codex / Antigravity / Claude Code，并验证环境 ready。
 - 用户问 Smarter Memory 怎么开启 / 关闭、怎么看或改记忆、为什么没生效、怎么调整页结构或字段。
 - 需要安装、自检、冷启、重置引导、清空、停用、卸载、看 daemon 日志或升级后重装。
-- 需要修改或优化 `.smemory/config.json`（增删页、改字段、调 signals / include / exclude / limits / prompts）。
+- 需要修改或优化 `.smemory/config.yaml`（增删页、改字段、调 signals / include / exclude / limits / dream 章节与规则）。
 
 **不要用**：普通任务里查记忆、纠偏编辑条目（那是 `smarter-memory` skill 的 `memory_pages / memory_search / memory_edit`，内容编辑别用 CLI 代劳）。
 
@@ -85,7 +85,7 @@ smarter-memory install --target auto          # 自动探测已安装宿主
 在目标项目根目录依次验证：
 
 ```bash
-smarter-memory init                                     # 写出 .smemory/config.json（9 页预设）
+smarter-memory init                                     # 写出 .smemory/config.yaml（9 页预设）
 smarter-memory bootstrap --k 1                          # 或 --session <id> 指定单会话验证生成
 smarter-memory pages                                    # 验证页目录可读
 smarter-memory search <page> "<关键词>"                  # 验证页内召回可读
@@ -139,28 +139,64 @@ smarter-memory clear --yes                             # 清空当前项目记�
 - 查询与编辑走同一个项目 daemon（每个项目根一个，空闲 60s 自动退出，首次访问懒启动）。
 - CLI `edit` 是**人工编辑**（`actor=human`，保护等级升到 2）；MCP `memory_edit` 是 agent 纠偏（`protection=1`）。两者都只能改已有 active 条目，不能新建 / 删除 / 作废 / 复活；作废只来自生成侧 reconcile。
 
-## 4. 调整配置 `.smemory/config.json`
+## 4. 调整配置 `.smemory/config.yaml`
 
-`smarter-memory init` 会把默认 9 页预设写到 `<project>/.smemory/config.json`（已存在不覆盖）。配置是 JSON，字段如下：
+`smarter-memory init` 会把默认 9 页预设写到 `<project>/.smemory/config.yaml`（已存在不覆盖）。配置是 YAML：`pages` 与 `fields` 用 map（key 即 id/字段名），避免重复声明；字段如下：
+
+```yaml
+version: 1
+limits:
+  title_max: 60
+  field_max: 400
+pages:
+  convention:
+    title: 约定
+    description: 页面用途，给 agent 看
+    fields:
+      rule: 规则本身
+      scope: 适用范围
+    include: 收录边界
+    exclude: 排除边界
+    signals:
+      - '必须|禁止|…'
+dream:
+  enabled: true
+  max_lines: 120
+  max_chars: 6000
+  l3:
+    sections:
+      - heading: 项目脉络
+        guidance: 一句话概括项目定位与入口
+      - heading: L2 专题文档
+        kind: wiki_index
+        guidance: 列出活跃 wiki 向下指针
+  l2:
+    guidance:
+      - 仅当某个真实模块/领域具备稠密知识时才创建 wiki
+```
 
 | 位置 | 作用 | 说明 / 约束 |
 |---|---|---|
-| `pages[].id` | 页标识（= 条目的 `page`，也是 `memory_search.page` 入参） | 字母开头，仅字母数字 `_` `-`；重复 id 丢弃 |
-| `pages[].title` / `description` | 名字与用途说明 | `description` 会出现在 `memory_pages` 页目录和提取 prompt 里，写清「什么时候该查这页」 |
-| `pages[].fields[]` | 该页**业务字段**（内容本身的键） | 每项 `{name, description?}`，name 字母开头、仅字母数字下划线；空数组或非法字段名会让该页被判非法丢弃 |
-| `pages[].include` / `exclude` | 收录 / 不收录边界（自然语言） | 渲染进提取 prompt 的 `{{include}}` / `{{exclude}}` |
-| `pages[].signals[]` | 0-LLM 页门控的正则数组（JS `RegExp(..., 'i')`） | Stage1 事实包整段匹配（支持 `\n` 多行锚点）；全不命中 → 该页不调 LLM；**不写或全非法 → 该页恒运行** |
-| `pages[].prompt` | 页级提取提示词覆盖 | 优先级：页级 `prompt` > 全局 `prompts.extract` > 内置默认模板 |
-| `limits.title_max` / `limits.field_max` | 标题 / 单字段长度上限 | 默认 60 / 400；范围 8–200 / 20–4000；写入时截断 |
+| `pages.<id>` | 页标识（= 条目的 `page`，也是 `memory_search.page` 入参） | 字母开头，仅字母数字 `_` `-`；必须是 map，不接受 list |
+| `pages.<id>.title` / `description` | 名字与用途说明 | `description` 会出现在 `memory_pages` 页目录和提取 prompt 里，写清「什么时候该查这页」 |
+| `pages.<id>.fields` | 该页**业务字段**（map：字段名 → 说明） | 字段名字母开头、仅字母数字下划线；空 map 或非法字段名会报错并阻止生成 |
+| `pages.<id>.include` / `exclude` | 收录 / 不收录边界（自然语言） | 渲染进提取 prompt 的 `{{include}}` / `{{exclude}}` |
+| `pages.<id>.signals` | 0-LLM 页门控的正则数组（JS `RegExp(..., 'i')`） | Stage1 事实包整段匹配（支持 `\n` 多行锚点）；全不命中 → 该页不调 LLM；**不写或全非法 → 该页恒运行** |
+| `limits.title_max` / `limits.field_max` | 标题 / 单字段长度上限 | 默认 60 / 400；范围 8–200 / 20–4000；越界夹取并告警 |
 | `dream.enabled` | 后台低频自动触发 Dream 开关 | 默认 `true`；`SMARTER_MEMORY_DREAM_AUTO=0` 可全局覆盖关闭 |
 | `dream.min_changes` | `deposit` 后自动触发 Dreaming 所需修订增量 | 默认 `5` 条修订；范围 1–100 |
 | `dream.max_lines` / `dream.max_chars` | L3 `MEMORY.md` 篇幅硬上限 | 默认 120 行 / 6000 字；范围 30–300 / 1000–20000 |
 | `dream.max_wiki_pages` / `wiki_max_lines` / `wiki_max_chars` | L2 `wiki/*.md` 数量与单篇上限 | 默认 6 篇 / 160 行 / 8000 字；范围 0–20 / 30–400 / 1000–30000 |
-| `prompts.extract` / `prompts.reconcile` | 全局提取 / 冲突消解模板 | 占位符：`{{page}} {{title}} {{description}} {{include}} {{exclude}} {{fields}} {{existing}} {{fact_pack}} {{title_max}} {{field_max}}`，reconcile 另有 `{{ops}}` |
+| `dream.l3.sections` | L3 `MEMORY.md` 章节顺序与引导语 | 每项 `{heading, guidance}`，`heading` 不带 `##`；必须且仅有一个 `kind: wiki_index` 作为 wiki 指针章节（guard 用它的标题识别与补写） |
+| `dream.l2.guidance` | L2 专题约定列表 | 支持 `{{disallowed_slugs}}` `{{max_wiki_pages}}` `{{wiki_max_lines}}` `{{wiki_max_chars}}` |
 
-生效与回退规则：
+提示词默认模板在源码 `src/llm/prompts/*.md` 与 `src/dream/prompts/*.md`，不属于项目配置，不要写进 `.smemory/`；`memory_edit` 等运行期数据也不放配置。
+
+生效与校验规则：
 - daemon 每次请求重新读取 config，改完即对后续请求与下一轮沉淀生效，无需重启。
-- 文件不存在 → 用内置默认 9 页预设（`config_source=default`）；JSON 非法或没有可用页 → 回退默认预设并标 `invalid_fallback`，`doctor` 的 `memory_config` 会报 FAIL。
+- 文件不存在 → 用内置默认 9 页预设（`config_source=default`）。
+- 未知 key / 越界夹取产生 `warning`（`doctor` WARN，不阻止生成）；YAML 语法错误、重复 key、类型错误、非法 page/field、`dream.l3.sections` 的 `wiki_index` 数量不对等产生 `error`，**阻止生成**，`doctor` 的 `memory_config` 报 FAIL。不再静默丢弃非法页或回退默认。
+- 旧 `config.json` 不再读取；仅存在旧文件时会被拒绝并提示迁移（`pages`/`fields` 改为 map 后改名为 `config.yaml`）。
 - 改完务必跑：`smarter-memory pages` → `smarter-memory doctor` → 一轮生成后看 `status` 与 `show <id>`。
 
 ## 5. 排障
@@ -169,7 +205,7 @@ smarter-memory clear --yes                             # 清空当前项目记�
 |---|---|---|
 | 新会话启动没捞取生成记忆 | `doctor` 的 `hooks` / `antigravity_plugin` / `claude_plugin` / `disabled` 标志；看 `.smemory/runtime/spool/` 与 `daemon.log` | Codex `SessionStart` hook 未信任（`/hooks`）；Antigravity plugin 或 Claude Code skills-directory plugin 未启用；`disable` 状态；daemon 启动失败、命中 `low_signal` 门控或 LLM 通道不可用 |
 | 召回总是空 | `smarter-memory pages` 看各页 `active` 计数 | 新项目尚未冷启（跑 `tui` 引导或 `bootstrap`）；页选错；查词与标题/字段差异太大 |
-| 改了 config 没变化 | `doctor` 的 `memory_config` 与 `status` 的 `Config:` 行 | `invalid_fallback`（JSON 语法错误或全部页非法）；改错项目根（`.smemory/` 在上级目录） |
+| 改了 config 没变化 / 生成被阻止 | `doctor` 的 `memory_config` 与 `status` 的 `Config:` 行 | 配置有 error（YAML 语法、非法页/字段、`wiki_index` 章节数量）；仍在使用旧 `config.json`；改错项目根（`.smemory/` 在上级目录） |
 | 看不到 `memory_*` 工具 | Codex 查 `doctor` 的 `mcp` 与 `/mcp`；Antigravity 查 `doctor --target antigravity` 与插件列表；Claude Code 查 `doctor --target claude` 与 `/mcp`、`/reload-plugins` | 未执行对应 `--target` 的 `install`；需重启/重载宿主会话 |
 | 升级后行为还是旧的 | `smarter-memory daemon status` | 旧 daemon 进程仍在，`daemon stop` 后重新触发 |
 | 体检 FAIL | `doctor --json` 逐项看 | `node_sqlite` 需 Node ≥ 22.5；LLM 通道需配置 Codex provider、安装登录 `agy`，或改用 `SMARTER_MEMORY_LLM=mock` |
@@ -182,6 +218,6 @@ smarter-memory clear --yes                             # 清空当前项目记�
 
 - `clear --yes`、`uninstall`、`disable`、删除 `.smemory/` 都是破坏性或停用操作：先向用户说明影响并取得明确确认再执行。
 - 不要直接改 `memory.db`（SQLite）或绕过 CLI / MCP 写数据；不要替用户删除 Codex / Antigravity / Claude Code 配置或项目数据目录。
-- 不把密钥、令牌、凭据写进配置里的 prompt / signals；也不要在终端输出完整凭证。
+- 不把密钥、令牌、凭据写进配置里的 signals / guidance；也不要在终端输出完整凭证。
 - 只操作当前项目的 `.smemory/`，不跨项目读写。
 <!-- smarter-memory-managed-skill: installed by `smarter-memory install`; reinstall updates this file, edits are preserved by uninstall -->

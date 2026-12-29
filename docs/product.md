@@ -24,7 +24,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | **L3 · 顶层工作雷达** | `<project>/.smemory/MEMORY.md`：严格有界篇幅（默认 ≤120 行 / 6000 字）的项目全局地图、硬红线、当前主线与向下指针，面向每次新会话开场视野。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
 | **Dreaming（离线整合）** | 低频异步把 L1 事实向上提炼为 L2/L3 Markdown 的过程（消歧纠错、跨页综合、按 `protection` / `use_count` / 时效做晋升与沉降），单向派生、不做双向 HTML 锚点回填。 | 🧪 Phase 1–2 已实现（[Unreleased]） |
 | **生成（generate / deposit）** | 从 L0 session 到 L1 结构化条目的向前捕获过程（`Stop` 异步沉淀 + `bootstrap` 一次性冷启）。 | ✅ 已落地 |
-| **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals / prompt`。定义在 `<project>/.smemory/config.json`，默认 9 页预设。 | ✅ 已落地 |
+| **页（page）** | L1 的结构单元：`id / title / description / fields / include / exclude / signals`。定义在 `<project>/.smemory/config.yaml`，默认 9 页预设。 | ✅ 已落地 |
 | **条目（item）** | 一页里的一条结构化记忆 = **控制字段**（引擎维护：`id, project_key, page, title, status, protection, version, use_count, last_used_at, created_at, updated_at, invalidated_at/reason`）+ **业务字段**（`fields`，由页定义声明，不做置信度/过期时间等功能预设）。 | ✅ 已落地 |
 | **召回与浅引导** | 无重型 Hook 强制注入；通过同源 `RECALL_INSTRUCTIONS`（MCP `initialize.instructions` + Codex 用户级 `~/.codex/AGENTS.md` 可逆托管块 + Antigravity `rules/AGENTS.md` + Claude Code `~/.claude/CLAUDE.md`）+ 双 Skill，引导 Agent 先 `memory_pages` 看目录，再 `memory_search(page, query)` 页内 0-LLM 检索。 | ✅ 已落地 |
 | **反馈（edit）** | `memory_edit`：只编辑已有 `active` 条目的标题/字段；不新增、不删除、不直接作废。 | ✅ 已落地 |
@@ -44,7 +44,7 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | 指针 | `pointer` | 去哪儿看 | `name` 名称·`loc` URL/路径/ID·`when` 何时去 | URL / 文档 / 看板 / 链接 / 入口 / … |
 | 术语 | `term` | 术语、缩写、内部系统名 | `term` 术语·`meaning` 含义·`alias` 别称 | 术语/简称/缩写/别名/指的是/含义/… |
 
-每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smemory/config.json`，可增删页、改字段、改 prompt。精确默认值以 `src/memory-config.ts` 为准，见 [contracts.md](./contracts.md#2-configjson)。
+每页都有 `description`、`include`（收录）、`exclude`（排除）；全部写在 `.smemory/config.yaml`，可增删页、改字段、调整收录规则与 L2/L3 章节结构。精确默认值以 `src/memory-config.ts` 为准，见 [contracts.md](./contracts.md#2-configyaml)。
 
 ## 5. 核心特征（F1–F7）
 
@@ -77,14 +77,14 @@ L0–L3 **不是谁替代谁**，而是角色、结构形态、内容粒度与�
 | 术语 | 含义 |
 | --- | --- |
 | L0 / L1 / L2 / L3 | 四层记忆：L0 宿主原始日志 · L1 SQLite 结构化事实账本（已落地）· L2 主题 Markdown 表征（规划）· L3 有界 `MEMORY.md` 顶层雷达（规划） |
-| page / 页 | L1 的一种结构化记忆分类（`.smemory/config.json` 定义） |
+| page / 页 | L1 的一种结构化记忆分类（`.smemory/config.yaml` 定义） |
 | 控制字段 / 业务字段 | 引擎维护的系统字段 / 页声明的内容字段（`fields`） |
 | protection | `0` 自动生成；`1` Agent 纠偏；`2` 人工编辑（CLI/TUI）；只升不降 |
 | invalidated | 已作废，不再被召回，不可被编辑或复活；规划中作为 Dreaming 反例黑名单 |
 | catalog / 页目录 | `memory_pages` 返回的页清单（用途、字段、active 条数） |
 | deposit | 把 L0 session 向前捕获成 L1 条目的过程（`bootstrap` 或 `SessionStart` 异步捞取触发） |
 | dreaming | 离线异步整合过程（Phase 1–2 已在 `[Unreleased]` 实现）：以 L1 护栏为约束，单向生成/更新 L2 专题 `wiki/*.md` 与 L3 顶层雷达 `MEMORY.md` |
-| `.smemory/` | 项目内稳定目录：`config.json` / `memory.db` / `MEMORY.md` / `wiki/` / `PINNED.md`（可选）/ `runtime/` / `spool/` |
+| `.smemory/` | 项目内稳定目录：`config.yaml` / `memory.db` / `MEMORY.md` / `wiki/` / `PINNED.md`（可选）/ `runtime/` / `spool/` |
 
 ## 9. 表述红线
 

@@ -470,7 +470,7 @@ function statusLines(state: UiState, rw: number): Line[] {
 function opsLines(state: UiState, rw: number): Line[] {
   const out: Line[] = [];
   out.push(line('运维', 'bold'));
-  out.push(...wrapLines('页面结构 / 字段 / 规则 / prompt 都在 .smemory/config.json 改；这里做一次性或危险操作。', rw, ''));
+  out.push(...wrapLines('页面结构 / 字段 / 规则 / L2-L3 章节都在 .smemory/config.yaml 改；这里做一次性或危险操作。', rw, ''));
   out.push(line(''));
   OPS_ACTIONS.forEach((a, i) => {
     const sel = i === state.opsIndex;
@@ -563,7 +563,7 @@ function onboardingWelcome(state: UiState, width: number): Line[] {
   out.push(...wrapLines('1 欢迎 → 2 环境检查（可一键安装 hook/MCP/skill）→ 3 选择项目与冷启会话数 → 4 执行一次冷启并进入主界面。', width, '  '));
   out.push(...wrapLines('冷启只在这里做一次：把最近几个历史会话批量沉淀，让记忆从一开始就有内容；之后每次开启新会话，SessionStart Hook 会自动异步捞取历史会话增量沉淀。', width, '  ', 'dim'));
   out.push(line(''));
-  out.push(line('九页默认结构（可在 .smemory/config.json 修改）', 'cyan'));
+  out.push(line('九页默认结构（可在 .smemory/config.yaml 修改）', 'cyan'));
   const descs: Array<[string, string]> = [
     ['nav 导航', '模块在哪里、是什么、入口、怎么构建/验证'],
     ['convention 约定', '明说或隐性的规矩、边界和红线'],

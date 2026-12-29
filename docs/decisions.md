@@ -209,6 +209,14 @@
 - **代价**：plugin 内 skill 带命名空间（`/smarter-memory:smarter-memory`、`/smarter-memory:smarter-memory-ops`）；组织级 managed settings 可能禁用于 skills-dir plugin（届时可改走 `settings.json` 安装）；Claude transcript 变体（compact、subagent 嵌套）覆盖度依赖实测。
 - **替代方案**：改 `~/.claude/settings.json` 与 `~/.claude.json` 写 hooks/MCP（侵入性高、需复杂 merge/还原）；让 Claude 适配器复用 `antigravityAdapter.parseTranscript`（格式完全不同，会错误耦合）；`claude --bare` 跑生成（会禁用 OAuth/keychain，破坏大多数用户认证）。
 
+## D26 · YAML 配置化 + 源码提示词文本文件（Supersedes D16 的配置格式与 prompt 来源部分）
+
+- **背景**：D16 的 `config.json` 中页面与字段为 list，嵌套层级与长文本表达差；提示词硬编码在 TS 字符串中且仅 extract/reconcile 可覆盖，batch 与 L2/L3 不可配；guard 与 mock-runner 各自硬编码 L3 章节名并正则解析 prompt 文本，自定义章节标题会导致守卫重复追加或 mock 失效；非法配置被静默丢弃或整体回退默认，生成结果与预期不一致。
+- **决策**：① 唯一项目配置改为 `.smemory/config.yaml`，`pages` 与 `fields` 使用 map（key 即 id/字段名），`dream.l3.sections` 声明 L3 章节（含唯一 `kind: wiki_index`），`dream.l2.guidance` 声明 L2 规则；② `resolveMemoryConfig` 严格校验：未知 key / 越界夹取 / 非法正则产生 warning，YAML 语法错误、重复 key、类型错误、非法 page/field、非法 sections 产生 error 并阻止生成，daemon 返回 `INVALID_CONFIG`、doctor 报 FAIL；③ 直接切换 YAML，不兼容旧 `config.json`（拒绝加载/创建并提示迁移）；④ 默认提示词改为源码文本文件 `src/llm/prompts/{system,extract,batch,reconcile}.md` 与 `src/dream/prompts/{system,user}.md`，构建复制到 `dist`，不做项目级 prompt 覆盖，`PageDef.prompt` 与 `config.prompts` 移除；⑤ L3 章节标题由 resolved `dream.l3.sections` 同时传给 prompt、guard 与 mock，guard 的 wiki 索引标题可配置，其余安全不变量（预算、黑名单、slug 限制、受保护兜底）仍由代码维护；⑥ `LLMRequest` 新增结构化 `context`，`MockRunner` 仅从 context 生成输出，移除 prompt 正则解析；⑦ 引入 `yaml` 作为首个运行时依赖（纯 JS、无原生扩展），更新 D24 中零运行时依赖的表述为“零原生依赖”。
+- **理由**：YAML 更适合嵌套配置与注释；严格校验让配置错误在生成前暴露；源码文本模板便于统一编辑与评审、随包分发且不依赖项目 `.smemory/` 是否已初始化；结构化 context 让测试与离线 mock 不再耦合 prompt 措辞；guard/prompt/mock 共享同一份 resolved 结构消除标题漂移。
+- **代价**：首次引入运行时依赖（`yaml`），安装体积少量增加；旧 `config.json` 项目需要手工迁移为 YAML map；默认提示词变更需随版本发布而非项目内覆盖。
+- **替代方案**：手写受限 YAML 解析器（缩进/引号/block scalar 边界多，解析脆弱）；保留 JSON 仅改结构（嵌套与长模板可读性仍差）；项目级 `.smemory/prompts/` 覆盖文件（需在 init/install 生命周期物化并解决默认值升级冻结问题）；引入章节校验但不对配置错误 fail-fast（会延续静默回退问题）。
+
 ---
 
 ## 已知限制（非决策，是当前边界）

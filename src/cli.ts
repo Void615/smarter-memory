@@ -70,7 +70,7 @@ Setup
                                               Environment & installation health check
 
 Memory
-  init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.json
+  init [--cwd DIR]                            Write the default 9-page config to <project>/.smemory/config.yaml
   bootstrap [--k N] [--cwd DIR]               Cold start: generate L1 memory from the N most recent Codex sessions
   dream [--dry-run] [--force] [--cwd DIR] [--json]
                                               Synthesize bounded L3 MEMORY.md + L2 wiki/*.md from L1 items + optional PINNED.md
@@ -91,7 +91,7 @@ Control
   version | help
 
 Common options: --json  --cwd DIR  --codex-home DIR  --gemini-home DIR  --claude-home DIR  --target <codex|antigravity|claude|all|auto>
-Project data: <project>/.smemory/ (config.json, memory.db, runtime/)
+Project data: <project>/.smemory/ (config.yaml, memory.db, runtime/)
 Global home: $SMARTER_MEMORY_HOME (default ~/.smarter-memory: manifest, disabled flag, skill backups)
 LLM modes: SMARTER_MEMORY_LLM=codex|agy|claude|mock|auto
 `;
@@ -186,6 +186,7 @@ function printSearch(r: SearchResult): void {
 function cmdInit(cfg: AppConfig, p: Parsed): void {
   const created = ensureProjectConfig(cfg.projectRoot);
   const loaded = loadMemoryConfig(cfg.projectRoot);
+  if (!loaded.ok) throw new Error(loaded.error);
   const file = memoryConfigPath(cfg.projectRoot);
   if (flagBool(p, 'json')) {
     printJson({ project_root: cfg.projectRoot, config_path: file, created, source: loaded.source, pages: loaded.config.pages.map((x) => x.id) });

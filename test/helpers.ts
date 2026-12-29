@@ -2,8 +2,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { stringify } from 'yaml';
 import { rawRequest } from '../src/daemon/client';
 import { defaultIpcPath, isWindows, killProcessTree } from '../src/platform';
+import { MemoryConfig } from '../src/types';
 
 export const REPO_ROOT = path.resolve(__dirname, '..', '..');
 export const CLI_JS = path.join(REPO_ROOT, 'dist', 'cli.js');
@@ -159,6 +161,25 @@ export function runHook(
     parsed,
     additionalContext: parsed?.hookSpecificOutput?.additionalContext,
   };
+}
+
+/** Write `.smemory/config.yaml` from a resolved MemoryConfig object (test fixture helper). */
+export function writeResolvedConfig(projectRoot: string, cfg: MemoryConfig): string {
+  const pages: Record<string, unknown> = {};
+  for (const p of cfg.pages) {
+    const fields: Record<string, string> = {};
+    for (const f of p.fields) fields[f.name] = f.description ?? '';
+    const entry: Record<string, unknown> = { title: p.title, description: p.description, fields };
+    if (p.include !== undefined) entry.include = p.include;
+    if (p.exclude !== undefined) entry.exclude = p.exclude;
+    if (p.signals !== undefined) entry.signals = p.signals;
+    pages[p.id] = entry;
+  }
+  const raw = { version: 1, limits: cfg.limits, pages, dream: cfg.dream };
+  const file = path.join(projectRoot, '.smemory', 'config.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, stringify(raw, { lineWidth: 0 }));
+  return file;
 }
 
 // ---------------------------------------------------------------- fixtures

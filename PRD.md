@@ -67,11 +67,11 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
 ## 3. 当前已落地能力（`0.1.0-alpha.2` · L1 底座与多宿主控制面）
 
 ### F1. 配置驱动的 L1 结构化事实层
-- 项目配置存于 `<project>/.smemory/config.json`，默认提供 **9 页预设**（`nav` 导航 / `convention` 约定 / `pitfall` 避坑 / `recent` 动态 / `experience` 经验 / `preference` 偏好 / `environment` 环境 / `pointer` 指针 / `term` 术语）。
+- 项目配置存于 `<project>/.smemory/config.yaml`，默认提供 **9 页预设**（`nav` 导航 / `convention` 约定 / `pitfall` 避坑 / `recent` 动态 / `experience` 经验 / `preference` 偏好 / `environment` 环境 / `pointer` 指针 / `term` 术语）。
 - **条目 = 控制字段 + 业务字段**：
   - 控制字段由引擎维护，不进配置：`id / project_key / page / title / status / protection / version / use_count / last_used_at / created_at / updated_at / invalidated_at / invalidated_reason`。
   - 业务字段由每页配置声明（如 `convention` 的 `rule/scope/why`），不做置信度/过期时间等功能预设。
-- 生成 prompt、输出 JSON Schema、字段校验、0-LLM 门控正则（`signals`）与页目录全部从同一份配置派生；改 `config.json` 按请求即时生效，无需重启 daemon。
+- 生成 JSON Schema、字段校验、0-LLM 门控正则（`signals`）、L2/L3 章节结构与页目录全部从同一份配置派生；默认提示词是随包分发的源码文本模板；改 `config.yaml` 按请求即时生效，无需重启 daemon。
 
 ### F2. SessionStart 惰性异步生成与一次性冷启
 - **仅注册 `SessionStart` 钩子（零注入）**：新会话启动时异步入队去重 `catchup` 任务，扫描本项目最近未沉淀历史会话（排除当前刚启动会话），不输出上下文、不阻塞交互；daemon 不可达时落盘 `spool/` 并懒启动补沉淀，严格 Fail-open。
@@ -128,7 +128,7 @@ L2 主题表征 (.smemory/wiki/*.md)     L3 顶层雷达 (.smemory/MEMORY.md, �
   - 手动触发：`smarter-memory dream [--dry-run] [--force]`；
   - `bootstrap` 结束且有新增/更新/作废时自动入队；
   - `deposit` 结束且累计修订增量 `>= dream.min_changes`（默认 5）时自动入队；
-  - 可通过 `config.json` `dream.enabled: false` 或环境变量 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
+  - 可通过 `config.yaml` `dream.enabled: false` 或环境变量 `SMARTER_MEMORY_DREAM_AUTO=0` 关闭。
 - **四项核心动作**：
   1. **消歧与纠错**：跨会话识别矛盾条目，以高保护条目和更新事实为准；
   2. **跨页综合**：将分散在 `nav / convention / pitfall / recent / environment` 中同一主题的碎片编织进 L2 专题文档；

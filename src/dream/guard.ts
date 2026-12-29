@@ -6,6 +6,8 @@ export interface DreamGuardOptions {
   protectedAgentItems?: ItemRecord[];
   invalidatedItems: ItemRecord[];
   activeWikiPages?: Array<{ slug: string; title: string }>;
+  /** Heading text (without "## ") of the L3 section that lists active L2 wiki pages. */
+  wikiIndexHeading?: string;
   maxLines: number;
   maxChars: number;
 }
@@ -58,8 +60,7 @@ export interface WikiGuardResult {
 
 const FALLBACK_HEADING = '## 人工锁定红线（系统护栏兜底）';
 const AGENT_FALLBACK_HEADING = '## Agent 纠偏规则（系统护栏兜底）';
-const WIKI_INDEX_HEADING = '## L2 专题文档';
-const WIKI_INDEX_HEADING_RE = /^##\s+L2\s*专题文档\s*$/;
+const DEFAULT_WIKI_INDEX_HEADING = 'L2 专题文档';
 const WIKI_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,48}$/;
 
 export function isValidWikiSlug(slug: string, disallowedSlugs: Set<string>): boolean {
@@ -188,8 +189,9 @@ function truncateBodyToBudget(
   return { text: trimmed, truncatedLines, truncatedChars };
 }
 
-function extractWikiIndexSection(text: string): { body: string; wikiSection: string } {
+function extractWikiIndexSection(text: string, heading: string): { body: string; wikiSection: string } {
   if (!text) return { body: text, wikiSection: '' };
+  const wikiHeadingRe = new RegExp(`^##\\s+${escapeRegExp(heading)}\\s*$`);
   const lines = text.split('\n');
   let marker: string | null = null;
   let start = -1;
@@ -199,7 +201,7 @@ function extractWikiIndexSection(text: string): { body: string; wikiSection: str
     const line = lines[i];
     const nextMarker = updateFenceState(line, marker);
     if (marker === null && nextMarker === null) {
-      if (start === -1 && WIKI_INDEX_HEADING_RE.test(line.trim())) {
+      if (start === -1 && wikiHeadingRe.test(line.trim())) {
         start = i;
       } else if (start !== -1 && /^#{1,2}\s+/.test(line)) {
         end = i;
@@ -586,9 +588,10 @@ export function applyDreamGuards(
     }
   }
 
+  const wikiIndexHeading = (opts.wikiIndexHeading ?? DEFAULT_WIKI_INDEX_HEADING).trim() || DEFAULT_WIKI_INDEX_HEADING;
   const appendedWikiIndex = missingWiki.length > 0;
   const missingWikiLines = missingWiki.map((wp) => `- .smemory/wiki/${wp.slug}.md — ${wp.title}`);
-  const missingWikiBlock = appendedWikiIndex ? [WIKI_INDEX_HEADING, ...missingWikiLines].join('\n') : '';
+  const missingWikiBlock = appendedWikiIndex ? [`## ${wikiIndexHeading}`, ...missingWikiLines].join('\n') : '';
 
   // 4. Hard budget enforcement with priority protection:
   //    human (protection=2) > L2 wiki pointers > agent (protection=1) > body.
@@ -606,7 +609,7 @@ export function applyDreamGuards(
   if (origTotalLines <= maxLines && origTotalChars <= maxChars) {
     finalMarkdown = appendOnlyTail ? (text ? `${text}\n\n${appendOnlyTail}` : appendOnlyTail) : text;
   } else {
-    const extracted = activeWikiPages.length > 0 ? extractWikiIndexSection(text) : { body: text, wikiSection: '' };
+    const extracted = activeWikiPages.length > 0 ? extractWikiIndexSection(text, wikiIndexHeading) : { body: text, wikiSection: '' };
     const protectedWikiBlock = extracted.wikiSection
       ? [extracted.wikiSection, ...missingWikiLines].join('\n')
       : missingWikiBlock;

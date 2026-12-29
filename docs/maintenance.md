@@ -12,7 +12,7 @@
 | [TECH_SPEC.md](../TECH_SPEC.md) | 高层技术架构方案（动态迭代） | 多宿主与跨平台架构、L1 底座总结、L2/L3 Dreaming 蓝图与验证现状 | 架构师、维护者 |
 | [docs/product.md](./product.md) | 产品口径速查 | 精炼定位、L0–L3 概念表、9 页结构、F1–F7、边界/非目标、术语、表述红线 | 产品/文档/评测/对外沟通 |
 | [docs/architecture.md](./architecture.md) | 实现级技术架构 | 组件、进程模型、项目目录、数据模型、生成链路、召回/反馈链路、配置派生、成本杠杆、TUI、可观测 | 维护者、二次开发者 |
-| [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Stop Hook、MCP、Daemon RPC、config.json、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
+| [docs/contracts.md](./contracts.md) | 接口契约 | CLI、Stop Hook、MCP、Daemon RPC、config.yaml、SQLite schema、环境变量、安装契约 | 调用方、测试、维护者 |
 | [docs/quickstart.md](./quickstart.md) | 上手与排障 | 离线 demo / Codex / Antigravity / TUI 路径、可复制命令、排障表、卸载清单 | 首次使用者、遇到问题的人 |
 | [docs/tui.md](./tui.md) | TUI 与首次引导 | 四步首次引导、左树右内容四入口、统一键位、行内编辑、数据边界 | 使用者、维护者 |
 | [docs/evaluation.md](./evaluation.md) | 评测口径 | 3×3 矩阵、指标定义、埋点映射、实验 SOP、报告模板 | 做评测/验收的人 |
@@ -28,8 +28,9 @@
 
 | 改动类型 | 必改 | 可能连带 |
 | --- | --- | --- |
-| 改默认 9 页预设 / 字段 / 信号 / prompt | `contracts.md §2`、`product.md §4` | `README.md` 9 页表、`quickstart.md`、`src/llm/mock-runner.ts` 启发式与测试 |
-| 改 config 规范化/加载/limits | `contracts.md §2`、`architecture.md §8` | `product.md §3/§6` |
+| 改默认 9 页预设 / 字段 / 信号 / L2-L3 结构 | `contracts.md §2`、`product.md §4` | `README.md` 9 页表、`quickstart.md`、`src/llm/mock-runner.ts` 与测试 |
+| 改提示词文本模板（`src/**/prompts/*.md`） | `architecture.md §8` | 单测占位符/结构断言、`mock-runner` 必须继续仅依赖结构化 context |
+| 改 config 解析/校验/YAML 结构/limits | `contracts.md §2`、`architecture.md §8` | `product.md §3/§6`、`doctor` 与测试 |
 | 新增/改名/改参数的 CLI 命令 | `contracts.md §4`、`README.md` 速查 | `quickstart.md`、`scripts/demo.sh`、`docs/tui.md` |
 | 改 Hook 事件 / 预算 / payload / 行为 | `contracts.md §5`、`architecture.md §2` | `product.md`（F2/边界）、`decisions.md`（若口径变化新增 ADR） |
 | 改 MCP 工具 / schema / 错误文本 | `contracts.md §6` | `product.md §5/§7`、`skills/smarter-memory/SKILL.md`（使用） |
@@ -38,7 +39,7 @@
 | 改召回打分 / tokenize / limit | `architecture.md §6`、`contracts.md §6/§7` | `test/unit-recall.test.ts`、`product.md`（F3） |
 | 改编辑校验 / protection / revision action | `architecture.md §7`、`product.md §5/§6` | `test/unit-recall.test.ts`、e2e 06/10 |
 | 改守卫规则 / 状态机 | `product.md §5`、`architecture.md §5` | `decisions.md`（若改决策新增 ADR）、e2e 07/08 |
-| 改生成流程（Stage1 / 门控 / DAG / 提示词） | `architecture.md §5`、`product.md §3/§5` | `decisions.md`、e2e、`mock-runner.ts` |
+| 改生成流程（Stage1 / 门控 / DAG / 提示词） | `architecture.md §5`、`product.md §3/§5` | `decisions.md`、e2e；mock 走 `LLMRequest.context` 不再解析 prompt |
 | 改 DB 表 / 列 / schema 版本 / 迁移 | `contracts.md §8`、`architecture.md §4` | `store/store.ts` 单测与 `eval/lib/memory.mjs` |
 | 改文件布局 / 项目根解析 / socket | `contracts.md §1`、`architecture.md §3` | `project-resolver` 单测、`scripts/demo.sh` |
 | 改环境变量/默认值 | `contracts.md §9` | `quickstart.md` 排障表、`test/helpers.ts` |
@@ -62,7 +63,7 @@
 | 冷启（bootstrap） | 「初始化」 | 最近 k=5 个会话；产品口径是首次引导中的一次性过程 |
 | 首次引导（onboarding） | 「新手教程」 | `tui` 四步引导；完成态存 `meta.onboarding_*` |
 | 本地 Codex provider | 「自带模型通道」 | `~/.codex/config.toml` 声明的模型通道 |
-| 项目内目录 | 「全局库」 | `<project>/.smemory/`：config.json / memory.db / runtime / spool |
+| 项目内目录 | 「全局库」 | `<project>/.smemory/`：config.yaml / memory.db / runtime / spool |
 | L0 / L1 / L2 / L3 | 把各层混为一谈或说互相替代 | L0 原始日志 · L1 SQLite 事实账本（已落地）· L2 主题 Markdown 表征（规划）· L3 有界 `MEMORY.md` 顶层雷达（规划） |
 | Dreaming（离线整合） | 「Markdown 视图」「1:1 投影」「手改回填」 | 规划中：以 L1 护栏为约束单向提炼 L2/L3 Markdown |
 | 特征编号 F1–F7 | 自定义编号 | 全仓一致，不得重排 |

@@ -40,8 +40,8 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"if(process.platform!=='win32'){require('fs').chmodSync('dist/cli.js','755')}\"",
-    "build:test": "node -e \"require('fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/copy-prompts.mjs dist && node -e \"if(process.platform!=='win32'){require('fs').chmodSync('dist/cli.js','755')}\"",
+    "build:test": "node -e \"require('fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node scripts/copy-prompts.mjs dist-test src",
     "test": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js dist-test/test/e2e.test.js",
     "test:unit": "npm run build && npm run build:test && node --test dist-test/test/unit-*.test.js",
     "test:e2e": "npm run build && npm run build:test && node --test dist-test/test/e2e.test.js",
@@ -59,5 +59,8 @@
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
   }
 }

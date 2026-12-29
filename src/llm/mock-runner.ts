@@ -1,7 +1,11 @@
 import { clip, estimateTokens, normalizeErrorText, uniq } from '../util';
-import { DREAM_TAGS } from '../dream/prompts';
-import { extractTagged, TAGS } from './prompts';
-import { LLMRequest, LLMResult, LLMRunner } from './runner';
+import { DreamSection, ItemRecord } from '../types';
+import {
+  LLMRequest,
+  LLMRequestContext,
+  LLMResult,
+  LLMRunner,
+} from './runner';
 
 interface ParsedCommand {
   cmd: string;
@@ -27,18 +31,6 @@ function parseCommands(factPack: string): ParsedCommand[] {
   for (const line of sectionLines(factPack, 'Commands')) {
     const m = /^`(.+?)` => (OK|FAILED)(?: \(exit=(-?\d+)\))? :: (.*)$/.exec(line);
     if (m) out.push({ cmd: m[1], status: m[2], exit: m[3] !== undefined ? Number(m[3]) : null, summary: m[4] });
-  }
-  return out;
-}
-
-/** Field names declared in the rendered prompt ("# 字段" block: `- name：desc`). */
-function parseFieldNames(prompt: string): string[] {
-  const m = /# 字段[^\n]*\n([\s\S]*?)(?:\n# |\n<<<|$)/.exec(prompt);
-  if (!m) return [];
-  const out: string[] = [];
-  for (const line of m[1].split('\n')) {
-    const mm = /^-\s*([a-zA-Z][a-zA-Z0-9_]*)\s*[：:]/.exec(line.trim());
-    if (mm) out.push(mm[1]);
   }
   return out;
 }
@@ -186,101 +178,48 @@ function mockExtractForPage(pageId: string, factPack: string, allowed: string[])
   }
 }
 
-function mockExtract(pageId: string, prompt: string): { operations: any[] } {
-  const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
-  if (!factPack) return { operations: [] };
-  return mockExtractForPage(pageId, factPack, parseFieldNames(prompt));
+function mockExtract(ctx: Extract<LLMRequestContext, { kind: 'l1_extract' }>): { operations: any[] } {
+  const allowed = ctx.page.fields.map((f) => f.name);
+  return mockExtractForPage(ctx.page.id, ctx.factPack, allowed);
 }
 
-function parseBatchSections(prompt: string): Array<{ pageId: string; allowed: string[] }> {
-  const out: Array<{ pageId: string; allowed: string[] }> = [];
-  const blockMatch = /# 页面定义与已有条目\n([\s\S]*?)(?:\n# |\n<<<|$)/.exec(prompt);
-  if (!blockMatch) return out;
-  for (const chunk of blockMatch[1].split(/(?=^## PAGE:)/m)) {
-    const header = /^## PAGE:\s*([a-zA-Z][a-zA-Z0-9_-]*)\b[^\n]*\n([\s\S]*)$/.exec(chunk);
-    if (!header) continue;
-    const pageId = header[1];
-    const body = header[2];
-    const fieldStart = body.search(/^- 字段[^\n]*\n/m);
-    const allowed: string[] = [];
-    if (fieldStart >= 0) {
-      const afterHeader = body.slice(fieldStart).replace(/^- 字段[^\n]*\n/, '');
-      const fieldEnd = afterHeader.search(/^- 已有条目|\n## |\n# /m);
-      const fieldBlock = fieldEnd >= 0 ? afterHeader.slice(0, fieldEnd) : afterHeader;
-      for (const line of fieldBlock.split('\n')) {
-        const fm = /^-\s*([a-zA-Z][a-zA-Z0-9_]*)\s*[：:]/.exec(line.trim());
-        if (fm) allowed.push(fm[1]);
-      }
-    }
-    out.push({ pageId, allowed });
-  }
-  return out;
-}
-
-function mockBatchExtract(prompt: string): { operations: any[] } {
-  const factPack = extractTagged(prompt, TAGS.FACT_PACK_OPEN, TAGS.FACT_PACK_CLOSE);
-  if (!factPack) return { operations: [] };
+function mockBatchExtract(ctx: Extract<LLMRequestContext, { kind: 'l1_batch_extract' }>): { operations: any[] } {
   const operations: any[] = [];
-  for (const section of parseBatchSections(prompt)) {
-    const res = mockExtractForPage(section.pageId, factPack, section.allowed);
+  for (const { page } of ctx.pages) {
+    const allowed = page.fields.map((f) => f.name);
+    const res = mockExtractForPage(page.id, ctx.factPack, allowed);
     for (const op of res.operations) {
-      operations.push({ page: section.pageId, ...op });
+      operations.push({ page: page.id, ...op });
     }
   }
   return { operations };
 }
 
-function mockReconcile(prompt: string): { operations: any[] } {
-  const raw = extractTagged(prompt, TAGS.OPS_OPEN, TAGS.OPS_CLOSE);
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return { operations: parsed };
-    if (parsed && Array.isArray(parsed.operations)) {
-      // Drop exact duplicate titles among creates; keep everything else (deterministic guards still apply downstream).
-      const seen = new Set<string>();
-      const ops = [];
-      for (const o of parsed.operations) {
-        if (o && o.op === 'create') {
-          const k = String(o.title ?? '').toLowerCase();
-          if (seen.has(k)) continue;
-          seen.add(k);
-        }
-        ops.push(o);
-      }
-      return { operations: ops };
+function mockReconcile(ctx: Extract<LLMRequestContext, { kind: 'l1_reconcile' }>): { operations: any[] } {
+  const candidate = ctx.ops && typeof ctx.ops === 'object' && !Array.isArray(ctx.ops)
+    ? (ctx.ops as { operations?: unknown }).operations
+    : ctx.ops;
+  if (!Array.isArray(candidate)) return { operations: [] };
+  // Drop exact duplicate titles among creates; keep everything else (deterministic guards still apply downstream).
+  const seen = new Set<string>();
+  const ops = [];
+  for (const o of candidate) {
+    if (o && typeof o === 'object' && (o as any).op === 'create') {
+      const k = String((o as any).title ?? '').toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
     }
-  } catch {
-    /* ignore */
+    ops.push(o);
   }
-  return { operations: [] };
+  return { operations: ops };
 }
 
-interface ParsedDreamItem {
+interface MockDreamItem {
   id: string;
   page: string;
   protection: number;
   title: string;
   summary: string;
-}
-
-function parseDreamItems(block: string): ParsedDreamItem[] {
-  if (!block || block === '（无）') return [];
-  const out: ParsedDreamItem[] = [];
-  for (const rawLine of block.split('\n')) {
-    const line = rawLine.trim();
-    const m = /^-\s*\[(itm_[a-zA-Z0-9]+)\]\s*\(([^)]*)\)\s*(.*)$/.exec(line);
-    if (!m) continue;
-    const id = m[1];
-    const meta = m[2];
-    const rest = m[3];
-    const page = /page=([a-zA-Z0-9_-]+)/.exec(meta)?.[1] ?? 'nav';
-    const protection = Number(/protection=(\d+)/.exec(meta)?.[1] ?? 0);
-    const sep = rest.indexOf(' :: ');
-    const title = (sep >= 0 ? rest.slice(0, sep) : rest).trim();
-    const summary = sep >= 0 ? rest.slice(sep + 4).trim() : '';
-    out.push({ id, page, protection, title, summary });
-  }
-  return out;
 }
 
 interface MockWikiOp {
@@ -292,18 +231,55 @@ interface MockWikiOp {
   cited_item_ids: string[];
 }
 
-function mockDream(prompt: string): { memory_md: string; wiki_ops: MockWikiOp[]; cited_item_ids: string[]; summary: string } {
-  const projectLine = /^PROJECT:\s*(.+)$/m.exec(prompt)?.[1]?.trim() ?? 'project';
-  const maxWikiPages = Number(/max_wiki_pages=(\d+)/.exec(prompt)?.[1] ?? 6);
-  const pinnedBlock = extractTagged(prompt, DREAM_TAGS.PINNED_OPEN, DREAM_TAGS.PINNED_CLOSE);
-  const pagesBlock = extractTagged(prompt, DREAM_TAGS.PAGES_OPEN, DREAM_TAGS.PAGES_CLOSE);
-  const itemsBlock = extractTagged(prompt, DREAM_TAGS.L1_ITEMS_OPEN, DREAM_TAGS.L1_ITEMS_CLOSE);
+function itemFieldSummary(it: ItemRecord): string {
+  return Object.entries(it.fields)
+    .filter(([, v]) => typeof v === 'string' && v.trim().length > 0)
+    .map(([, v]) => v.replace(/\r?\n/g, ' ').trim())
+    .join('；');
+}
 
-  const items = parseDreamItems(itemsBlock);
+function sortDreamItems(items: ItemRecord[]): ItemRecord[] {
+  return [...items].sort((a, b) => {
+    if (b.protection !== a.protection) return b.protection - a.protection;
+    if (b.use_count !== a.use_count) return b.use_count - a.use_count;
+    if (b.updated_at !== a.updated_at) return b.updated_at - a.updated_at;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+type SectionKind = 'wiki' | 'overview' | 'core' | 'pitfall' | 'recent' | 'pages' | 'generic';
+
+function classifySection(section: DreamSection): SectionKind {
+  if (section.kind === 'wiki_index') return 'wiki';
+  const text = `${section.heading} ${section.guidance}`;
+  if (/避坑|环境|pitfall|environment/i.test(text)) return 'pitfall';
+  if (/近期|主线|决策|recent/i.test(text)) return 'recent';
+  if (/目录|速查|page catalog/i.test(text)) return 'pages';
+  if (/红线|约定|约束|规则|core|red line/i.test(text)) return 'core';
+  if (/脉络|概览|定位|模块|overview/i.test(text)) return 'overview';
+  return 'generic';
+}
+
+function mockDream(ctx: Extract<LLMRequestContext, { kind: 'dream' }>): {
+  memory_md: string;
+  wiki_ops: MockWikiOp[];
+  cited_item_ids: string[];
+  summary: string;
+} {
+  const items: MockDreamItem[] = sortDreamItems(ctx.activeItems)
+    .slice(0, 120)
+    .map((it) => ({
+      id: it.id,
+      page: it.page,
+      protection: it.protection,
+      title: it.title,
+      summary: clip(itemFieldSummary(it), 240),
+    }));
   const uniquePages = new Set(items.map((i) => i.page));
+  const pinnedBlock = ctx.pinnedMd.trim();
   const hasPinned = Boolean(pinnedBlock && pinnedBlock !== '（无）');
   const cited: string[] = [];
-  const cite = (it: ParsedDreamItem, list = cited): string => {
+  const cite = (it: MockDreamItem, list = cited): string => {
     if (!list.includes(it.id)) list.push(it.id);
     const tag = it.protection >= 2 ? '（人工锁定）' : it.protection === 1 ? '（Agent 纠偏）' : '';
     const detail = it.summary ? `：${clip(it.summary, 90)}` : '';
@@ -316,7 +292,7 @@ function mockDream(prompt: string): { memory_md: string; wiki_ops: MockWikiOp[];
   const recentItems = items.filter((i) => i.page === 'recent' || i.page === 'experience');
 
   const wikiOps: MockWikiOp[] = [];
-  if (items.length >= 4 && uniquePages.size >= 2 && maxWikiPages > 0) {
+  if (items.length >= 4 && uniquePages.size >= 2 && ctx.maxWikiPages > 0) {
     const wikiCited: string[] = [];
     const wikiLines: string[] = ['# 项目架构与工程约束', ''];
     wikiLines.push('## 核心模块与入口');
@@ -347,96 +323,104 @@ function mockDream(prompt: string): { memory_md: string; wiki_ops: MockWikiOp[];
     });
   }
 
-  const lines: string[] = [`# ${projectLine} · MEMORY.md`, ''];
+  const blocks: string[] = [`# ${ctx.projectName} · MEMORY.md`];
 
-  lines.push('## 项目脉络');
-  if (navItems.length > 0) {
-    for (const it of navItems.slice(0, 6)) lines.push(cite(it));
-  } else {
-    lines.push('- 项目核心事实已收录于 `.smemory/memory.db`，可通过 MCP 工具按页查阅。');
-  }
-  lines.push('');
-
-  if (hasPinned || coreItems.length > 0) {
-    lines.push('## 核心红线与约定');
-    if (hasPinned) {
-      for (const pl of pinnedBlock.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12)) {
-        lines.push(pl.startsWith('-') ? pl : `- ${pl}`);
+  const renderSection = (section: DreamSection): string[] => {
+    const heading = `## ${section.heading}`;
+    const kind = classifySection(section);
+    if (kind === 'overview') {
+      const lines: string[] = [];
+      if (navItems.length > 0) {
+        for (const it of navItems.slice(0, 6)) lines.push(cite(it));
+      } else {
+        lines.push('- 项目核心事实已收录于 `.smemory/memory.db`，可通过 MCP 工具按页查阅。');
       }
+      return [heading, ...lines];
     }
-    for (const it of coreItems.slice(0, 16)) {
-      lines.push(cite(it));
+    if (kind === 'core') {
+      if (!hasPinned && coreItems.length === 0) return [];
+      const lines: string[] = [];
+      if (hasPinned) {
+        for (const pl of pinnedBlock.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12)) {
+          lines.push(pl.startsWith('-') ? pl : `- ${pl}`);
+        }
+      }
+      for (const it of coreItems.slice(0, 16)) lines.push(cite(it));
+      return [heading, ...lines];
     }
-    lines.push('');
+    if (kind === 'pitfall') {
+      if (pitfallEnvItems.length === 0) return [];
+      return [heading, ...pitfallEnvItems.slice(0, 10).map((it) => cite(it))];
+    }
+    if (kind === 'recent') {
+      if (recentItems.length === 0) return [];
+      return [heading, ...recentItems.slice(0, 8).map((it) => cite(it))];
+    }
+    if (kind === 'wiki') {
+      if (wikiOps.length === 0) return [];
+      return [heading, ...wikiOps.map((op) => `- .smemory/wiki/${op.slug}.md — ${op.title}`)];
+    }
+    if (kind === 'pages') {
+      const lines: string[] = [];
+      const activePages = ctx.catalog.filter((c) => c.count > 0).slice(0, 12);
+      if (activePages.length > 0) {
+        for (const c of activePages) {
+          lines.push(
+            `- ${c.page} (${c.title}): active=${c.count} fields=[${c.fields.join(', ')}] — ${clip(c.description.replace(/\r?\n/g, ' '), 80)}`,
+          );
+        }
+      } else {
+        lines.push('- 暂无活跃 L1 页面。');
+      }
+      lines.push('- 细节下钻：先 `memory_pages` 看目录，再 `memory_search(page, query)` 精确检索。');
+      return [heading, ...lines];
+    }
+    // generic custom section: surface top cited items, or a compact pointer line.
+    const lines: string[] = [];
+    for (const it of items.slice(0, 6)) lines.push(cite(it));
+    if (lines.length === 0) lines.push('- 细节请先调用 `memory_pages` 查看目录，再调用 `memory_search` 页内检索。');
+    return [heading, ...lines];
+  };
+
+  for (const section of ctx.sections) {
+    const rendered = renderSection(section);
+    if (rendered.length > 0) blocks.push(rendered.join('\n'));
   }
 
-  if (pitfallEnvItems.length > 0) {
-    lines.push('## 高频避坑与环境');
-    for (const it of pitfallEnvItems.slice(0, 10)) {
-      lines.push(cite(it));
-    }
-    lines.push('');
-  }
-
-  if (recentItems.length > 0) {
-    lines.push('## 近期主线');
-    for (const it of recentItems.slice(0, 8)) {
-      lines.push(cite(it));
-    }
-    lines.push('');
-  }
-
-  if (wikiOps.length > 0) {
-    lines.push('## L2 专题文档');
-    for (const op of wikiOps) {
-      lines.push(`- .smemory/wiki/${op.slug}.md — ${op.title}`);
-    }
-    lines.push('');
-  }
-
-  lines.push('## L1 页目录速查');
-  if (pagesBlock && pagesBlock !== '（无）') {
-    const activePages = pagesBlock
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith('-') && !/active=0\b/.test(l));
-    if (activePages.length > 0) {
-      for (const p of activePages.slice(0, 12)) lines.push(p);
-    } else {
-      lines.push('- 暂无活跃 L1 页面。');
-    }
-  } else {
-    lines.push('- 细节请先调用 `memory_pages` 查看目录，再调用 `memory_search` 页内检索。');
-  }
-  lines.push('- 细节下钻：先 `memory_pages` 看目录，再 `memory_search(page, query)` 精确检索。');
-
+  const memory_md = blocks.join('\n\n').trim();
   const summary = `已整合 ${items.length} 条 L1 活跃条目${hasPinned ? '与 PINNED.md' : ''}，引用 ${cited.length} 条核心记录${wikiOps.length ? `，更新 ${wikiOps.length} 篇 L2 专题` : ''}`;
-  return { memory_md: lines.join('\n').trim(), wiki_ops: wikiOps, cited_item_ids: cited, summary };
+  return { memory_md, wiki_ops: wikiOps, cited_item_ids: cited, summary };
 }
 
 /**
  * Deterministic offline runner used for tests and for environments without a logged-in Codex.
- * It never calls the network: outputs are derived purely from the prompt content.
+ * It never calls the network: outputs are derived from the structured request context, not prompt prose.
  */
 export class MockRunner implements LLMRunner {
   name = 'mock';
 
   async run(req: LLMRequest): Promise<LLMResult> {
     const started = Date.now();
+    const ctx = req.context;
+    if (!ctx) {
+      throw new Error(`MockRunner requires structured request context (purpose=${req.purpose})`);
+    }
     let json: unknown;
-    if (req.purpose === 'deposit_extract') {
-      if (/^PAGES:\s*/m.test(req.prompt)) {
-        json = mockBatchExtract(req.prompt);
-      } else {
-        const m = /^PAGE:\s*(\S+)/m.exec(req.prompt);
-        json = mockExtract(m?.[1] ?? 'nav', req.prompt);
-      }
-    } else if (req.purpose === 'deposit_reconcile') {
-      json = mockReconcile(req.prompt);
-    } else if (req.purpose === 'dream_l3') {
-      json = mockDream(req.prompt);
-    } else {
-      json = {};
+    switch (ctx.kind) {
+      case 'l1_extract':
+        json = mockExtract(ctx);
+        break;
+      case 'l1_batch_extract':
+        json = mockBatchExtract(ctx);
+        break;
+      case 'l1_reconcile':
+        json = mockReconcile(ctx);
+        break;
+      case 'dream':
+        json = mockDream(ctx);
+        break;
+      default:
+        json = {};
     }
     const raw = JSON.stringify(json);
     return {

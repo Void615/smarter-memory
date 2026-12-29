@@ -5,10 +5,12 @@ import { runDream } from '../src/dream/engine';
 import { applyDreamGuards, applyWikiGuards } from '../src/dream/guard';
 import { buildDreamPrompt, DREAM_MAX_WIKI_EXCERPT_TOTAL_CHARS } from '../src/dream/prompts';
 import { LLMRequest, LLMResult, LLMRunner } from '../src/llm/runner';
+import { MockRunner } from '../src/llm/mock-runner';
 import { resolveProject } from '../src/project-resolver';
 import { Store } from '../src/store/store';
 import { ItemRecord } from '../src/types';
-import { cleanupSandbox, makeSandbox } from './helpers';
+import { defaultMemoryConfig } from '../src/memory-config';
+import { cleanupSandbox, makeSandbox, writeResolvedConfig } from './helpers';
 
 function makeItem(overrides: Partial<ItemRecord> & { id: string; title: string }): ItemRecord {
   return {
@@ -111,8 +113,7 @@ test('buildDreamPrompt: raises wiki excerpt total budget to 16000 and L1 field c
     pinnedMd: '',
     previousMemoryMd: '',
     existingWikiPages: pages6,
-    maxLines: 120,
-    maxChars: 6000,
+    dream: defaultMemoryConfig().dream,
   });
 
   // All 6 pages (~2500 chars each) fit inside 16000 total budget (perPageBudget = 2666) without losing tail markers.
@@ -129,6 +130,89 @@ test('buildDreamPrompt: raises wiki excerpt total budget to 16000 and L1 field c
   assert.match(prompt, /过滤无关全局偏好与瞬时过程状态/);
   assert.match(prompt, /已启动后台任务待验收/);
   assert.match(prompt, /多轮增量保真/);
+  assert.equal(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}/.test(prompt), false, 'no unresolved prompt placeholders');
+});
+
+test('dream structure: configured L3 sections and wiki_index heading flow through prompt, guard and mock', async () => {
+  const base = defaultMemoryConfig();
+  const dream = {
+    ...base.dream,
+    l3: {
+      sections: base.dream.l3.sections.map((s) =>
+        s.kind === 'wiki_index' ? { ...s, heading: '专题索引' } : s,
+      ),
+    },
+  };
+  const item = makeItem({
+    id: 'itm_custom01',
+    page: 'nav',
+    title: '入口说明',
+    fields: { area: 'src', what: '模块' },
+  });
+  const items = [
+    item,
+    makeItem({ id: 'itm_custom02', page: 'nav', title: '另一入口', fields: { area: 'src/app', what: '应用' } }),
+    makeItem({ id: 'itm_custom03', page: 'convention', title: '流式写入约定', fields: { rule: '必须流式', scope: '导出' } }),
+    makeItem({ id: 'itm_custom04', page: 'pitfall', title: 'OOM 坑点', fields: { symptom: '大文件 OOM', cause: '整读', fix: '分块' } }),
+  ];
+  const catalog = [
+    { page: 'nav', title: '导航', description: '入口', fields: ['area', 'what'], count: 2 },
+    { page: 'convention', title: '约定', description: '规则', fields: ['rule', 'scope'], count: 1 },
+    { page: 'pitfall', title: '避坑', description: '坑', fields: ['symptom', 'cause', 'fix'], count: 1 },
+  ];
+
+  const { prompt } = buildDreamPrompt({
+    projectName: 'demo',
+    projectKey: 'p_demo',
+    activeItems: items,
+    invalidatedItems: [],
+    catalog,
+    pinnedMd: '',
+    previousMemoryMd: '',
+    dream,
+    disallowedWikiSlugs: ['nav', 'convention', 'pitfall'],
+  });
+  assert.match(prompt, /## 专题索引/);
+  assert.equal(prompt.includes('## L2 专题文档'), false);
+
+  const guarded = applyDreamGuards('# MEMORY\n- 正文', {
+    protectedHumanItems: [],
+    invalidatedItems: [],
+    activeWikiPages: [{ slug: 'ipc-daemon', title: 'IPC 守护进程' }],
+    wikiIndexHeading: '专题索引',
+    maxLines: 40,
+    maxChars: 4000,
+  });
+  assert.match(guarded.markdown, /## 专题索引\n- \.smemory\/wiki\/ipc-daemon\.md/);
+  assert.equal(guarded.markdown.includes('## L2 专题文档'), false);
+
+  const mock = new MockRunner();
+  const res = await mock.run({
+    purpose: 'dream_l3',
+    system: 's',
+    prompt: 'p',
+    outputSchema: {},
+    context: {
+      kind: 'dream',
+      projectName: 'demo',
+      projectKey: 'p_demo',
+      activeItems: items,
+      invalidatedItems: [],
+      catalog,
+      pinnedMd: '',
+      previousMemoryMd: '',
+      existingWikiPages: [],
+      sections: dream.l3.sections,
+      wikiIndexHeading: '专题索引',
+      maxLines: 120,
+      maxChars: 6000,
+      maxWikiPages: 6,
+      wikiMaxLines: 160,
+      wikiMaxChars: 8000,
+      disallowedWikiSlugs: ['nav', 'convention', 'pitfall'],
+    },
+  });
+  assert.match((res.json as any).memory_md, /## 专题索引/);
 });
 
 test('applyDreamGuards: preserves existing L2 wiki pointer section and protection=2 fallback on truncation', () => {

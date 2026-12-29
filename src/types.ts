@@ -16,7 +16,7 @@ export interface FieldDef {
   description?: string;
 }
 
-/** 一页 = 一种 memory 结构：做什么、有哪些业务字段、收录/不收录、信号、可选 prompt。 */
+/** 一页 = 一种 memory 结构：做什么、有哪些业务字段、收录/不收录、信号。 */
 export interface PageDef {
   id: string;
   title: string;
@@ -26,30 +26,42 @@ export interface PageDef {
   exclude?: string;
   /** regex source strings, matched against the Stage1 fact pack to decide whether this page runs (0-LLM gating). Empty/omitted = always run. */
   signals?: string[];
-  /** optional per-page prompt template override; supports {{placeholders}}. */
-  prompt?: string;
 }
 
 export interface MemoryConfigLimits {
-  title_max?: number;
-  field_max?: number;
+  title_max: number;
+  field_max: number;
+}
+
+export interface DreamSection {
+  /** Markdown heading text without the leading "## ". */
+  heading: string;
+  guidance: string;
+  /** Structural role; `wiki_index` marks the section that lists active L2 wiki pointers. */
+  kind?: 'wiki_index';
 }
 
 export interface DreamConfig {
-  /** Whether background auto-triggering is enabled (default true). */
-  enabled?: boolean;
-  /** Minimum revision delta since last dream before deposit auto-triggers (default 5, clamped [1, 100]). */
-  min_changes?: number;
-  /** Hard line budget for L3 MEMORY.md (default 120, clamped [30, 300]). */
-  max_lines?: number;
-  /** Hard character budget for L3 MEMORY.md (default 6000, clamped [1000, 20000]). */
-  max_chars?: number;
-  /** Maximum active L2 topic wiki pages under .smemory/wiki/ (default 6, clamped [0, 20]). */
-  max_wiki_pages?: number;
-  /** Hard line budget per L2 topic wiki page (default 160, clamped [30, 400]). */
-  wiki_max_lines?: number;
-  /** Hard character budget per L2 topic wiki page (default 8000, clamped [1000, 30000]). */
-  wiki_max_chars?: number;
+  enabled: boolean;
+  min_changes: number;
+  max_lines: number;
+  max_chars: number;
+  max_wiki_pages: number;
+  wiki_max_lines: number;
+  wiki_max_chars: number;
+  l3: {
+    sections: DreamSection[];
+  };
+  l2: {
+    guidance: string[];
+  };
+}
+
+export interface GenerationIssue {
+  level: 'error' | 'warning';
+  /** Dotted config path, e.g. `pages.nav.fields.what`. */
+  path: string;
+  message: string;
 }
 
 export interface WikiPageSummary {
@@ -69,15 +81,11 @@ export interface DreamWikiOpResult {
   content?: string;
 }
 
-/** `.smemory/config.json` (project-level generation config). */
+/** Resolved `.smemory/config.yaml` (project-level generation config); all defaults are concrete. */
 export interface MemoryConfig {
-  version?: number;
-  limits?: MemoryConfigLimits;
-  dream?: DreamConfig;
-  prompts?: {
-    extract?: string;
-    reconcile?: string;
-  };
+  version: 1;
+  limits: MemoryConfigLimits;
+  dream: DreamConfig;
   pages: PageDef[];
 }
 

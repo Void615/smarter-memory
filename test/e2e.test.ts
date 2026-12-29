@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
   applySandboxEnv,
   BIG_NOISE,
@@ -29,7 +30,7 @@ const hooksPath = path.join(sb.codexHome, 'hooks.json');
 const configPath = path.join(sb.codexHome, 'config.toml');
 const projectMemoryDir = path.join(sb.projectDir, '.smemory');
 const dbPath = path.join(projectMemoryDir, 'memory.db');
-const projectConfigPath = path.join(projectMemoryDir, 'config.json');
+const projectConfigPath = path.join(projectMemoryDir, 'config.yaml');
 
 const ORIGINAL_HOOKS = {
   description: 'user hooks that must survive install/uninstall',
@@ -146,7 +147,7 @@ test('E2E 01 install: registers only the SessionStart hook + MCP server incremen
   assert.equal((fs.readFileSync(configPath, 'utf8').match(/\[mcp_servers\.smarter-memory\]/g) ?? []).length, 1);
 });
 
-test('E2E 02 init: writes the 9-page preset into <project>/.smemory/config.json', () => {
+test('E2E 02 init: writes the 9-page preset into <project>/.smemory/config.yaml', () => {
   assert.equal(fs.existsSync(projectConfigPath), false);
   const r = runCliJson(sb, ['init']);
   assert.equal(r.created, true);
@@ -487,15 +488,14 @@ test('E2E 08 anti-rollback (invalidated): deposit cannot resurrect an invalidate
 });
 
 test('E2E 09 project config drives structure: new page with its own fields + custom prompt', async () => {
-  const raw = JSON.parse(fs.readFileSync(projectConfigPath, 'utf8'));
-  raw.pages.push({
-    id: 'decision',
+  const raw = parseYaml(fs.readFileSync(projectConfigPath, 'utf8')) as any;
+  raw.pages.decision = {
     title: '决策',
     description: '关键取舍',
-    fields: [{ name: 'choice', description: '选了什么' }, { name: 'why', description: '为什么' }],
+    fields: { choice: '选了什么', why: '为什么' },
     signals: ['决定'],
-  });
-  fs.writeFileSync(projectConfigPath, JSON.stringify(raw, null, 2));
+  };
+  fs.writeFileSync(projectConfigPath, stringifyYaml(raw, { lineWidth: 0 }));
 
   const pages = runCliJson(sb, ['pages']);
   assert.match(pages.config_source, /project/);

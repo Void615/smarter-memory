@@ -54,7 +54,7 @@ test('project-resolver: config derives project-scoped paths from cwd', () => {
   const cfg = getConfig({ cwd: path.join(repo, 'sub') });
   assert.equal(cfg.projectRoot, repo);
   assert.equal(cfg.projectDir, path.join(repo, '.smemory'));
-  assert.equal(cfg.configPath, path.join(repo, '.smemory', 'config.json'));
+  assert.equal(cfg.configPath, path.join(repo, '.smemory', 'config.yaml'));
   assert.equal(cfg.dbPath, path.join(repo, '.smemory', 'memory.db'));
   assert.equal(cfg.runtimeDir, path.join(repo, '.smemory', 'runtime'));
   assert.equal(cfg.spoolDir, path.join(repo, '.smemory', 'runtime', 'spool'));
