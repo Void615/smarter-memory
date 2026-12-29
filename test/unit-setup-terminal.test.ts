@@ -940,8 +940,8 @@ test('confirm summary lists each landing root, session counts, write locations a
     const confirmIndex = run.output.lastIndexOf('[6/7] 确认');
     assert.ok(confirmIndex >= 0);
     const confirmText = run.output.slice(confirmIndex);
-    assert.equal(confirmText.includes(`${rootA}/.smemory`), true);
-    assert.equal(confirmText.includes(`${rootB}/.smemory`), true);
+    assert.ok(confirmText.includes(path.join(rootA, '.smemory')));
+    assert.ok(confirmText.includes(path.join(rootB, '.smemory')));
     assert.doesNotMatch(confirmText, /写入同一个/);
     assert.match(confirmText, /分布写入 2 个落点/);
     assert.match(confirmText, /落点变更/);

@@ -274,12 +274,27 @@ export async function waitForDaemonDown(sb: Sandbox, timeoutMs = 4000): Promise<
 }
 
 export async function stopDaemon(sb: Sandbox): Promise<void> {
+  // The IPC endpoint closes before SQLite finishes checkpointing the WAL.
+  const pidFile = path.join(sb.projectDir, '.smemory', 'runtime', 'daemon.pid');
+  const pid = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) : 0;
   try {
     await rawRequest(sb.socketPath, 'shutdown', {}, 800);
   } catch {
     /* ignore */
   }
   await waitForDaemonDown(sb, 2500);
+  if (pid > 0 && pid !== process.pid) {
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`Sandbox daemon ${pid} did not exit after shutdown`);
+  }
 }
 
 // ------------------------------------------------------------ MCP client

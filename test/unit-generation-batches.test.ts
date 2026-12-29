@@ -165,8 +165,8 @@ test('partitionPacks: ordered greedy partition includes separator lengths and pr
 });
 
 test('generate dispatch: groups a cross-source selection by landing root and preserves source keys/boundaries', async () => {
-  const rootA = '/work/shop';
-  const rootB = '/work/other';
+  const rootA = canonicalPath('/work/shop');
+  const rootB = canonicalPath('/work/other');
   const codexA = sourceKeyFor('codex', rootA);
   const claudeA = sourceKeyFor('claude', rootA);
   const codexB = sourceKeyFor('codex', rootB);
