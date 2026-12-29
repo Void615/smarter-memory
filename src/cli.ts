@@ -12,7 +12,6 @@ import { runSetupCli, setupHelp } from './setup-cli';
 import { runSetupTerminal } from './setup-terminal';
 import { DreamResult, ItemRecord, SearchResult } from './types';
 import { atomicWriteFileSync, ensureDir, iso } from './util';
-import { runTui } from './tui/app';
 import { VERSION } from './version';
 
 interface Parsed {
@@ -87,9 +86,6 @@ Memory
   search <page> <query...> [--limit N] [--cwd DIR] [--json]   In-page recall (same as MCP memory_search)
   edit <item_id> [--title T] [--fields JSON] [--reason R] [--cwd DIR] [--json]   Edit an existing item (human edit, protection=2)
   clear [--cwd DIR] --yes                     Clear all memory for the current project
-
-Interactive
-  tui [--cwd DIR] [--reset-onboarding]        TUI: onboarding cold start, tree nav (pages/items + inline edit, deposits, status, ops)
 
 Control
   disable | enable                            Temporarily disable / re-enable the plugin
@@ -647,15 +643,6 @@ async function main(): Promise<void> {
       return;
     case 'daemon':
       await cmdDaemon(cfg, p);
-      return;
-    case 'tui':
-      process.exitCode = await runTui({
-        cfg,
-        cwd,
-        version: VERSION,
-        color: flagBool(p, 'no-color') ? false : undefined,
-        resetOnboarding: flagBool(p, 'reset-onboarding'),
-      });
       return;
     case 'version':
     case '--version':

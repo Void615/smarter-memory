@@ -4,7 +4,7 @@
 
 ## 1. 不可破坏的设计约束
 
-1. **项目内自洽**：配置、数据库、运行时产物都在 `<project>/.smemory/`；不写用户项目其它文件（不改 `.gitignore`、不写指令文件）。
+1. **项目内自洽**：配置、数据库、运行时产物都在 `<project>/.smemory/`；不写用户项目其它文件（仅在用户确认的接入流程中可选向 `.gitignore` 追加一次 `.smemory/` 规则，不写指令文件）。
 2. **惰性异步生成**：唯一钩子是 `SessionStart`，只入队捞取历史未沉淀会话、不输出上下文；失败一律 fail-open。
 3. **生成侧可配置，引擎不变量不可配置**：页/字段/规则/prompt 来自 config；守卫、状态机、溯源写死在引擎。
 4. **数据不可回滚**：agent / 人工编辑过（protection>0）的条目不被自动覆盖；invalidated 不复活。
@@ -19,7 +19,7 @@
 │ config.toml: [mcp_servers.smarter-memory] ──┐  │ memory.db     SQLite (items, revisions, sessions,     │
 └──────────────────────────────────────┘        │               jobs, projects, metrics, meta)          │
                                                 │ runtime/      daemon.pid · daemon.log · socket 派生    │
-CLI (dist/cli.js) / TUI ── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 SessionStart 落盘        │
+CLI (dist/cli.js) ──────── IPC (Socket/Pipe) ─┐      │ spool/        daemon 不可达时 SessionStart 落盘        │
                                           ├──► 单项目 daemon（懒启动 · 空闲 60s 退出）                    │
 MCP (dist/shell/mcp.js: memory_pages /    ┘      └──────────────────────────────────────────────────────┘
      memory_search / memory_add / memory_edit)
@@ -31,8 +31,9 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - **模型通道**（`src/llm/`）：`runnerFor(provider)` 复用现有 `CodexRunner` / `AgyRunner` / `ClaudeRunner`，或为 `{kind:"api"}` 构造 `ApiRunner` 直连 `<baseUrl>/chat/completions`（发送 `system`、`prompt` 与 `response_format.json_schema` 约束，映射 JSON、用量与耗时）。daemon 不缓存 runner，每个正式任务（bootstrap / dream / 后台 job）开始时通过 `selectProvider` / `resolveRunner` 重新读取用户级 `$SMARTER_MEMORY_HOME/config.yaml` 的 `provider`，配置更新下一任务生效；触发任务的宿主不决定模型通道。`SMARTER_MEMORY_LLM=mock` 保留为离线/测试通道，旧模式仅在没有用户配置时回退。`checkProvider` 只验证本机配置（api 的 URL/model/`keyEnv` 环境变量或本机 CLI/配置就绪），不发模型请求；`probeProvider` 才实际发起一次最小结构化调用。错误信息不回显密钥，配置无效时不自动切换通道。
 - **activation**（`src/activation.ts`）：来源激活策略与启用边界。`resolveActivation(settings, sourceKey)` 返回 `off`（未选中宿主、显式关闭、手动模式未见来源或无效配置）| `first`（自动模式首用）| `active`（显式 `on` 覆盖）；启用边界与一次性冷启标记按来源存于落点库 `meta['source_activation:<sourceKey>'] = {enabledAt, historyApplied}`（`clear_project` 一并清除）。`hook.js`（`src/shell/hook.ts`）：只触发 `SessionStart`（旧 `Stop` 静默忽略）；支持 `--harness codex|antigravity|claude` 与自动识别（仅用于协议适配，不切换模型）；在写 spool 或唤起 daemon 前按 `settings` 判定当前来源并保留 `harness`/`sourceKey` 到 `HookPayload`，`off` 时静默返回且不创建任何目录/spool/daemon；Codex 与 Claude Code 静默无输出，Antigravity 严格输出 `{}`（即使跳过/停用/内部调用）；daemon 不可达则写 `spool/<ts>-<pid>.json` 并 `spawnDaemon`。daemon 的 `handleHook` / `drainSpool` 重放按当前设置重新判定来源范围；自动 catch-up 仅选择同落点已启用来源、按来源限定 `sessionKey` 排除当前会话，首启来源套用一次冷启策略后按 `enabledAt` 做增量（边界后新增内容）。`mcp.js` 对未初始化项目只读返回空目录/空结果，不启动 daemon 或创建 `.smemory/`；`doctor` 不写入任何项目目录。
 - **mcp.js**（`src/shell/mcp.ts`）：stdio JSON-RPC（`initialize / ping / tools/list / tools/call`），`initialize` 返回共享的 `RECALL_INSTRUCTIONS`；暴露 4 个工具；进程 cwd 即项目目录。
-- **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init/tui（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）。
-- **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC、job worker、spool 回放、空闲退出、onboarding 状态。
+- **cli.js**（`src/cli.ts`）：薄客户端 + 多宿主安装器/doctor/init（支持 `--target codex|antigravity|claude|all|auto`、`--gemini-home`、`--claude-home`、`--no-agents-md`）；裸命令走 `setup-terminal`，`setup <subcommand>` 走 `setup-cli`。
+- **setup / terminal / trial**（`src/setup.ts`、`src/setup-cli.ts`、`src/setup-terminal.ts`、`src/trial.ts`）：统一的选项、只读状态、计划预览、单次试用与确认应用，供裸命令、CLI JSON 与单一 Skill 共用；预览与取消零写入零模型调用，试用仅做一次提取且保留正式进度。
+- **daemon**（`src/daemon/server.ts`）：单项目（`cfg.projectRoot`）守护进程；负责 RPC（含来源限定的 `generate` / `bootstrap` / `recent_jobs` / `memory_*`）、job worker、spool 回放与空闲退出。
 - **installer**（`src/installer.ts`）：按 `target` 委派 `codexAdapter`（`~/.codex/hooks.json` 仅 SessionStart、`config.toml` MCP 托管块、`~/.codex/AGENTS.md` 浅召回块、`~/.agents/skills/smarter-memory/{SKILL.md,references/*.md}` 单一 Skill 且 manifest 逐文件记录）、`antigravityAdapter`（`~/.gemini/config/plugins/smarter-memory/` 原生 plugin 目录）和/或 `claudeAdapter`（`~/.claude/skills/smarter-memory/` skills-directory plugin + `~/.claude/CLAUDE.md` 浅召回块）；统一写入 `~/.smarter-memory/install-manifest.json` 精确还原。
 
 ## 3. 进程与文件模型
@@ -53,9 +54,9 @@ MCP (dist/shell/mcp.js: memory_pages /    ┘      └────────�
 - `sessions`：已沉淀会话进度，主键 `session_key`，并保留 `session_id`、`source_key`、`project_key`、`transcript_hash`（幂等）、`deposit_count`。
 - `jobs`：生成与整合任务队列（kind=`deposit` / `dream`；queued/running/done/failed；payload 含参数与 result 摘要）。
 - `projects`：`project_key/name/roots`。
-- `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|dream|job_error|mutation|onboarding|clear_project`）+ tokens/latency/detail。
-- `meta`：`schema_version`、`onboarding_*`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_wiki_hash / dream_last_summary`）、`source_activation:<sourceKey>`（`{enabledAt, historyApplied}`，按来源记录启用边界与一次性历史策略状态）。
-- **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 3：v2→v3 把旧 `sessions` 改名为 `legacy_v2_sessions` 并从空进度重建（旧键无法可靠映射来源），`revisions` 增加 `session_keys`（旧行默认 `[]`，保留原 `session_id`，不归因宿主），items/projects/metrics/jobs 保留；更早版本（v1）把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files/sessions/jobs）后按 v3 新建，v1 数据不自动转换。升级后旧会话会按既有守卫重新评估一次。
+- `metrics`：`kind`（`llm_call|hook|search|deposit|deposit_skipped|dream|job_error|mutation|clear_project`）+ tokens/latency/detail。
+- `meta`：`schema_version`、`dream_last_*`（`dream_last_run_at / dream_last_revision_id / dream_last_pinned_hash / dream_last_wiki_hash / dream_last_summary`）、`source_activation:<sourceKey>`（`{enabledAt, historyApplied}`，按来源记录启用边界与一次性历史策略状态）。
+- **迁移**：打开库时若 `meta.schema_version` 存在且 ≠ 3：v2→v3 把旧 `sessions` 改名为 `legacy_v2_sessions` 并从空进度重建（旧键无法可靠映射来源），`revisions` 增加 `session_keys`（旧行默认 `[]`，保留原 `session_id`，不归因宿主），items/projects/metrics/jobs 保留；更早版本（v1）把旧表重命名为 `legacy_v<N>_<table>`（items/revisions/pushes/md_files/sessions/jobs）后按 v3 新建，v1 数据不自动转换。升级后旧会话会按既有守卫重新评估一次；已下线的旧引导完成标记 `meta.onboarding_*` 在每次打开数据库时清理。
 
 ## 5. 生成链路（L1）
 
@@ -145,15 +146,17 @@ MockRunner 从 prompt 的 `PAGE:`、`# 字段` 列表、`<<<FACT_PACK>>>` 中按
 4. **召回 0-LLM**：页目录与页内词法检索零调用。
 5. **幂等**：已沉淀 session（同一 transcript hash）不再调用 LLM。
 
-## 10. TUI
+## 10. 统一接入、终端状态与诊断
 
-`src/tui/*`：纯函数渲染（`render.ts`，`renderScreen(state, cols, rows)`）+ 选择器（`selectors.ts`：`buildNavRows` / `navIndexFor` / `visibleItems` / `pageCounts`）+ 状态机（`app.ts`）+ 类型（`types.ts`）。主界面为左导航树 + 右内容双栏，四个入口：记忆（页头 = 全部跨页总览 + 9 页目录）、生成记录（`recent_jobs` RPC 的 job 列表与逐页 trace）、状态（daemon / 本地 Codex provider / doctor / 计量）、运维（`init_config / install / reonboard / clear / toggle_disable`）。所有数据走 daemon RPC；详情内联编辑（`memory_edit`，`actor=human` → protection 2）、`/` 检索（页内 `memory_search`；「全部」下逐页检索合并按 score 排序标「跨页汇总」）、`a` 含作废。单一键位模型：`↑↓` / `Enter` / `Esc` / `Tab` / `?` / `r` / `q`，编辑态另用 `Ctrl+S`。视觉为反色 + 语义色 + 文本标记，`NO_COLOR` 降级。非 TTY 直接退出 1。详见 [tui.md](./tui.md)。
+- **共享流程**（`src/setup.ts`）：`buildSetupOptions` / `inspectSetup` / `checkSetup` / `planSetup` / `trialSetup` / `applySetup` 构成唯一产品契约；`src/setup-cli.ts` 提供 `setup options|inspect|check|plan|trial|apply --json`（stdin 草稿或确认计划，帮助与只读命令零写入），`src/setup-terminal.ts` 实现裸命令七阶段行式问答与再次运行的一屏状态，`src/trial.ts` 复用单页提取做单次试用。`src/cli.ts` 只做路由。
+- **授权与安全**：预览只读本地元信息，不写文件、不调用模型；`trial` 需显式确认且仅一次提取、不跑 reconcile/Dreaming、不写正式进度；`apply` 需确认计划并重新校验 Provider/配置/安装路径，取消或计划过期不写入。旧 `onboarding_*` RPC、状态字段与全屏入口已移除，旧完成标记在打开数据库时清理。
+- **日常诊断**：裸命令非 TTY 时只输出引导说明或一屏状态（不读 stdin、不写文件）；状态展示宿主/来源、共用模型、最近一次生成（`recent_jobs`）、计量与修复入口，区分空闲、失败与未验证。`doctor` 复用同一组适配器检查且不写项目目录；`status --json` 提供结构化状态。
 
 ## 11. 评测与可观测
 
 - `metrics` 表按 kind 汇总（`llm_calls/tokens/hooks/hook_hits/searches/deposits/deposit_skipped/job_errors/mutations`，`by_kind.dream` 记录 L3 Dreaming；`markdown_human_edits` 恒 0 兼容旧口径）。`llm_call` detail 记录 `purpose/channel/model` 与可选缓存/推理 token；API 响应缺失 `usage` 时 token 列为 0 占位并标 `usage_unknown: true`，runner 结果保持 `input_tokens/output_tokens: null`（未知），不冒充实测 0。
-- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm`（`mode`、`provider` 及生效选择 `configured_provider`：`source/kind`、api 的 `model/baseUrl/keyEnv/keyConfigured`，不含密钥值）、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）、`onboarding`。
-- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）、`sessions[]`（逐会话结果）、`batches[]`（批次状态与用量）、`usage/duration_ms/errors/source_keys/dream` 以及手动 `dream` 的行数/字符数/护栏警告摘要；`recent_jobs` 额外返回 `trigger/source_keys/duration_ms/usage/skipped/errors`，e2e/TUI/评测按这些字段读取结果。
+- `status --json` 暴露 `project.counts`（按页 active/invalidated）、`catalog`、`config_source`、`totals`、`metrics`、`llm`（`mode`、`provider` 及生效选择 `configured_provider`：`source/kind`、api 的 `model/baseUrl/keyEnv/keyConfigured`，不含密钥值）、`dream`（`auto_enabled` / `memory_md_exists` / `pinned_md_exists` / `wiki_pages` / `last_run_at` / `last_revision_id` / `last_summary`）。
+- `jobs.payload.result` 记录每次沉淀的 `pages[]`（signal/applied/guards）、`sessions[]`（逐会话结果）、`batches[]`（批次状态与用量）、`usage/duration_ms/errors/source_keys/dream` 以及手动 `dream` 的行数/字符数/护栏警告摘要；`recent_jobs` 额外返回 `trigger/source_keys/duration_ms/usage/skipped/errors`，终端状态、e2e 与评测按这些字段读取结果。
 - 评测基础设施 `eval/` 见 [evaluation.md](./evaluation.md) 与 [eval/README.md](../eval/README.md)。
 
 ## 12. L2 / L3 Dreaming（`src/dream/`，Phase 1–2）

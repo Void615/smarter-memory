@@ -118,7 +118,7 @@ export function isAgyRunnable(agyBin: string): boolean {
 /**
  * LLM runner backed by the local Antigravity CLI (`agy -p --output-format json --json-schema ...`).
  * Sends SMARTER_MEMORY_INTERNAL=1 in env and prefixes the prompt with INTERNAL_PROMPT_MARKER
- * so Stop hooks and session discovery ignore internal generation calls.
+ * so hooks and session discovery ignore internal generation calls.
  */
 export class AgyRunner implements LLMRunner {
   name = 'agy';

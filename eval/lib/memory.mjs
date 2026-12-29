@@ -264,7 +264,7 @@ export async function readRecentMemoryJobs(seqEnv, cfg, { limit = 10, timeoutMs 
   }
 }
 
-/** Wait until the Smarter Memory daemon finished its queued extraction jobs (Stop hook deposits are async). */
+/** Wait until the Smarter Memory daemon finished its queued extraction jobs (SessionStart catch-up deposits are async). */
 export async function drainMemory(seqEnv, cfg, { timeoutMs = cfg.memory?.drain_timeout_ms || 120000, log = () => {} } = {}) {
   if (!seqEnv?.memoryHome) return null;
   const deadline = Date.now() + timeoutMs;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smarter Memory v0.2 — 离线 5 分钟体验（MockRunner，不调用 Codex / 网络 / 真实 ~/.codex）
+# Smarter Memory — 离线 5 分钟体验（MockRunner，不调用 Codex / 网络 / 真实 ~/.codex）
 # 用法：bash scripts/demo.sh
 # 保留临时目录以便检查：KEEP=1 bash scripts/demo.sh
 set -euo pipefail
@@ -45,8 +45,23 @@ cat > "$SMARTER_MEMORY_CODEX_HOME/sessions/rollout-demo.jsonl" <<EOF
 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"定位到问题：boot() 当前返回 1，测试期望 2。决定：启动入口保持 src/boot.ts，下周继续改返回值和测试。涉及文件: src/boot.ts test/boot.test.ts"}]}}
 EOF
 
-step "1/8  install —— 只注册 1 个 SessionStart Hook 与 MCP server（写入临时 Codex 目录）"
+step "1/8  install —— 注册 1 个 SessionStart Hook、MCP server 与单一 Skill（写入临时 Codex 目录）"
 node "$CLI" install --cwd "$PROJECT"
+if node "$CLI" help | grep -qE '\btui\b'; then
+  echo "✗ help 仍包含已下线的 tui 入口" >&2
+  exit 1
+fi
+for ref in onboarding configuration memory troubleshooting; do
+  if [[ ! -f "$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory/references/$ref.md" ]]; then
+    echo "✗ 缺少 Skill 资料：references/$ref.md" >&2
+    exit 1
+  fi
+done
+if [[ -e "$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory-ops" ]]; then
+  echo "✗ 仍存在旧 smarter-memory-ops Skill" >&2
+  exit 1
+fi
+echo "→ 单一 Skill 资料齐全（references: onboarding, configuration, memory, troubleshooting）"
 
 step "2/8  init + doctor —— 在项目内写 .smemory/config.yaml（9 页预设），并做环境自检"
 node "$CLI" init --cwd "$PROJECT"
@@ -86,5 +101,10 @@ step "8/8  uninstall —— 精确还原 hooks.json / config.toml，记忆与配
 node "$CLI" uninstall --cwd "$PROJECT"
 echo "  hooks.json 内容已还原 → $(ls "$SMARTER_MEMORY_CODEX_HOME")"
 echo "  记忆数据保留在 → $PROJECT/.smemory"
+if [[ -e "$SMARTER_MEMORY_AGENTS_HOME/skills/smarter-memory" ]]; then
+  echo "✗ 卸载后仍残留受管 Skill" >&2
+  exit 1
+fi
+echo "  受管 Skill 已移除"
 
-printf '\n\033[1m✔ 演示结束。\033[0m 下一步：docs/quickstart.md「路径 B」接入真实 Codex，或 docs/product.md 了解产品口径。\n'
+printf '\n\033[1m✔ 演示结束。\033[0m 下一步：在项目目录运行 smarter-memory 完成行式引导，或看 docs/quickstart.md「路径 B / C」。\n'

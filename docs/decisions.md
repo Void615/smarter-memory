@@ -219,7 +219,7 @@
 
 ---
 
-## D27 · 统一接入，分离会话来源和记忆落点（2026-12-29 定稿，待实现）
+## D27 · 统一接入，分离会话来源和记忆落点（2026-12-29 定稿，T01–T14 已交付）
 
 **背景**　同一目录可被不同宿主打开。用目录统一筛会话会丢失来源边界，按最先启动 daemon 的宿主选择生成通道又会让用户难以判断消耗哪个账户的额度。
 
@@ -229,7 +229,7 @@
 
 **替代方案**　保留 TUI 与双 Skill 将继续维护两套入口。按目录分组或按宿主分库各自丢失独立来源或共享知识的能力。
 
-**Supersedes（交付后生效）**　D14、D22 的 TUI 引导，D21 的双 Skill，D13 的单一路径，D19 的仅编辑限制和 D20 中不改 Git 忽略规则的部分。保留 D26 的项目 YAML。详见[产品设计](superpowers/specs/2026-12-29-onboarding-design.md)和[任务索引](superpowers/plans/2026-12-29-onboarding.md)。
+**Supersedes（已生效）**　D14、D22 的 TUI 引导，D21 的双 Skill，D13 的单一路径，D19 的仅编辑限制和 D20 中不改 Git 忽略规则的部分。保留 D26 的项目 YAML。旧 TUI 代码、`onboarding_*` RPC 与 `meta.onboarding_*` 完成标记已移除，`recent_jobs` 保留给终端状态与历史；无法可靠映射来源的 v2 会话进度会在升级时重建并保留条目与修订。详见[产品设计](superpowers/specs/2026-12-29-onboarding-design.md)和[任务索引](superpowers/plans/2026-12-29-onboarding.md)。
 
 ## 已知限制（非决策，是当前边界）
 
@@ -245,7 +245,6 @@
 | `SMARTER_MEMORY_DEBUG` 未接线 | 无 debug 日志级别 | 预留 |
 | `auto` 探测顺序 | 依次探测 `codex` → `agy`（均不可用时回退 `codex` 报错） | 不自动回退 `mock` |
 | M4 评测依赖外部条件 | 真实 LLM 实跑/官方 Docker 判分需用户本地 Codex 配置、Docker 与 swebench 包 | 见 eval/README.md；3×3 矩阵仍由多次 run + report 对比 |
-| TUI 仅终端 | 无鼠标/Web；窗口需 ≥50×14（建议 80×24） | 见 tui.md |
 
 ## 未决问题（Open Questions）
 

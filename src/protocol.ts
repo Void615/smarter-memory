@@ -75,7 +75,6 @@ export type StatusResult = {
     configured_provider?: ConfiguredProviderStatus;
   };
   dream?: DreamStatus;
-  onboarding?: OnboardingStatus;
 };
 
 export interface ConfiguredProviderStatus {
@@ -97,35 +96,6 @@ export interface DreamStatus {
   last_run_at: string | null;
   last_revision_id: number | null;
   last_summary: string | null;
-}
-
-export interface OnboardingStatus {
-  completed: boolean;
-  version: string;
-  completed_at: string | null;
-  project_key: string | null;
-  summary: Record<string, unknown> | null;
-  current_project?: {
-    project_key: string;
-    name: string;
-    counts: Record<string, { active: number; invalidated: number }>;
-    total_active: number;
-    total_invalidated: number;
-  };
-}
-
-export interface OnboardingPlan {
-  project: { project_key: string; name: string; roots: string[] };
-  sessions: Array<{
-    session_id: string;
-    cwd: string | null;
-    transcript_path: string;
-    recency: number | null;
-    already_deposited: boolean;
-  }>;
-  existing_active: number;
-  existing_invalidated: number;
-  k: number;
 }
 
 export type BootstrapResult = DepositSummary & { project: { project_key: string; name: string } };

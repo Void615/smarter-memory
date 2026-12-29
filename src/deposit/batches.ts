@@ -395,7 +395,7 @@ export interface JobResultFromSummaryOptions {
   selectionSkipped?: SelectionSkippedEcho[];
 }
 
-/** Build the persisted `jobs.payload.result` payload (legacy TUI fields + batch/session detail). */
+/** Build the persisted `jobs.payload.result` payload (CLI fields + batch/session detail). */
 export function buildJobResultFromSummary(
   summary: DepositSummary,
   opts: JobResultFromSummaryOptions,

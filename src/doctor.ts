@@ -210,7 +210,7 @@ export function collectHostReadiness(
   });
 }
 
-/** Collect environment & harness checks shared by `smarter-memory doctor` and the TUI onboarding. */
+/** Collect environment & harness checks shared by `smarter-memory doctor` and the setup workflow. */
 export async function collectDoctorChecks(cfg: AppConfig, opts: DoctorOptions = {}): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   const major = Number(process.versions.node.split('.')[0]);

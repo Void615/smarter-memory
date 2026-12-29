@@ -5,6 +5,7 @@
 ## [Unreleased]
 
 ### Added
+- **统一接入与会话生成的完整交付（T01–T14）**：裸命令 `smarter-memory` 首次七阶段行式引导与再次运行一屏状态、`setup options|inspect|check|plan|trial|apply --json` 共享机器接口、单次试用、直接 OpenAI Compatible API、来源限定进度与修订、模块级授权与可选 Git 忽略、`memory_add` 主动记忆；新增联合验收覆盖双宿主同落点与同 ID、5+3 预览、试用、跨宿主纠偏、跳过旧历史、关闭来源、自动/手动新项目与卸载还原；`npm test` 187/187（29 个单测文件 171 项 + E2E 16 步）。
 - **单一 Agent Skill 与仓库安装入口**：合并为单入口 `skills/smarter-memory/SKILL.md`（分流至 `references/onboarding.md`、`configuration.md`、`memory.md`、`troubleshooting.md`）并移除旧 `smarter-memory-ops` 源目录；Skill 通过 `smarter-memory setup options/inspect/check/plan/trial/apply --json` 与终端共用模型、来源、计划、确认与取消语义，委托授权后才应用变更；三宿主安装完整嵌套资料，manifest 逐文件记录且保留独立安装与用户修改的文件；README 提供 Skill 目录链接与可复制安装委托语。
 - **主动记忆 `memory_add`**：新增第四个 MCP 工具与 daemon RPC `memory_add({page, title, fields, reason?, cwd?})`，按目标页校验标题与声明字段并复用 `limits` 与 `create` 修订；新条目固定 `protection=1`、`source=agent`，其他宿主可立即查询，自动沉淀不能同名合并、更新或作废；同页同名（含已作废）返回 `conflict` 与已有 ID，不隐式覆盖或复活。同步更新召回指引、双 Skill 与文档；`npm test` 108/108。
 - **Claude Code 适配器（`src/adapters/claude.ts`）**：安装为 skills-directory plugin 目录 `~/.claude/skills/smarter-memory/`（`.claude-plugin/plugin.json`、`hooks/hooks.json`（静默 `SessionStart`）、`.mcp.json`、带 `references/` 的单一 Skill），自动加载、删目录即卸载；另向 `~/.claude/CLAUDE.md` 写入可逆浅召回托管块；`uninstall` 按 manifest 哈希只删未修改文件。
@@ -21,6 +22,7 @@
 
 ### Removed
 - 移除 `PageDef.prompt`、`MemoryConfig.prompts`（`extract` / `reconcile` 覆盖）与旧 `config.json` 读取路径；移除旧 `skills/smarter-memory-ops/` 源目录（内容合并进 `skills/smarter-memory/references/`）。
+- **下线旧全屏 TUI（breaking）**：删除 `src/tui/`、`test/unit-tui.test.ts`、`docs/tui.md`、`smarter-memory tui` 子命令、`onboarding_status/plan/complete/reset` RPC、`StatusResult.onboarding`，并在打开数据库时清理旧 `meta.onboarding_*` 标记；保留 `recent_jobs` 与通用生成能力，旧 TUI 中的业务场景迁移至 CLI / `setup` / RPC 联合验收。同步 `scripts/demo.sh`、`eval/`、包说明与文档索引。
 
 ## [0.1.0-alpha.2] - 2026-12-26
 

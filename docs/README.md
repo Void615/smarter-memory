@@ -8,11 +8,10 @@
 | 你想…… | 看这篇 | 读完能得到 |
 | --- | --- | --- |
 | 3 分钟看懂这个产品是什么、主打什么、分层思想是什么 | [README](../README.md) → [PRD.md](../PRD.md) | 一句话定位、核心主打、L0–L3 分层记忆模型、已落地与规划边界 |
-| 查看下一版已定稿的接入流程 | [统一接入设计](superpowers/specs/2026-12-29-onboarding-design.md) | CLI 与 Skill 的共同流程、授权、试用、生成范围、主动记忆 |
-| 领取独立开发任务 | [任务索引](superpowers/plans/2026-12-29-onboarding.md) | 14 张任务卡，含前置依赖、代码范围、交接接口和定向验收 |
+| 查看统一接入设计与交付范围 | [统一接入设计](superpowers/specs/2026-12-29-onboarding-design.md) | CLI 与 Skill 的共同流程、授权、试用、生成范围、主动记忆（T01–T14 已交付） |
+| 查看任务分工与验收结果 | [任务索引](superpowers/plans/2026-12-29-onboarding.md) | 14 张任务卡（T01–T14 已完成），含前置依赖、代码范围、交接接口和定向验收 |
 | 快速核对产品口径与表述红线 | [product.md](./product.md) | 9 页预设、F1–F7 特征、术语表、边界与表述红线 |
 | 马上把它跑起来（Codex / Antigravity / Claude Code / 离线 demo） | [quickstart.md](./quickstart.md) | 离线 demo、接入真实 Codex / Antigravity 与排障/卸载清单 |
-| 用 TUI 第一次引导、管理和检索记忆 | [tui.md](./tui.md) | 四步一次性引导冷启、左树右内容四入口、统一键位、行内编辑 |
 | 了解高层技术架构与 L2/L3 Dreaming 蓝图 | [TECH_SPEC.md](../TECH_SPEC.md) | 多宿主/跨平台架构、L1 底座与 L2/L3 Dreaming 设计方案 |
 | 改代码前搞懂内部怎么跑 | [architecture.md](./architecture.md) | 组件图、进程模型、生成/召回/反馈链路、守卫与成本杠杆 |
 | 查命令 / 环境变量 / Hook / MCP / SQLite 字段 | [contracts.md](./contracts.md) | CLI、Hook、MCP、Daemon RPC、config.yaml、schema、env 全表 |
@@ -25,6 +24,7 @@
 
 | 日期 | 结论 |
 | --- | --- |
+| 2026-12-29 | **T14 下线旧全屏入口与端到端验收**：交付统一接入（裸命令行式引导、单一 Skill、`setup` 机器接口、直接 API、`memory_add`）并移除旧 TUI、旧引导 RPC 与完成标记；重写/同步 `README.md`、`PRD.md`、`TECH_SPEC.md` 与 `docs/{product,architecture,contracts,quickstart,maintenance,README}.md`；测试数字：`npm test` 187 项（29 个单测文件 171 项 + E2E 16 步）、`eval:test` 35 项、`eval:smoke` 13 项。 |
 | 2026-12-27 | **分层记忆口径与 `0.1.0-alpha.2` 全量对齐**：重写根目录 [PRD.md](../PRD.md)、[TECH_SPEC.md](../TECH_SPEC.md)、[README.md](../README.md)，同步 [product.md](./product.md) / [contracts.md](./contracts.md) / [maintenance.md](./maintenance.md) / [decisions.md](./decisions.md) / 本文件。引入 **L0–L3 分层记忆模型**（明确 L1 SQLite 已落地 vs L2/L3 Markdown & Dreaming 规划分工与 L1 护栏）；重排主打功能（跨宿主共享、分层架构、配置驱动 L1、零注入 0-LLM 召回与浅引导、防回滚溯源、跨平台零密钥）；修复 README 中 npm 状态、AGENTS.md 口径、架构图错位与测试数自相矛盾。测试数字：`npm test` 58 项（11 个单测文件 43 项 + E2E 15 步）、`eval:test` 35 项、`eval:smoke` 13 项。 |
 | 2026-12-26 | **v0.2.2 TUI 重做**：左导航树 + 右内容（记忆 / 生成记录 / 状态 / 运维），统一键位、行内编辑、`/` 页内与跨页检索，daemon 新增 `recent_jobs`；`docs/tui.md` 重写，decisions 追加 D22。测试数字：`npm test` 44、`eval:test` 35、`eval:smoke` 13。 |
 | 2026-12-26 | **v0.2.1 双 skill**：Skill 拆为使用（`smarter-memory`）与运维（`smarter-memory-ops`）两个，安装器/manifest/doctor/测试同步，decisions 追加 D21，CHANGELOG 记 0.2.1。测试数字：`npm test` 42、`eval:test` 35、`eval:smoke` 13。 |
