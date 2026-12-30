@@ -550,6 +550,7 @@ test('joint acceptance: two hosts share one shop landing, agree on 5+3 preview, 
       coldStart: { mode: 'recent', limit: 5 },
       ignoreGit: true,
       overrides: {},
+      dreaming: false,
     };
     const currentSession = { sourceKey: codexKey, sessionId: 'current-1' };
 
@@ -565,6 +566,7 @@ test('joint acceptance: two hosts share one shop landing, agree on 5+3 preview, 
         '', // understand
         '3', // default all -> keep codex + claude
         '', // continue
+        '', // automatic Dreaming: default off
         '4', // provider: api
         stub.baseUrl,
         'chosen',
@@ -630,6 +632,7 @@ test('joint acceptance: two hosts share one shop landing, agree on 5+3 preview, 
     assert.deepEqual(termGit, gitChanges);
     assert.equal(cliPlan.confirmation.model_calls, 0);
     assert.equal(terminalPlan.confirmation.model_calls, 0);
+    assert.deepEqual(terminalPlan.targets, cliPlan.targets);
     assert.equal(stub.requests.length, 0, 'preview makes zero model calls');
     assert.deepEqual(diffPaths(beforePreview, snapshotTree(sb.root)), [], 'preview writes nothing');
     const inspectDraft = inspectSetup(cfg, { draft });

@@ -24,7 +24,7 @@ import { planInstall, applyInstall, type InstallPlan } from './installer';
 import { checkProvider, runnerFor, safeUrlLabel } from './llm';
 import { MockRunner } from './llm/mock-runner';
 import type { LLMRunner } from './llm/runner';
-import { ensureProjectConfig, loadMemoryConfig, memoryConfigPath } from './memory-config';
+import { applyProjectDreaming, loadMemoryConfig, memoryConfigPath, type MemoryConfigLoadResult } from './memory-config';
 import type {
   HostReadiness,
   SetupAgentView,
@@ -235,6 +235,7 @@ export function normalizeSetupDraft(raw: unknown, base?: SetupDraft | null): Nor
     overrides: { ...fallback.overrides },
   };
   if (fallback.provider !== undefined) out.provider = clone(fallback.provider);
+  if (fallback.dreaming !== undefined) out.dreaming = fallback.dreaming;
   if (raw === undefined || raw === null) return { draft: out, providerFromInput: false };
   if (!isRecord(raw)) throw new SetupError('INVALID_DRAFT', 'draft must be a JSON object', 'draft');
   let providerError: string | undefined;
@@ -258,6 +259,10 @@ export function normalizeSetupDraft(raw: unknown, base?: SetupDraft | null): Nor
     }
     if (Object.prototype.hasOwnProperty.call(raw, 'overrides')) {
       out.overrides = normalizeOverrides(raw.overrides, {});
+    }
+    if (raw.dreaming !== undefined) {
+      if (typeof raw.dreaming !== 'boolean') throw new Error('dreaming must be a boolean');
+      out.dreaming = raw.dreaming;
     }
     if (Object.prototype.hasOwnProperty.call(raw, 'provider')) {
       providerFromInput = true;
@@ -951,7 +956,7 @@ function buildStatusView(cfg: AppConfig, ctx: DraftContext): SetupStatusView {
   };
 }
 
-function hostFiles(cfg: AppConfig): Record<HarnessId, Record<keyof HarnessModules, string[]>> {
+function hostFiles(cfg: AppConfig): Record<HarnessId, Record<Exclude<keyof HarnessModules, 'dreaming'>, string[]>> {
   const claudePlugin = claudePluginDir(cfg.claudeHome);
   const agyPlugin = antigravityPluginDir(cfg.geminiHome);
   const skillRels = skillBundleRelPaths('smarter-memory');
@@ -960,21 +965,18 @@ function hostFiles(cfg: AppConfig): Record<HarnessId, Record<keyof HarnessModule
       guidance: [path.join(cfg.codexHome, 'AGENTS.md')],
       mcp: [path.join(cfg.codexHome, 'config.toml')],
       hook: [path.join(cfg.codexHome, 'hooks.json')],
-      dreaming: [],
       skill: skillRels.map((rel) => skillTargetPath(cfg, {}, 'smarter-memory', rel)),
     },
     claude: {
       guidance: [path.join(cfg.claudeHome, 'CLAUDE.md')],
       mcp: [path.join(claudePlugin, '.mcp.json')],
       hook: [path.join(claudePlugin, 'hooks', 'hooks.json')],
-      dreaming: [],
       skill: skillRels.map((rel) => path.join(claudePlugin, 'skills', 'smarter-memory', rel)),
     },
     antigravity: {
       guidance: [path.join(agyPlugin, 'rules', 'AGENTS.md')],
       mcp: [path.join(agyPlugin, 'mcp_config.json')],
       hook: [path.join(agyPlugin, 'hooks.json')],
-      dreaming: [],
       skill: skillRels.map((rel) => path.join(agyPlugin, 'skills', 'smarter-memory', rel)),
     },
   };
@@ -994,8 +996,8 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       id: 'sources',
       order: 2,
       title: '选择来源',
-      description: '选择要读取历史的宿主和项目；无会话的新项目也可以直接配置，不按启动目录筛选。',
-      decisions: ['sources', 'projects', 'sessions'],
+      description: '选择宿主和项目，再为本次所选项目统一设置自动 Dreaming；无会话的新项目也可以直接配置。',
+      decisions: ['sources', 'projects', 'sessions', 'dreaming'],
     },
     {
       id: 'provider',
@@ -1008,7 +1010,7 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       id: 'authorization',
       order: 4,
       title: '授权',
-      description: '按宿主选择要写入的使用指引、MCP、SessionStart Hook、自动 Dreaming、Skill，以及是否写入 Git 忽略规则；关闭的模块不改动对应文件。',
+      description: '按宿主选择要写入的使用指引、MCP、SessionStart Hook、Skill，以及是否写入 Git 忽略规则；关闭的模块不改动对应文件。',
       decisions: ['modules', 'ignoreGit'],
     },
     {
@@ -1075,19 +1077,6 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       },
     },
     {
-      id: 'dreaming',
-      label: '自动 Dreaming',
-      description: '按需生成项目概览与专题',
-      impact: '生成完成后满足阈值时复用同一模型更新 L2 wiki 与 L3 MEMORY.md。',
-      disabled_behavior: '保留已有文档，可手动触发；项目 YAML 关闭自动整理时也不自动运行。',
-      default: true,
-      host_files: {
-        codex: files.codex.dreaming,
-        claude: files.claude.dreaming,
-        antigravity: files.antigravity.dreaming,
-      },
-    },
-    {
       id: 'skill',
       label: 'Skill',
       description: '教 Agent 使用同一套记忆流程',
@@ -1110,6 +1099,11 @@ export function buildSetupOptions(cfg: AppConfig): SetupOptions {
       { id: 'antigravity', label: HOST_LABELS.antigravity, description: '从本机 Antigravity 会话与项目中读取来源' },
     ],
     modules,
+    dreaming: {
+      default: false,
+      description: '开启后满足条件时会额外调用模型，更新项目概览和专题。',
+      disabled_behavior: '继续整理与检索项目记忆，保留已有概览和专题，可手动运行 Dreaming。',
+    },
     cold_start: {
       modes: [
         { mode: 'recent', label: '最近 N 个', description: '每个项目取窗口内最近 N 个合格会话，不足不补旧记录', default_limit: COLD_LIMIT_DEFAULT },
@@ -1416,22 +1410,21 @@ function buildUsagePlan(
   draft: SetupDraft,
   projectKey: string,
   selected: SetupSelectionSession[],
-  config: ReturnType<typeof loadMemoryConfig>,
   rootBySource: Record<string, string>,
-  targetGroups: PlanTargetGroup[],
+  targets: SetupPlanTarget[],
 ): SetupUsagePlan {
   const model = modelLabelFor(cfg, draft);
   const samples: UsageSample[] = [];
-  if (targetGroups.length > 0) {
-    for (const group of targetGroups) {
-      const rootCfg = cfgForRoot(cfg, group.root);
-      samples.push(...collectUsageSamples(rootCfg, projectKeyForRoot(group.root)));
+  if (targets.length > 0) {
+    for (const target of targets) {
+      const rootCfg = cfgForRoot(cfg, target.root);
+      samples.push(...collectUsageSamples(rootCfg, target.project_key));
     }
   } else {
     samples.push(...collectUsageSamples(cfg, projectKey));
   }
   const estimate = estimateUsage(samples, selected.length, { model: model ?? null });
-  const autoDream = Boolean(cfg.dreamAuto && config.ok && config.config.dream.enabled);
+  const autoDream = cfg.dreamAuto && targets.some((target) => target.dreaming_enabled);
   return {
     sessions: selected.length,
     expected_batches: expectedBatchesFor(selected, rootBySource, cfg.projectRoot),
@@ -1439,7 +1432,7 @@ function buildUsagePlan(
     reference: USAGE_REFERENCE_SAMPLE,
     dreaming: {
       shared_provider: true,
-      auto_after_generation: autoDream && selected.length > 0,
+      auto_after_generation: cfg.dreamAuto && targets.some((target) => target.dreaming_enabled && target.selected > 0),
       extra_steps: autoDream
         ? ['正式生成后满足条件时自动 Dreaming（同一模型配置）']
         : ['未启用自动 Dreaming；保留已有文档，可手动触发'],
@@ -1448,45 +1441,41 @@ function buildUsagePlan(
   };
 }
 
+function projectConfigAction(loaded: MemoryConfigLoadResult, dreaming?: boolean): SetupProjectChange['action'] {
+  if (!loaded.ok) return 'skip';
+  if (loaded.source === 'default') return 'create';
+  return dreaming !== undefined && dreaming !== loaded.explicitDreamEnabled ? 'update' : 'unchanged';
+}
+
 function buildProjectChanges(
-  cfg: AppConfig,
   install: InstallPlan,
-  targetGroups: PlanTargetGroup[],
+  configs: Map<string, MemoryConfigLoadResult>,
+  dreaming?: boolean,
 ): SetupProjectChange[] {
   const changes: SetupProjectChange[] = [];
-  for (const group of targetGroups) {
-    const rootCfg = cfgForRoot(cfg, group.root);
-    if (fs.existsSync(rootCfg.configPath)) {
-      changes.push({
-        path: rootCfg.configPath,
-        action: 'unchanged',
-        kind: 'project-config',
-        root: group.root,
-        detail: 'existing project memory config',
-      });
-    } else {
-      changes.push({
-        path: rootCfg.configPath,
-        action: 'create',
-        kind: 'project-config',
-        root: group.root,
-        detail: 'default 9-page memory config',
-      });
-    }
+  for (const [root, loaded] of configs) {
+    const action = projectConfigAction(loaded, dreaming);
+    changes.push({
+      path: memoryConfigPath(root),
+      action,
+      kind: 'project-config',
+      root,
+      ...(action === 'create' ? { detail: 'default 9-page memory config' } : {}),
+    });
     for (const entry of install.ignore ?? []) {
-      if (canonicalPath(entry.root) !== group.root) continue;
+      if (canonicalPath(entry.root) !== root) continue;
       if (entry.action === 'create' || entry.action === 'update') {
-        changes.push({ path: entry.path, action: entry.action, kind: 'git-ignore', root: group.root, detail: '.smemory/' });
+        changes.push({ path: entry.path, action: entry.action, kind: 'git-ignore', root, detail: '.smemory/' });
       } else if (entry.action === 'none') {
         changes.push({
           path: entry.path,
           action: 'unchanged',
           kind: 'git-ignore',
-          root: group.root,
+          root,
           detail: entry.reason,
         });
       } else {
-        changes.push({ path: entry.path, action: 'skip', kind: 'git-ignore', root: group.root, detail: entry.reason });
+        changes.push({ path: entry.path, action: 'skip', kind: 'git-ignore', root, detail: entry.reason });
       }
     }
   }
@@ -1514,6 +1503,8 @@ function buildPlanTargets(
   cfg: AppConfig,
   selectionBuild: SelectionBuildResult,
   projectChanges: SetupProjectChange[],
+  configs: Map<string, MemoryConfigLoadResult>,
+  dreaming?: boolean,
 ): SetupPlanTarget[] {
   const { selection, targetGroups } = selectionBuild;
   return targetGroups.map((group) => {
@@ -1532,12 +1523,14 @@ function buildPlanTargets(
     const changes = projectChanges.filter((c) => c.root !== undefined && canonicalPath(c.root) === group.root);
     const sources: HarnessId[] = [];
     for (const p of projects) if (!sources.includes(p.harness)) sources.push(p.harness);
+    const loaded = configs.get(group.root)!;
     return {
       root: group.root,
       project_key: projectKeyForRoot(group.root),
       name: path.basename(group.root) || group.root,
       memory_dir: rootCfg.projectDir,
       new_project: group.new_project,
+      dreaming_enabled: loaded.ok ? dreaming ?? loaded.config.dream.enabled : null,
       sources,
       projects,
       selected: selection.selected.filter((s) => sourceKeys.has(s.sourceKey)).length,
@@ -1700,7 +1693,9 @@ export async function checkSetup(cfg: AppConfig, raw?: unknown): Promise<SetupCh
     const install = planInstall(cfg, ctx.draft, targetRoots);
     plannedWrites = install.paths.length;
     for (const root of targetRoots) {
-      if (!fs.existsSync(cfgForRoot(cfg, root).configPath)) plannedWrites += 1;
+      const loaded = root === canonicalPath(cfg.projectRoot) ? ctx.config : loadMemoryConfig(root);
+      const action = projectConfigAction(loaded, ctx.draft.dreaming);
+      if (action === 'create' || action === 'update') plannedWrites += 1;
     }
     if (ctx.draft.provider) {
       const targetSettings: Settings = { ...ctx.draft, provider: ctx.draft.provider };
@@ -1763,10 +1758,12 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
   const warnings = warningsFor(ctx);
   const selectionBuild = buildPlanSelection(cfg, ctx.draft, ctx.request);
   const targetRoots = selectionBuild.targetGroups.map((g) => g.root);
+  const projectConfigs = new Map<string, MemoryConfigLoadResult>();
+  const launchRoot = canonicalPath(cfg.projectRoot);
   for (const root of targetRoots) {
-    if (canonicalPath(root) === canonicalPath(cfg.projectRoot)) continue;
-    const loadedRoot = loadMemoryConfig(root);
-    if (!loadedRoot.ok) {
+    const loadedRoot = root === launchRoot ? ctx.config : loadMemoryConfig(root);
+    projectConfigs.set(root, loadedRoot);
+    if (root !== launchRoot && !loadedRoot.ok) {
       blockers.push({
         code: 'project_config_invalid',
         stage: 'authorization',
@@ -1787,7 +1784,7 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
   }
   // (plan above may add blockers; summary still previews whatever is derivable)
   const manualSteps = install.manualSteps ?? [];
-  const projectChanges = buildProjectChanges(cfg, install, selectionBuild.targetGroups);
+  const projectChanges = buildProjectChanges(install, projectConfigs, ctx.draft.dreaming);
   const settingsPath = settingsFilePath(cfg.home);
   if (ctx.draft.provider) {
     const targetSettings: Settings = { ...ctx.draft, provider: ctx.draft.provider };
@@ -1804,16 +1801,15 @@ export async function planSetup(cfg: AppConfig, raw?: unknown): Promise<SetupPla
       });
     }
   }
-  const targets = buildPlanTargets(cfg, selectionBuild, projectChanges);
+  const targets = buildPlanTargets(cfg, selectionBuild, projectChanges, projectConfigs, ctx.draft.dreaming);
   const model = modelLabelFor(cfg, ctx.draft) ?? 'unknown';
   const usage = buildUsagePlan(
     cfg,
     ctx.draft,
     ctx.project.project_key,
     selectionBuild.selection.selected,
-    ctx.config,
     selectionBuild.rootBySource,
-    selectionBuild.targetGroups,
+    targets,
   );
   const fileMap = new Map<string, { path: string; action: string; module?: string }>();
   for (const change of install.changes) {
@@ -2429,6 +2425,9 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
       }
     }
     const rootCfg = cfgForRoot(cfg, root);
+    if (draft.dreaming !== undefined && rawTarget.dreaming_enabled !== draft.dreaming) {
+      return blockedApply('plan_invalid', `confirmed Dreaming setting does not match the draft (${root})`);
+    }
     const outcome: RootApplyOutcome = {
       root,
       project_key: projectKeyForRoot(root),
@@ -2492,9 +2491,14 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
     outcomeByRoot.get(targetRoot)!.selected.push(resolved);
   }
   for (const outcome of outcomes) {
-    if (canonicalPath(outcome.root) === canonicalPath(cfg.projectRoot)) continue;
-    const loaded = loadMemoryConfig(outcome.root);
+    const loaded = outcome.root === canonicalPath(cfg.projectRoot) ? configNow : loadMemoryConfig(outcome.root);
     if (!loaded.ok) return blockedApply('plan_stale', `project config is invalid (${outcome.root}): ${loaded.error}`);
+    if (draft.dreaming !== undefined) {
+      const action = projectConfigAction(loaded, draft.dreaming);
+      if ((action === 'create' || action === 'update') && !plan.confirmation?.writes?.includes(outcome.rootCfg.configPath)) {
+        return blockedApply('plan_stale', `project config now needs an unplanned write (${outcome.root}); run setup plan again`);
+      }
+    }
   }
   for (const root of rootBySource.values()) {
     if (!outcomeByRoot.has(root)) {
@@ -2589,12 +2593,12 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
 
   // 3. project memory config assets, one per landing root
   try {
-    const createdPaths: string[] = [];
+    const projectWritePaths: string[] = [];
     for (const outcome of outcomes) {
-      const created = ensureProjectConfig(outcome.root);
-      if (created) {
-        createdPaths.push(outcome.rootCfg.configPath);
+      if (applyProjectDreaming(outcome.root, draft.dreaming)) {
+        projectWritePaths.push(outcome.rootCfg.configPath);
         configWritePaths.push(outcome.rootCfg.configPath);
+        outcome.configWrites.unshift(outcome.rootCfg.configPath);
       }
       for (const entry of installNow.ignore ?? []) {
         if (canonicalPath(entry.root) !== outcome.root) continue;
@@ -2602,29 +2606,23 @@ export async function applySetup(cfg: AppConfig, input: unknown): Promise<SetupA
           if (!outcome.configWrites.includes(entry.path)) outcome.configWrites.push(entry.path);
         }
       }
-      if (created) outcome.configWrites.unshift(outcome.rootCfg.configPath);
     }
-    const single = outcomes.length === 1;
     steps.push({
       id: 'project',
-      status: createdPaths.length > 0 ? 'applied' : 'unchanged',
+      status: projectWritePaths.length > 0 ? 'applied' : 'unchanged',
       detail:
         outcomes.length === 0
           ? 'no project landing root selected'
-          : single
-            ? createdPaths.length > 0
-              ? 'created project memory config'
-              : 'project memory config already exists'
-            : createdPaths.length > 0
-              ? `created project memory config in ${createdPaths.length} root(s)`
-              : 'project memory configs already exist',
-      ...(createdPaths.length > 0 ? { paths: createdPaths } : {}),
+          : projectWritePaths.length > 0
+            ? `wrote project memory config in ${projectWritePaths.length} root(s)`
+            : 'project memory configs already match',
+      ...(projectWritePaths.length > 0 ? { paths: projectWritePaths } : {}),
     });
   } catch (err: any) {
     steps.push({
       id: 'project',
       status: 'failed',
-      detail: 'failed to create project memory config',
+      detail: 'failed to write project memory config',
       error: String(err?.message ?? err),
     });
     for (const outcome of outcomes) outcome.skipReason = outcome.skipReason ?? 'not_run';

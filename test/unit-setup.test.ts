@@ -312,7 +312,8 @@ test('setup empty config: options/inspect/check/plan are read-only; missing prov
       'confirm',
       'execute',
     ]);
-    assert.equal(options.modules.length, 5);
+    assert.equal(options.modules.length, 4);
+    assert.equal(options.dreaming.default, false);
     assert.ok(options.modules.some((m) => m.id === 'hook' && /异步/.test(m.impact)));
     assert.ok(options.hosts.some((h) => h.id === 'codex'));
     assert.ok(options.hosts.some((h) => h.id === 'claude'));
@@ -1038,7 +1039,8 @@ test('setup CLI: stdin drafts/confirmed plans, JSON error semantics and subcomma
     assert.equal(await runSetupCli(cfg, ['options'], optsRun.opts), 0);
     const options = JSON.parse(optsRun.stdout());
     assert.equal(options.stages.length, 7);
-    assert.equal(options.modules.length, 5);
+    assert.equal(options.modules.length, 4);
+    assert.equal(options.dreaming.default, false);
 
     const inspectRun = capture();
     assert.equal(await runSetupCli(cfg, ['inspect'], { ...inspectRun.opts, stdinText: '' }), 0);
@@ -1151,6 +1153,11 @@ test('setup multi-project: host projects drive plan/apply per landing root, isol
     const cfg = cfgFor(sb);
     const cfgA = cfg;
     const cfgB = cfgForRoot(sb, rootB);
+    writeResolvedConfig(rootB, defaultMemoryConfig());
+    const configB = fs.readFileSync(cfgB.configPath, 'utf8').replace(
+      'enabled: true', 'enabled: true # project-specific Dreaming setting',
+    );
+    fs.writeFileSync(cfgB.configPath, configB);
     const codexKeyA = sourceKeyFor('codex', canonicalPath(rootA));
     const codexKeyB = sourceKeyFor('codex', canonicalPath(rootB));
 
@@ -1163,6 +1170,7 @@ test('setup multi-project: host projects drive plan/apply per landing root, isol
       coldStart: { mode: 'recent', limit: 5 },
       ignoreGit: true,
       overrides: {},
+      dreaming: false,
     };
     const inspect = inspectSetup(cfg, { draft });
     const codexView = inspect.agents.find((a) => a.harness === 'codex')!;
@@ -1184,6 +1192,9 @@ test('setup multi-project: host projects drive plan/apply per landing root, isol
     assert.equal(targetB.new_project, false);
     assert.equal(targetA.selected, 1);
     assert.equal(targetB.selected, 1);
+    assert.equal(targetA.dreaming_enabled, false);
+    assert.equal(targetB.dreaming_enabled, false);
+    assert.ok(targetB.changes.some((c) => c.kind === 'project-config' && c.action === 'update'));
     assert.equal(targetA.memory_dir, canonicalPath(path.join(rootA, '.smemory')));
     assert.equal(targetB.memory_dir, canonicalPath(path.join(rootB, '.smemory')));
     assert.deepEqual(targetA.projects.map((p) => p.sourceKey), [codexKeyA]);
@@ -1227,7 +1238,7 @@ test('setup multi-project: host projects drive plan/apply per landing root, isol
     assert.equal(reqB.prompt.includes('PROJECT_A_MARKER'), false, 'B generation never receives A content');
 
     assert.equal(fs.existsSync(path.join(rootA, '.smemory', 'config.yaml')), true);
-    assert.equal(fs.existsSync(path.join(rootB, '.smemory', 'config.yaml')), true);
+    assert.equal(fs.readFileSync(cfgB.configPath, 'utf8'), configB.replace('enabled: true', 'enabled: false'));
     assert.equal(fs.readFileSync(path.join(rootA, '.gitignore'), 'utf8'), 'node_modules/\n.smemory/\n');
     assert.equal(fs.existsSync(path.join(rootB, '.gitignore')), false, 'non-git root B is skipped for git ignore');
 
@@ -1270,6 +1281,7 @@ test('setup multi-project: host projects drive plan/apply per landing root, isol
     fs.rmSync(fileC, { force: true });
     const retryPlan = await planSetup(cfg, { draft });
     assert.equal(retryPlan.ready, true);
+    assert.ok(retryPlan.targets.every((target) => !target.writes.includes(path.join(target.memory_dir, 'config.yaml'))));
     assert.equal(retryPlan.selection.selected.length, 1);
     assert.equal(retryPlan.selection.selected[0].sessionId, 'multi-b');
     assert.equal(retryPlan.selection.source_modes[codexKeyA], 'incremental');

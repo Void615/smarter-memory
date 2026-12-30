@@ -434,7 +434,7 @@ export interface HarnessModules {
   mcp: boolean;
   /** SessionStart hook registration. */
   hook: boolean;
-  /** Automatic Dreaming. */
+  /** Legacy host module setting. Automatic Dreaming is configured per project. */
   dreaming: boolean;
   /** Bundled skill installation for this harness. */
   skill: boolean;
@@ -475,4 +475,6 @@ export interface Settings {
 /** Onboarding draft: same shape as Settings, provider may be missing until the model step. */
 export interface SetupDraft extends Omit<Settings, 'provider'> {
   provider?: Provider;
+  /** One choice for the selected landing roots. Omit to leave their Dreaming settings alone. */
+  dreaming?: boolean;
 }

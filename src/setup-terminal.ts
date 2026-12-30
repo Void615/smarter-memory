@@ -776,6 +776,7 @@ class TerminalSession {
       const raw = (
         await this.askLine(`${question} [${def ? 'Y/n' : 'y/N'}]（Enter=${def ? '是' : '否'}）`)
       ).toLowerCase();
+      if (this.isQuit(raw)) this.cancel();
       if (raw === '') return def;
       if (['y', 'yes', '是', '1', '开', '开启', 'on'].includes(raw)) return true;
       if (['n', 'no', '否', '0', '关', '关闭', 'off'].includes(raw)) return false;
@@ -855,7 +856,15 @@ class TerminalSession {
       for (const line of renderColumns(rows, 2)) this.write(`  ${line}\n`);
       this.write('\n');
       const action = await this.sourcePrompt();
-      if (action === 'continue') return;
+      if (action === 'continue') {
+        const dreaming = this.options.dreaming;
+        this.write(`  ${this.style.dim(dreaming.description)}\n`);
+        this.draft.dreaming = await this.askBool(
+          '为本次选中的项目开启自动 Dreaming？',
+          this.draft.dreaming ?? dreaming.default,
+        );
+        return;
+      }
       if (action === 'projects') await this.editProjects();
     }
   }
@@ -1620,6 +1629,7 @@ class TerminalSession {
         );
       }
       this.write(`    ${this.style.dim('写入位置')}  ${displayPath(target.memory_dir, this.cfg)}/\n`);
+      this.write(`    ${this.style.dim('自动 Dreaming')}  ${target.dreaming_enabled ? '开启' : '关闭'}\n`);
       if (target.changes.length > 0) {
         const changeText = target.changes.map((c) => this.targetChangeText(target, c)).join('；');
         this.write(`    ${this.style.dim('落点变更')}  ${changeText}\n`);

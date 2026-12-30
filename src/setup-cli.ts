@@ -129,6 +129,7 @@ function printHumanOptions(out: SetupOptions, write: (s: string) => void): void 
   write(`Hosts: ${out.hosts.map((h) => `${h.label} (${h.id})`).join(', ')}\n`);
   write(`Modules:\n`);
   for (const m of out.modules) write(`  ${m.id.padEnd(10)} ${m.label} [default=${m.default ? 'on' : 'off'}] ${m.impact}\n`);
+  write(`Automatic Dreaming for selected projects: default ${out.dreaming.default ? 'on' : 'off'}\n`);
   write(`Cold start: recent(${out.cold_start.default_limit}) / window(${out.cold_start.default_window_days}d) / skip\n`);
   write(`New project policy: auto (default) or manual\n`);
   write(`Git ignore: default ${out.git_ignore.default ? 'yes' : 'no'} (rule ${out.git_ignore.rule})\n`);
@@ -193,6 +194,7 @@ function printHumanPlan(out: SetupPlan, write: (s: string) => void): void {
     write(
       `  ${t.root} -> ${t.memory_dir}/${t.new_project ? ' [new project]' : ''} selected=${t.selected} skipped=${t.skipped} sources=${t.sources.join(',') || 'none'}\n`,
     );
+    if (t.dreaming_enabled !== null) write(`    Automatic Dreaming: ${t.dreaming_enabled ? 'on' : 'off'}\n`);
     for (const p of t.projects) {
       write(`    ${p.harness}:${p.name} selected=${p.selected} skipped=${p.skipped} mode=${p.mode ?? ''}\n`);
     }
