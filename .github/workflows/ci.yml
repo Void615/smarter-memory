@@ -56,6 +56,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint source, tests, scripts and evaluation code
+        run: npm run lint
+
       - name: Build
         run: npm run build
 
