@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { parseDocument, stringify } from 'yaml';
+import { isAlias, isMap, parseDocument, stringify } from 'yaml';
 import {
   DreamConfig,
   DreamSection,
@@ -606,6 +606,7 @@ export type MemoryConfigLoadResult =
       ok: true;
       config: MemoryConfig;
       source: 'project' | 'default';
+      explicitDreamEnabled?: boolean;
       issues: GenerationIssue[];
     }
   | {
@@ -659,7 +660,14 @@ export function loadMemoryConfig(projectRoot: string): MemoryConfigLoadResult {
       const errorText = formatIssues(resolved.issues.filter((i) => i.level === 'error'));
       return { ok: false, source: 'invalid', issues, error: `invalid config ${file}: ${errorText}` };
     }
-    return { ok: true, config: resolved.config, source: 'project', issues };
+    const explicitDreamEnabled = isPlainObject(raw) && isPlainObject(raw.dream) ? raw.dream.enabled : undefined;
+    return {
+      ok: true,
+      config: resolved.config,
+      source: 'project',
+      issues,
+      ...(typeof explicitDreamEnabled === 'boolean' ? { explicitDreamEnabled } : {}),
+    };
   }
 
   if (fs.existsSync(legacy)) {
@@ -673,7 +681,7 @@ export function loadMemoryConfig(projectRoot: string): MemoryConfigLoadResult {
 }
 
 /** Write the default preset into `.smemory/config.yaml` if it does not exist. Returns true when written. */
-export function ensureProjectConfig(projectRoot: string): boolean {
+export function ensureProjectConfig(projectRoot: string, dreaming?: boolean): boolean {
   const file = memoryConfigPath(projectRoot);
   if (fs.existsSync(file)) return false;
   const legacy = legacyMemoryConfigPath(projectRoot);
@@ -682,7 +690,31 @@ export function ensureProjectConfig(projectRoot: string): boolean {
       `legacy ${legacy} found; refusing to create ${file}. Migrate it to YAML first (see docs/contracts.md §2).`,
     );
   }
-  atomicWriteFileSync(file, stringify(memoryConfigToYamlInput(defaultMemoryConfig()), { lineWidth: 0 }));
+  const config = defaultMemoryConfig();
+  if (dreaming !== undefined) config.dream.enabled = dreaming;
+  atomicWriteFileSync(file, stringify(memoryConfigToYamlInput(config), { lineWidth: 0 }));
+  return true;
+}
+
+/** Ensure a project config exists and apply an explicit onboarding choice if needed. */
+export function applyProjectDreaming(projectRoot: string, enabled?: boolean): boolean {
+  if (ensureProjectConfig(projectRoot, enabled)) return true;
+  if (enabled === undefined) return false;
+  const file = memoryConfigPath(projectRoot);
+  const doc = parseDocument(fs.readFileSync(file, 'utf8'));
+  if (doc.errors.length > 0) throw doc.errors[0];
+  const dream = doc.get('dream', true);
+  if (isAlias(dream)) {
+    const mapping = dream.resolve(doc);
+    if (!isMap(mapping)) throw new Error('dream must be a mapping');
+    if (mapping.get('enabled') === enabled) return false;
+    const copy = mapping.clone();
+    delete copy.anchor;
+    doc.set('dream', copy);
+  }
+  if (doc.getIn(['dream', 'enabled']) === enabled) return false;
+  doc.setIn(['dream', 'enabled'], enabled);
+  atomicWriteFileSync(file, doc.toString({ lineWidth: 0 }));
   return true;
 }
 

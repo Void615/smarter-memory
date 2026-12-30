@@ -255,6 +255,7 @@ export interface SetupOptions {
   stages: SetupStage[];
   hosts: SetupHostOption[];
   modules: SetupModuleOption[];
+  dreaming: { default: boolean; description: string; disabled_behavior: string };
   cold_start: {
     modes: Array<{ mode: ColdStartRule['mode']; label: string; description: string; default_limit?: number }>;
     default_window_days: number;
@@ -537,6 +538,8 @@ export interface SetupPlanTarget {
   memory_dir: string;
   /** True only for the launch-directory new project configured when no source project is discovered. */
   new_project: boolean;
+  /** Planned project config value, or null when the existing config is invalid. */
+  dreaming_enabled: boolean | null;
   sources: HarnessId[];
   projects: SetupPlanTargetProject[];
   selected: number;

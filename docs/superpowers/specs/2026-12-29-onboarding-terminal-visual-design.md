@@ -26,7 +26,7 @@
 
 - 按键约定：`Enter` 接受当前/默认；输入编号切换；`e` 按宿主分别设置（授权）；`p` 按项目调整启用（来源）；`v` 查看会话/全部文件；`?` 查看模块写入位置与关闭影响；`b` 返回修改；`q` 取消。
 - 首次接入默认选中所有已检测到的来源宿主；无检测结果时全选，Enter 即可继续。
-- 授权合并为一屏模块清单，`Enter` 接受全部；编号切换对所有已选宿主生效（有开有关时置全开，全开时置全关）；`e` 进入逐模块按宿主设置；Git 忽略作为第 6 项一并展示。
+- 授权合并为一屏模块清单，`Enter` 接受全部；编号切换对所有已选宿主生效（有开有关时置全开，全开时置全关）；`e` 进入逐模块按宿主设置；Git 忽略作为第 5 项一并展示。
 - 确认页折叠完整文件清单、模块关闭后果与跳过原因等细节；主摘要保持一屏。无内容的忽略项不占行。
 - 路径统一缩短显示；超宽以中间省略展示。
 - 执行阶段在真实 TTY 显示单行旋转进度，结束后清除；脚本/非 TTY 不输出进度帧。
@@ -66,7 +66,7 @@
   › Enter 继续 · 输入编号切换宿主 · p 按项目调整 · v 查看会话 · q 退出
 ```
 
-项目落点缩略显示在项目行；`v` 展开会话清单（状态：`待整理` / `已整理` / `有更新` / `文件缺失`）。
+项目选定后统一询问「为本次选中的项目开启自动 Dreaming？」（`[y/N]`）。确认页在各落点显示选择。项目落点缩略显示在项目行；`v` 展开会话清单（状态：`待整理` / `已整理` / `有更新` / `文件缺失`）。
 
 **4/7 授权**
 
@@ -79,9 +79,8 @@
   1     使用指引          Codex ✓ · Claude Code ✓    让 Agent 主动召回、纠偏并遵循约定
   2     MCP               Codex ✓ · Claude Code ✓    提供记忆查询、新增与编辑工具
   3     SessionStart Hook Codex ✓ · Claude Code ✓    新会话启动时异步整理历史
-  4     自动 Dreaming     Codex ✓ · Claude Code ✓    按需生成项目概览与专题
-  5     Skill             Codex ✓ · Claude Code ✓    教 Agent 使用同一套记忆流程
-  6     Git 忽略          ✓                          将 .smemory/ 加入 .gitignore
+  4     Skill             Codex ✓ · Claude Code ✓    教 Agent 使用同一套记忆流程
+  5     Git 忽略          ✓                          将 .smemory/ 加入 .gitignore
 
   › Enter 接受 · 输入编号切换 · e 按宿主设置 · ? 写入位置与关闭影响 · q 退出
 ```
@@ -97,6 +96,7 @@
 
   落点  ~/work/shop（shop）
     写入位置  ~/work/shop/.smemory/
+    自动 Dreaming  关闭
     落点变更  新增 .smemory/config.yaml（默认 9 页配置）；修改 .gitignore（追加 .smemory/）
   共 2 个会话，写入 ~/work/shop/.smemory/
 
@@ -106,7 +106,7 @@
           共享：生成与 Dreaming 共用同一配置
 
   授权范围
-    Codex：使用指引=开，MCP=开，SessionStart Hook=开，自动 Dreaming=开，Skill=开
+    Codex：使用指引=开，MCP=开，SessionStart Hook=开，Skill=开
     Git 忽略：将 .smemory/ 加入各落点 .gitignore（仅 Git 项目；已存在不重复追加）
 
   历史策略与新项目

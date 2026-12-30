@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { claudePluginDir } from '../src/adapters/claude';
 import { getConfig } from '../src/config';
 import { sourceKeyFor } from '../src/discovery';
+import { loadMemoryConfig } from '../src/memory-config';
 import { applySetup, buildSetupOptions, inspectSetup, planSetup } from '../src/setup';
 import { runSetupTerminal, type SetupIO } from '../src/setup-terminal';
 import { stripAnsi } from '../src/terminal-style';
@@ -219,19 +220,20 @@ function writeRecentCodexSession(sb: Sandbox, id: string, now: number, offsetMs:
 
 test('terminal guide: seven stages with defaults match JSON plan, completion shows real memories, second bare run is one-screen status with zero questions/writes', async () => {
   const sb = makeSandbox('terminal-guide');
-  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_TERMINAL_KEY: 'sk-test-terminal-secret' }));
+  const restoreEnv = setEnv(sandboxEnv(sb, { SM_TEST_TERMINAL_KEY: 'sk-test-terminal-secret', SMARTER_MEMORY_DREAM_AUTO: 'true' }));
   try {
     const now = Date.now();
     writeRecentCodexSession(sb, 'guide-1', now, 60_000);
     writeRecentCodexSession(sb, 'guide-2', now, 120_000);
     writeClaudeSession(sb, 'claude-1', sb.projectDir, now - 30_000, '约定：claude 必须共用项目记忆');
     fs.mkdirSync(path.join(sb.projectDir, '.git'));
-    const cfg = cfgFor(sb);
+    const cfg = { ...cfgFor(sb), dreamAuto: true };
     const base = 'http://127.0.0.1:9/v1';
     const lines = [
       '', // understand: continue
       '3', // sources: default all -> toggle Antigravity off
       '', // continue
+      '', // automatic Dreaming: default off
       '4', // provider: api
       base,
       'chosen',
@@ -257,6 +259,7 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
           coldStart: { mode: 'recent', limit: 5 },
           ignoreGit: true,
           overrides: {},
+          dreaming: false,
         },
       });
       assert.equal(jsonPlan.confirmation.model_calls, 0);
@@ -265,6 +268,11 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
       assert.equal(run.plans.length >= 1, true);
       const terminalPlan = run.plans[run.plans.length - 1];
       assert.deepEqual(terminalPlan, jsonPlan);
+      assert.equal(terminalPlan.targets.length, 1, 'the two sources share a config');
+      assert.equal(terminalPlan.targets[0].dreaming_enabled, false);
+      assert.equal(run.questions.filter((q) => q.includes('为本次选中的项目开启自动 Dreaming')).length, 1);
+      const dreamQuestion = run.questions.findIndex((q) => q.includes('自动 Dreaming'));
+      assert.match(run.questions[dreamQuestion - 1], /p 按项目调整/);
       assert.equal(terminalPlan.selection.selected.length, 3);
       assert.equal(run.code, 0, run.errorOutput + run.output);
       assert.equal(run.applies.length, 1);
@@ -273,6 +281,11 @@ test('terminal guide: seven stages with defaults match JSON plan, completion sho
       assert.equal(applied.verification.host_trust.status, 'pending');
       assert.ok(applied.verification.host_trust.steps.some((s) => s.action === 'trust-hooks'));
       assert.ok(applied.verification.generation.processed >= 1);
+      const config = loadMemoryConfig(sb.projectDir);
+      assert.equal(config.ok && config.config.dream.enabled, false);
+      assert.equal(fs.existsSync(cfg.memoryMdPath), false);
+      assert.equal(inspectSetup(cfg).history.some((job) => job.kind === 'dream'), false);
+      assert.doesNotMatch(fs.readFileSync(cfg.settingsPath, 'utf8'), /^dreaming:/m);
       assert.equal(applied.verification.retrieval.status, 'available');
       assert.ok(applied.verification.retrieval.samples.length > 0);
       assert.ok(applied.verification.retrieval.suggested_question);
@@ -327,6 +340,7 @@ test('terminal back-to-modify re-renders the plan with updated choices; cancel p
       '', // understand
       '2,3', // sources: default all -> keep codex only
       '', // continue
+      '', // automatic Dreaming: default off
       '4', // provider api
       base,
       'chosen',
@@ -389,6 +403,7 @@ test('try first: runs one extraction with usage feedback and no Dreaming/writes,
       't', // understand: try first
       '2,3', // default all -> keep codex only
       '', // continue
+      '', // automatic Dreaming: default off
       '4', // provider api
       base,
       'chosen',
@@ -439,6 +454,7 @@ test('empty project: can configure without history; explains ignored items and n
       '', // understand
       '2,3', // default all -> keep codex only
       '', // continue
+      'y', // turn on automatic Dreaming for the new project
       '4', // provider api
       base,
       'chosen',
@@ -452,6 +468,8 @@ test('empty project: can configure without history; explains ignored items and n
     const run = await runTerminal(cfg, lines);
     assert.equal(run.code, 0, run.errorOutput + run.output);
     assert.equal(run.applies.length, 1);
+    const config = loadMemoryConfig(sb.projectDir);
+    assert.equal(config.ok && config.config.dream.enabled, true);
     const applied = run.applies[0];
     assert.equal(applied.ok, true, JSON.stringify(applied));
     assert.equal(applied.steps.find((s) => s.id === 'generate')?.status, 'skipped');
@@ -485,6 +503,7 @@ test('provider failure stays on the provider step with API key env guidance, nev
       yield ''; // understand
       yield '2,3'; // default all -> keep codex only
       yield ''; // continue
+      yield ''; // automatic Dreaming: default off
       yield '4'; // provider api
       yield base;
       yield 'chosen';
@@ -533,7 +552,7 @@ test('explicit setup reconfigure keeps incremental boundary, does not repeat col
       ignoreGit: false,
       overrides: {},
     };
-    const plan = await planSetup(cfg, { draft });
+    const plan = await planSetup(cfg, { draft: { ...draft, dreaming: false } });
     assert.equal(plan.ready, true);
     const applied = await applySetup(cfg, { plan, confirm: true });
     assert.equal(applied.ok, true, JSON.stringify(applied));
@@ -550,6 +569,7 @@ test('explicit setup reconfigure keeps incremental boundary, does not repeat col
     const lines = [
       '', // understand
       '', // sources: keep current
+      '', // automatic Dreaming: default off
       '', // provider: keep current
       '', // authorization: keep current
       '', // cold start
@@ -567,7 +587,7 @@ test('explicit setup reconfigure keeps incremental boundary, does not repeat col
     const rePlan = run.plans[run.plans.length - 1];
     assert.equal(rePlan.selection.mode, 'incremental');
     assert.equal(rePlan.selection.selected.length, 0);
-    assert.equal(run.questions.length, 8);
+    assert.equal(run.questions.length, 9);
     assert.equal(diffPaths(before, snapshotTree(sb.root)).length, 0, 'reconfigure writes nothing when unchanged');
     const inspectAfter = inspectSetup(cfg);
     assert.equal(inspectAfter.status.totals.active, inspectBefore.status.totals.active);
@@ -724,6 +744,7 @@ test('terminal manual new-project policy keeps currently selected projects expli
       '', // understand
       '2,3', // default all -> keep codex only
       '', // continue
+      '', // automatic Dreaming: default off
       '4', // provider api
       base,
       'chosen',
@@ -768,6 +789,7 @@ test('terminal manual new-project policy keeps currently selected projects expli
     const reconfLines = [
       '', // understand
       '', // sources: keep current
+      '', // automatic Dreaming: default off
       '', // provider: keep current
       '', // authorization: keep current
       '', // cold start
@@ -834,6 +856,7 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
       '', // understand
       '3', // default all -> keep codex + claude
       '', // continue
+      '', // automatic Dreaming: default off
       '4', // provider api
       base,
       'chosen',
@@ -842,7 +865,6 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
       '', // guidance: keep on for both
       '1', // mcp: codex on, claude off
       '1', // hook: codex on, claude off
-      '', // dreaming: keep on for both
       '', // skill: keep on for both
       '', // accept authorization after re-render
       '', // cold start mode
@@ -879,6 +901,7 @@ test('terminal authorization supports per-host modules and Enter-through reconfi
     const reconfLines = [
       '', // understand
       '', // sources: keep
+      '', // automatic Dreaming: default off
       '', // provider: keep
       '', // authorization: Enter keeps differing host values
       '', // cold start
@@ -921,6 +944,7 @@ test('confirm summary lists each landing root, session counts, write locations a
       '', // understand
       '2,3', // default all -> keep codex only
       '', // continue
+      'y', // turn on automatic Dreaming for both projects
       '4', // provider api
       base,
       'chosen',
@@ -938,6 +962,7 @@ test('confirm summary lists each landing root, session counts, write locations a
     assert.ok(run.questions.some((q) => q.includes('p 按项目调整')), 'project adjustment stays an optional entry, not per-project questions');
     const plan = run.plans[run.plans.length - 1];
     assert.equal(plan.targets.length, 2);
+    assert.ok(plan.targets.every((target) => target.dreaming_enabled));
     const confirmIndex = run.output.lastIndexOf('6/7  确认');
     assert.ok(confirmIndex >= 0);
     const confirmText = run.output.slice(confirmIndex);

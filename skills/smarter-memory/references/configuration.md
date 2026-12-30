@@ -17,7 +17,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `sources` | 选中的来源宿主（`codex` / `claude` / `antigravity`）；未选中宿主不会自动启用 |
-| `modules` | 按宿主保存的授权模块：`guidance` / `mcp` / `hook` / `dreaming` / `skill` |
+| `modules` | 按宿主保存的授权模块：`guidance` / `mcp` / `hook` / `skill` |
 | `provider` | 统一模型配置（见上） |
 | `autoEnable` | 新发现项目未来自动启用（`true`）还是手动启用（`false`） |
 | `windowDays` | 发现窗口，默认滚动 7 天 |
@@ -32,7 +32,6 @@
 - `guidance`：写入宿主托管规则块（影响主动召回、纠偏与上下文占用）；关闭时不写对应块，保留 MCP 时仍提供工具说明。
 - `mcp`：挂载 MCP 工具（`memory_pages` / `memory_search` / `memory_add` / `memory_edit`）；关闭时宿主不提供这些工具，仍可用 CLI 与 Markdown。
 - `hook`：注册 `SessionStart` 异步触发；关闭只影响自动触发，不影响用户确认的首次冷启。
-- `dreaming`：满足条件时用同一模型更新 L2/L3 文档；关闭保留已有文档，可手动触发。
 - `skill`：安装一份带 `references/` 资料的 `smarter-memory` Skill；关闭时 CLI 仍可独立使用，预先独立安装的 Skill 与受管文件按安装清单区分保留。
 - 检查结果区分「主动关闭/未选中」与「本应启用但缺失」；不要把手动关闭的模块报成故障。
 
@@ -42,7 +41,7 @@
 
 - `pages.<id>`：`title`、`description`、`fields`（业务字段 map）、可选 `include` / `exclude` / `signals`。页 id 与字段名必须符合配置校验；`signals` 是全空/全非法则恒运行。
 - `limits.title_max` / `limits.field_max`：标题与字段长度上限。
-- `dream`：自动 Dreaming 开关、阈值、L3 `MEMORY.md` 章节与篇幅上限、L2 `wiki/*.md` 上限与引导语。
+- `dream`：自动 Dreaming 开关、阈值、L3 `MEMORY.md` 章节与篇幅上限、L2 `wiki/*.md` 上限与引导语。向导在选完项目后统一询问自动 Dreaming（默认关闭），确认后更新所选项目的 `dream.enabled`。关闭时保留已有文档，可手动触发。
 - 修改后用 `smarter-memory pages`、`doctor` 以及一轮生成/检索核对；配置错误会阻止生成并在 `doctor` 报 FAIL。daemon 每次请求重新读取 config，改完无需重启。
 - 旧 `config.json` 不再读取；存在时需迁移为 `config.yaml`。
 

@@ -50,7 +50,7 @@
 | [x] | [T08 自动接入与触发](onboarding/T08-hook.md) | T06、T07 | 手动模式静默，自动模式在有效事件上工作 |
 | [x] | [T09 主动记忆](onboarding/T09-add.md) | 无 | 第四个 MCP 工具写入即查，自动沉淀不能覆盖 |
 | [x] | [T10 试用与用量预览](onboarding/T10-trial.md) | T04、T05 | 预览不调模型，试用单次提取且不整合 |
-| [x] | [T11 统一引导与机器接口](onboarding/T11-setup.md) | T08、T10 | 无交互调用可以获得选项、预览、执行和验证 |
+| [x] | [T11 统一引导与机器接口](onboarding/T11-setup.md) | T08、T10 | 无交互调用可以获得选项、预览、执行和验证，统一预览并应用所选项目的 Dreaming 设置 |
 | [x] | [T12 裸命令与终端问答](onboarding/T12-cli.md) | T11 | 首次逐步问答，之后一屏状态，非交互不阻塞 |
 | [x] | [T13 单 Skill 与仓库安装入口](onboarding/T13-skill.md) | T07、T09、T11 | 未接入时即可开始委托，对话与终端共用决策 |
 | [x] | [T14 下线 TUI 与端到端验收](onboarding/T14-cutover.md) | T12、T13 | 删除旧入口，三个宿主交叉回归通过，说明与安装包一致 |
